@@ -1017,6 +1017,29 @@ async def test_what_ends_googles_voice_holds_at_once_and_for_the_rest_of_the_cal
     assert len(at_google.asked) == 1 and len(at_google.opened) == opened
 
 
+async def test_a_sentence_that_fails_after_he_switched_google_off_is_no_fault_and_brings_no_voice_back(phone, wdb, at_google):
+    """The third and the fourth are made already then."""
+    await choose(wdb)
+    whole, off = at_google.answer, asyncio.Event()
+
+    async def answer(request):
+        if "二。" in json.loads(request.content)["input"][0]["content"][0]["text"]:
+            await off.wait()
+            return httpx.Response(500)
+        return whole(request)
+    at_google.answer = answer
+    phone.turn()
+    phone.text("一。二。三。四。五。")
+    phone.frame("stream_end")
+    assert await phone.got() == [(1, 1, "♪")]
+    await stored(wdb, voice_google_config_id="")
+    phone.call.heard({"t": "speaking", "n": 1, "s": 1})              # the fifth sees that it is off
+    assert await phone.got() == []
+    off.set()
+    assert await phone.got() == [(1, 2, "二。"), (1, 3, "三。"), (1, 4, "四。"), (1, 5, "五。"), ("end", 1)]
+    assert not phone.call.notice and not phone.call.failed and len(at_google.asked) == 4
+
+
 # ── the connection to Google, opened while the model works ──────────────────
 # What must never happen: something leaves without Google's voice in a call, or the voice waits for it.
 

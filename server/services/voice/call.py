@@ -95,6 +95,7 @@ class Call:
         #: good (`failed`), the system's voice says so and speaks to the end. A call changes its voice this once and never back.
         self.mouth = mouth
         self.google = begun                                          # none: not in this call, or no longer
+        self.left = False                                            # he ended it, and the Mac's voice has not begun yet
         self.change: _Said | None = None                             # the line that says so, once it is handed over
         self.changed = self.told_change = False                      # the system's voice speaks; he began to hear the line
         self.too_long = 0                                            # stretches of the turns before that met the gate's ceiling
@@ -371,7 +372,7 @@ class Call:
             return await self._made_here(said)
         try:
             if self.google is not None and not await google.holds(self.google):
-                self.google = None                                   # he switched it off: he knows, and it is not said
+                self.google, self.left = None, True                  # he switched it off: he knows, and it is not said
             choice = None if self.failed else self.google
             if choice is None:
                 return said.sound.put_nowait(False)
@@ -384,7 +385,7 @@ class Call:
         except Exception as exc:  # noqa: BLE001 — whatever is wrong with Google, the call goes on
             logger.warning("voice: Google did not speak a sentence: %s",
                            exc if isinstance(exc, google.Failed) else type(exc).__name__)
-            if not self.failed:
+            if not self.failed and self.google is not None:          # else he switched it off, and it is no fault
                 self.failed, self.notice, self.gone = True, "google_failed", "google_fell"
             said.sound.put_nowait(False)
 
@@ -414,6 +415,9 @@ class Call:
             if piece is False:
                 if begun:                                            # it broke off: once more, whole
                     s += 1
+                if self.left:
+                    self.left = False
+                    self._never_back()
                 if self.failed and self.change is None:
                     self.changed = True
                     self._never_back()
@@ -433,8 +437,8 @@ class Call:
                                      "screen": said.screen})
 
     def _never_back(self) -> None:
-        """What the voice that failed has made already, or is making, is thrown away: he would hear it again between the
-        sentences of the Mac's voice. Those that wait for their turn see for themselves that it failed."""
+        """What the voice that failed, or that he switched off, has made already or is making is thrown away: he would hear it
+        again between the sentences of the Mac's voice. Those whose turn has not come see for themselves that it is over."""
         for said in _drain(self.todo):
             if said.task and said not in self.waiting:
                 said.task.cancel()

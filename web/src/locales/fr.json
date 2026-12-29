@@ -466,7 +466,7 @@
     "callLanguageDesc": "Un appel a une seule langue du début à la fin : Arslan l’écoute et répond dans cette langue. Un changement vaut dès le prochain appel.",
     "callLanguageApp": "Celle de l’app ({{language}})",
     "labelCallVoice": "La voix d’Arslan pendant un appel",
-    "callVoiceWhen": "Votre choix vaut dès le prochain appel. Si vous quittez la voix de Google, c’est immédiat.",
+    "callVoiceWhen": "Votre choix vaut dès le prochain appel. Dès que vous quittez la voix de Google, plus rien ne lui est envoyé.",
     "callVoiceDesc": "La voix de ce Mac n’envoie rien nulle part. Avec la voix de Google, chaque phrase prononcée par Arslan est envoyée à Google avec votre propre clé Gemini. Ces phrases peuvent contenir des éléments de la conversation, de vos fichiers et des documents d’un projet, même quand la réponse vient d’un modèle sur ce Mac. Les mots de passe et les clés qu’Arslan reconnaît ne sont pas envoyés. Votre propre voix n’est pas envoyée à Google.",
     "callVoiceTerms": "Si la facturation est activée pour le projet de la clé, Google indique ne pas utiliser ce texte pour améliorer ses produits et le conserver 55 jours pour détecter les abus. Avec une clé gratuite, Google peut l’utiliser et des personnes peuvent le lire. Arslan ne peut pas savoir de quel type est votre clé. Arslan demande à Google de ne pas enregistrer les requêtes ; un nouveau projet tient aussi un journal, jusqu’à ce que vous le désactiviez sur la page Logs de Google AI Studio.",
     "callVoiceMac": "Une voix de ce Mac",

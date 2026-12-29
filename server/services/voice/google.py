@@ -3,7 +3,7 @@ model takes part in the conversation.
 
 Used only in a call that began while the owner had picked one of his own Gemini keys for it in Settings
 (`voice_google_config_id`). A call keeps the key and the voice it began with. That they still hold is looked up before every
-sentence, so switching it off holds at once. The key and the text go to Google's own host only."""
+sentence, so nothing more is sent once it is switched off. The key and the text go to Google's own host only."""
 from __future__ import annotations
 
 import base64
