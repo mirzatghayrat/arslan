@@ -1308,6 +1308,21 @@ async def _answer_clarify(conversation_id: str, emit: EventSink, result: dict) -
     return None
 
 
+async def _phone_links(reply: str) -> dict[int, str]:
+    """The links to the turn's pages, for the phone alone: the Bridge puts them under the reply it streamed. None beside
+    a list in the reply's own text, as in the phone's history. They are never worth the reply: without them it goes on."""
+    from arslan.companion.source_links import has_footer
+    from server.services import execution_context, opened_pages
+    try:
+        if not reply or has_footer(reply) or not (pages := opened_pages.live()):
+            return {}
+        async with db_session.AsyncSessionLocal() as db:
+            return await opened_pages.links(db, {execution_context.current_run_id(): pages})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("the links under a reply could not be written (the reply goes without): %s", type(exc).__name__)
+        return {}
+
+
 async def _answer_reply(conversation_id: str, emit: EventSink, result: dict) -> str:
     """The reply, with the promise check's correction when it applies, stored with the turn's tool summary, and the
     stream closed with the turn's usage and the links the phone shows under the reply."""
@@ -1341,11 +1356,7 @@ async def _answer_reply(conversation_id: str, emit: EventSink, result: dict) -> 
                     f"{'重合成更正' if outcome['corrected'] else '模板更正'}")
     except Exception as exc:  # noqa: BLE001 — interception is never fatal
         logger.warning("promise interception failed (fail-open, answer kept): %s", exc)
-    from server.services import execution_context, opened_pages
-    links = {}
-    if full and (pages := opened_pages.live()):     # for the phone alone: the Bridge puts them under the reply it streamed
-        async with db_session.AsyncSessionLocal() as db:
-            links = await opened_pages.links(db, {execution_context.current_run_id(): pages})
+    links = await _phone_links(full)
     # T1b: the turn's native messages replay only the reply the model wrote; a reply the host added to here (the
     # promise correction) goes as text, so the next turns see what the user saw.
     if full != (result.get("final") or ""):

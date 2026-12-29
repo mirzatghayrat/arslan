@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from arslan.companion.source_links import LABELS, has_footer, source_link_footer
@@ -39,6 +41,14 @@ def test_a_link_the_user_gave_is_known_where_its_page_ended(given, ended):
 def test_what_the_user_wrote_may_be_no_address_at_all():
     page = _read("https://example.com/a")
     assert source_link_footer("https://a.example:99999/ https://[bad/ https://a:b/ http://x..y/ https:///a", [page]) != ""
+    assert source_link_footer("https://xn--n3h.net/x https://xn--your-domain.com https://xn--...", [page]) != ""
+
+
+def test_closing_brackets_without_end_take_no_time():
+    page, clock = _read("https://example.com/a"), time.thread_time()
+    assert source_link_footer("https://example.com/a" + ")" * 190_000, [page]) == ""
+    assert source_link_footer("https://example.com/a(b" + ")]}" * 60_000, [page]) != ""
+    assert time.thread_time() - clock < 2                   # the thread's own time; it was more than ten seconds
 
 
 @pytest.mark.parametrize("language", LABELS)

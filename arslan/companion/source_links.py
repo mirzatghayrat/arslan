@@ -1,5 +1,6 @@
 """Bounded navigation links; never proof that a claim is supported by a source."""
 import re
+from collections import Counter
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
@@ -35,9 +36,9 @@ def _place(url: str) -> tuple | None:
     """What two spellings of one address share: a page is listed where it ended, not as the user wrote it."""
     try:
         at = httpx.URL(url)
-    except httpx.InvalidURL:
+        return at.host.removeprefix("www."), at.port, at.path.rstrip("/"), at.query
+    except (httpx.InvalidURL, ValueError):      # ValueError: `host` reads an encoded name (`xn--…`), and it was none
         return None
-    return at.host.removeprefix("www."), at.port, at.path.rstrip("/"), at.query
 
 
 def _supplied(provided: str) -> set[tuple]:
@@ -46,8 +47,11 @@ def _supplied(provided: str) -> set[tuple]:
     for match in _URL.finditer(provided[:200_000]):
         candidate = match.group().rstrip(".,;:!?，。；：！？")
         pairs = {")": "(", "]": "[", "}": "{"}
-        while candidate and candidate[-1] in pairs and candidate.count(candidate[-1]) > candidate.count(pairs[candidate[-1]]):
-            candidate = candidate[:-1]
+        left, end = Counter(candidate), len(candidate)
+        while end and (last := candidate[end - 1]) in pairs and left[last] > left[pairs[last]]:
+            left[last] -= 1
+            end -= 1
+        candidate = candidate[:end]
         if _safe(candidate):
             out.add(_place(candidate))
     return out

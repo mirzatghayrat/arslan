@@ -202,6 +202,28 @@ async def test_a_turn_that_read_pages_is_replayed_as_the_model_had_it(execution_
     assert row.native_turn and row.display_content == "The first boat is at 07:40."
 
 
+@pytest.mark.parametrize("asked", ["is https://xn--n3h.net/x still up?", "I wrote https://xn--your-domain.com"])
+def test_an_address_that_is_none_costs_nobody_the_reply(app, model, asked):  # noqa: F811
+    model(_calls(_open("/start")), "Here it is.")
+    streamed, end = _say(app, asked)
+    assert _phone(app) == [streamed + end["links_text"]] == ["Here it is." + FOOTER] and _window(app) == ["Here it is."]
+
+
+def test_links_that_cannot_be_written_cost_nobody_the_reply(app, model, monkeypatch):  # noqa: F811
+    async def fails(*_):
+        raise OSError("made up")
+    monkeypatch.setattr(opened_pages, "links", fails)
+    model(_calls(_open("/start")), "Here it is.")
+    streamed, end = _say(app)
+    assert streamed == "Here it is." and end["message_id"] and "links_text" not in end and _window(app) == ["Here it is."]
+
+
+def test_a_model_that_writes_the_list_itself_gets_no_second_one(app, model):  # noqa: F811
+    model(_calls(_open("/start")), "Here it is." + FOOTER)
+    streamed, end = _say(app)
+    assert "links_text" not in end and _phone(app) == [streamed] == ["Here it is." + FOOTER]
+
+
 def test_none_under_an_empty_reply(app, monkeypatch):  # noqa: F811
     async def nothing(**_kwargs):
         return {"final": "", "tool_trace": []}
