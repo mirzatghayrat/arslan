@@ -21,6 +21,8 @@ fn main() {
             "voice_conversation_stop",
             "voice_mute",
             "voice_unmute",
+            "voice_stop_speaking",
+            "voice_open_settings",
             "island_shape",
             "island_open_conversation",
             "get_desktop_cat",

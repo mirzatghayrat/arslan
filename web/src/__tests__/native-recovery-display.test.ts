@@ -52,10 +52,10 @@ it("does not grant the recovery display native IPC permissions", () => {
   expect(granted.has("splash")).toBe(false);
 });
 
-it("gives the notch island only its own two commands and event listening", () => {
+it("gives the notch island only its own two commands, event listening, and mute, unmute and hang up for a call that is on", () => {
   const island = JSON.parse(readFileSync(resolve(root, "src-tauri/capabilities/island-ui.json"), "utf8"));
   expect(island.windows).toEqual(["island"]);
   expect([...island.permissions].sort()).toEqual([
-    "allow-island-open-conversation", "allow-island-shape", "core:event:allow-listen", "core:event:allow-unlisten",
+    "allow-island-open-conversation", "allow-island-shape", "allow-voice-conversation-stop", "allow-voice-mute", "allow-voice-unmute", "core:event:allow-listen", "core:event:allow-unlisten",
   ]);
 });

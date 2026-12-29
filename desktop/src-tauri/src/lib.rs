@@ -33,6 +33,7 @@ mod recovery_coordinator;
 mod recovery_ui;
 mod resident;
 // Internal preparation only; no IPC endpoint until trusted recovery UI is wired.
+mod call;
 #[cfg(target_os = "macos")]
 #[allow(dead_code)]
 mod recovery_control;
@@ -904,8 +905,10 @@ fn open_main_window(app: &tauri::AppHandle, port: u16) {
         // native drop handler of its own — every drop target is HTML — so
         // disabling it costs nothing.
         .disable_drag_drop_handler()
-        .on_page_load(|win, payload| {
-            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+        .on_page_load(|win, payload| match payload.event() {
+            // A page that loads again knows of no call and would leave the microphone open.
+            tauri::webview::PageLoadEvent::Started => voice::hang_up(win.app_handle(), "page"),
+            tauri::webview::PageLoadEvent::Finished => {
                 app_icon::restore(win.app_handle());
                 reveal(win.app_handle());
             }
@@ -1065,6 +1068,8 @@ pub fn run() {
             voice::voice_conversation_stop,
             voice::voice_mute,
             voice::voice_unmute,
+            voice::voice_stop_speaking,
+            voice::voice_open_settings,
             island::island_shape,
             island::island_open_conversation,
             cat::get_desktop_cat,
@@ -1103,10 +1108,12 @@ pub fn run() {
                 match resident::close_action(window.label(), resident::in_full_screen(window)) {
                     resident::CloseAction::Hide => {
                         api.prevent_close();
+                        voice::hang_up(window.app_handle(), "window");
                         let _ = window.hide();
                     }
                     resident::CloseAction::LeaveFullScreenThenHide => {
                         api.prevent_close();
+                        voice::hang_up(window.app_handle(), "window");
                         resident::leave_full_screen_then_hide(window);
                     }
                     resident::CloseAction::Close => {}

@@ -156,6 +156,17 @@ SOFTWARE.
 - Arslan's own helper `arslan-hands` (`desktop/hands/`) depends only on serde, serde_json
   and libc (MIT OR Apache-2.0).
 
+## The second ear of a call — `Arslan.app/Contents/Resources/listen/ear/`
+
+### handy-computer/transcribe.cpp — MIT License (verified 2026-12-25)
+- <https://github.com/handy-computer/transcribe.cpp>, release v0.6.0, the archive pinned by its SHA-256 in `packaging/build_ear.sh`.
+  Its libraries ship unchanged but for the app's signature; its header is `packaging/listen/ear/transcribe.h`.
+- It contains ggml, miniz and the Silero VAD, each under the MIT License. All four licence texts ship beside the libraries, in
+  `listen/ear/licenses/`.
+- The model, Transcribe 2 (Cohere, Apache-2.0), is not part of the app. Arslan fetches it, when its user presses for it, from
+  <https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf>, whose page names the same licence; the revision and the
+  SHA-256 are pinned in `server/services/voice/ear_model.py`.
+
 ## The Public Suffix List — inside the sidecar, as `tld/res/effective_tld_names.dat.txt` (0.1.64+)
 
 ### publicsuffix/list — Mozilla Public License 2.0 (verified at the source 2026-11-14)

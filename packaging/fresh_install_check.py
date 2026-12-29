@@ -347,6 +347,18 @@ def check_hands_bundle(app: pathlib.Path, c: Checks) -> None:
          "the Apache-2.0 notice and license ship with agent-desktop")
 
 
+def check_ear(app: pathlib.Path, c: Checks) -> None:
+    """The second ear of a call ships whole. Started without a model it ends with 2, and only if its libraries loaded: under the
+    hardened runtime they must carry the app's own team."""
+    ear = app / "Contents/Resources/listen/ear"
+    c.ok((ear / "ear.sb").is_file() and (ear / "licenses/LICENSE").is_file(), "the second ear ships with its sandbox and licences", str(ear))
+    try:
+        ran = subprocess.run([str(ear / "arslan-ear")], capture_output=True, text=True, timeout=30)
+        c.ok(ran.returncode == 2, "the second ear runs from the shipped bundle", f"exit {ran.returncode}: {ran.stderr[-500:]}")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        c.ok(False, "the second ear runs from the shipped bundle", str(exc))
+
+
 def check_version(app: pathlib.Path, port: int, token: str, c: Checks) -> None:
     """D2 (0.1.55): the backend reports the bundle's version and ships its notes.
     Before 0.1.55 /health said a hard-coded 0.1.0 and Arslan named an old version."""
@@ -863,6 +875,7 @@ def main() -> int:
     check_notices(app, c)
     check_bridge(app, c)
     check_cat(app, c)
+    check_ear(app, c)
 
     home = pathlib.Path(tempfile.mkdtemp(prefix="arslan-fresh-"))
     proc = None

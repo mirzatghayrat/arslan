@@ -114,6 +114,17 @@ def _kind_in(content: str) -> str | None:
     return None
 
 
+#: A paragraph whose last line announces a value: a label before a colon at its end, or a label as its last word.
+_ENDS_IN_LABEL = re.compile(rf"(?:{_LABELS[0]}|{_LABELS[1]})(?:[^\n]*:|\W*(?:is|=|是|为)?\W*)$", re.IGNORECASE)
+
+
+def ends_in_label(paragraph: str) -> bool:
+    """Whether what follows this paragraph is likely the value it names ("Your password:", "密码如下：", a heading
+    "Password"). The voice of a call uses it: it leaves out the next paragraph as well."""
+    text = re.sub(r"[*_`#]+", "", unicodedata.normalize("NFKC", visible_only(paragraph))).rstrip()
+    return bool(text) and text[-1] not in ".。!?" and _ENDS_IN_LABEL.search(text) is not None
+
+
 REMOVED = "[secret removed]"
 #: A private key's whole block, not only the header line `_SECRET_PATTERNS` finds (to its end line, or the end).
 _PRIVATE_KEY_BLOCK = re.compile(r"-----BEGIN (?:[A-Z ]*PRIVATE KEY|OPENSSH PRIVATE KEY)-----.*?"

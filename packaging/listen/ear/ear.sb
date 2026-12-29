@@ -1,0 +1,19 @@
+(version 1)
+; What arslan-ear may do: read the model and its own program folder, and use the graphics chip. All else is refused, so a fault in the
+; library or in a model file reaches no network, no file of his, no other program and no microphone. The sound comes in
+; through its input. EAR: the folder of the program and its libraries. MODEL: the model file. Both without symbolic links.
+; What it needs of the system is named here. The system's own profile is not imported: it opens services that can reach outside.
+(deny default)
+(allow process-exec (literal (string-append (param "EAR") "/arslan-ear")))
+(allow file-read* file-map-executable (subpath (param "EAR")) (subpath "/System/Library") (subpath "/usr/lib")
+  (subpath "/System/Volumes/Preboot/Cryptexes/OS"))
+(allow file-read* (literal (param "MODEL")) (literal "/") (literal "/dev/null") (literal "/dev/urandom"))
+; What kind of Mac this is, and not how another program was started. It can still learn which programs run and the name and number of
+; this Mac: with no way out it has nobody to tell.
+(deny process-info*)
+(allow process-info* (target self))
+(allow sysctl-read)
+(deny sysctl-read (sysctl-name-prefix "kern.proc"))
+; The graphics chip, and the service that compiles its code.
+(allow iokit-open (iokit-connection "IOAccelerator") (iokit-user-client-class "IOSurfaceRootUserClient"))
+(allow mach-lookup (xpc-service-name "com.apple.MTLCompilerService"))

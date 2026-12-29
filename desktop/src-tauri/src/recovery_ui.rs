@@ -383,7 +383,7 @@ impl Steps for NativeSteps {
         self.show_maintenance()?;
         self.recheck_target()?;
         let _ = crate::listen::voice_stop(self.app.clone());
-        let _ = crate::voice::voice_conversation_stop(self.app.clone());
+        crate::voice::stop(&self.app);
         let child = self
             .app
             .state::<crate::Sidecar>()
@@ -535,7 +535,7 @@ pub(crate) fn begin_backup(app: AppHandle) {
             // gate owns native actions and the stopped backend cannot accept
             // workspace writes; the completion modal is the only next action.
             let _ = crate::listen::voice_stop(app.clone());
-            let _ = crate::voice::voice_conversation_stop(app.clone());
+            crate::voice::stop(&app);
             let child = app
                 .state::<crate::Sidecar>()
                 .0
