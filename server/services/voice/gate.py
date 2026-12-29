@@ -1,7 +1,8 @@
 """The one gate for everything that is spoken (section 4 of the spec): the server cuts the sentences out of the reply it
 is streaming, and only what comes out here reaches a voice.
 
-It does two things. It does not spell out code, tables, links and markup. And it holds back passwords and keys: from the
+It does three things. It does not spell out code, tables, links and markup. It leaves out a sentence that the voice of this
+call cannot say whole. And it holds back passwords and keys: from the
 place where one is found, the rest of its paragraph or list is left out, since recovery codes or a second value carry no
 label; after a line that ends in a label, what stands under it is left out too, also as the next paragraph. Looked at
 are both the text as it came and the words as they would be spoken. What a secret is, `secret.py`
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from server.services.voice.secret import ends_in_label, holds_secret
 
@@ -75,7 +76,8 @@ class Gate:
     """One reply. `feed` takes its text as it comes, `finish` says that a stretch of it is over; both return what is to be
     spoken: sentences, and `ON_SCREEN` or `CODE_ON_SCREEN` at most once."""
 
-    def __init__(self) -> None:
+    def __init__(self, can_say: Callable[[str], bool] | None = None) -> None:
+        self.can_say = can_say         # none: the voice says anything
         self.text = ""                 # what has come and is not dealt with yet
         self.block = ""                # what has been dealt with of the paragraph at hand
         self.spoken = ""               # and what of it was spoken
@@ -191,6 +193,9 @@ class Gate:
                 # As it came, with what is there of the rest; and all that would be spoken now.
                 if self.over or holds_secret(self.block[-_LOOK:] + come) or holds_secret(self.spoken[-_LOOK:] + words):
                     self.held, words = True, ""
+                    out += self._on_screen()
+                elif words and self.can_say and not self.can_say(words):
+                    words = ""
                     out += self._on_screen()
             self.block, at = self.block + piece, at + size
             if self.held:

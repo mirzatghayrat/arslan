@@ -35,8 +35,7 @@ class _Failed(Exception):
 
 @dataclass(frozen=True)
 class File:
-    """When a pin moves, `Model.part` needs a name of the pin's own (a part of the old file would be gone on with), and a
-    file of the old pin on his disk is told from the new one by its size only."""
+    """When a pin moves, a whole file of the old one on his disk is told from the new one by its size only."""
     name: str
     bytes: int
     sha256: str
@@ -89,7 +88,8 @@ class Model:
         return config.data_dir() / self.place
 
     def part(self, file: File) -> Path:
-        return self.folder / (file.name + ".part")
+        """Named after the pin: a part of an earlier one is never gone on with."""
+        return self.folder / f"{file.name}.{file.sha256[:8]}.part"
 
     def _here(self, file: File) -> bool:
         return _size(self.folder / file.name) == file.bytes
@@ -138,9 +138,21 @@ class Model:
         for file in self.files:
             self.part(file).unlink(missing_ok=True)
             (self.folder / file.name).unlink(missing_ok=True)
+        self._clear(set())
+
+    def _clear(self, keep: set[str]) -> None:
+        """Every other file in its folder goes: they are what an earlier pin left. Never a folder or a link, nor anything
+        where a link leads."""
+        if self.folder.is_symlink() or not self.folder.is_dir():
+            return
+        with os.scandir(self.folder) as there:
+            for entry in there:
+                if entry.name not in keep and entry.is_file(follow_symlinks=False):
+                    os.unlink(entry.path)
 
     async def _run(self) -> None:
         try:
+            self._clear({name for file in self.files for name in (file.name, self.part(file).name)})
             for file in self.files:
                 if self._here(file):
                     continue

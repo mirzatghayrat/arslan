@@ -9,7 +9,7 @@ from server.services import runtime_messages
 from server.services.voice.sounds import Sounds
 
 PACK = os.environ.get("ARSLAN_VOICE_PACK", "")
-pytestmark = pytest.mark.skipif(not PACK, reason="the voice is a download of 387 MB")
+pytestmark = pytest.mark.skipif(not PACK, reason="the voice is a download of 360 MB")
 
 
 @pytest.fixture(scope="module")

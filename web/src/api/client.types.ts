@@ -1276,14 +1276,15 @@ export interface ModelCall { role: string; provider: string; model: string }
 
 /** What Settings offers for the voice of a call: the Gemini keys that talk to Google itself, by name, and Google's voices;
  *  and `chosen`, the key that is in use now, null for the Mac's own voice. */
-/** The second ear's model on the server's Mac: `why` it stopped, or null when the app went away meanwhile. */
-export interface EarModel {
+/** A model of a call on the server's Mac, the second ear's or the voice: `why` its download stopped, or null when the app
+ *  went away meanwhile. */
+export interface CallModel {
   state: "absent" | "downloading" | "stopped" | "ready" | "unfit";
   done: number;
   total: number;
   why: "network" | "space" | "failed" | null;
-  offered: boolean;
 }
+export interface EarModel extends CallModel { offered: boolean }
 
 export interface VoiceOptions {
   keys: { id: number; label: string }[];

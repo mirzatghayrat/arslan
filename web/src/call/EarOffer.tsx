@@ -3,12 +3,12 @@
 import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
-import { gigabytes, percent, useEar, useEarModel } from '../lib/earModel';
+import { gigabytes, percent, useWatched, useEarModel } from '../lib/callModels';
 import type { Call } from './machine';
 
 export default function EarOffer({ call }: { call: Call }) {
   const { t, i18n } = useTranslation();
-  const ear = useEar(call.on);
+  const ear = useWatched(useEarModel, call.on);
   const { offeredIn, takenIn, offer, close, download } = useEarModel();
   const open = call.on && ear?.state === 'absent' && !ear.offered;
   useEffect(() => {

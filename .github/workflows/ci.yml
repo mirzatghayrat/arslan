@@ -240,6 +240,12 @@ jobs:
           code=0; "$RUNNER_TEMP/ear/arslan-ear" || code=$?
           test "$code" = 2
 
+      - name: The voice of a call builds
+        run: |
+          packaging/build_mouth.sh "$RUNNER_TEMP/mouth"
+          code=0; "$RUNNER_TEMP/mouth/arslan-mouth" || code=$?
+          test "$code" = 2
+
       - name: Arslan Bridge builds and self-tests
         # The iPhone companion helper (desktop/bridge). Unsigned here; the release
         # build signs and notarizes it, and fresh_install_check checks what shipped.

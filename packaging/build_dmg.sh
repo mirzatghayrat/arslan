@@ -177,6 +177,8 @@ test -x "$TAURI/binaries/listen/arslan-voice" \
 
 # The second ear of a call, beside the helper that starts it. It signs itself, as the Bridge does.
 "$HERE/build_ear.sh" "$TAURI/binaries/listen/ear"
+# And the voice that is made on this Mac, which the server starts (server/services/voice/kokoro.py).
+"$HERE/build_mouth.sh" "$TAURI/binaries/listen/mouth"
 
 step "[4c/7] building Arslan Hands"
 # --------------------------------------------------------------------------

@@ -517,6 +517,8 @@ STARTERS = {
                                             "profile where seatbelt can't start, for an approved plain osascript or "
                                             "`shortcuts run`"),
     "server/services/video_input.py": (1, "ffmpeg on a file: a fixed tool"),
+    "server/services/voice/kokoro.py": (1, "Arslan's own voice, one program with a downloaded model file: a default-deny "
+                                           "profile of its own (no network, write or program), an empty environment"),
 }
 
 _START = re.compile(r"create_subprocess_exec\(|create_subprocess_shell\(|subprocess\.(?:Popen|run|check_output|call|"

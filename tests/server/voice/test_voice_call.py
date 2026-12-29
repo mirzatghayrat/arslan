@@ -926,7 +926,7 @@ async def test_when_it_fails_he_hears_and_reads_nothing_of_it_and_no_sentence_wa
     phone.text("Hello there.")
     phone.frame("stream_end")
     assert await phone.got() == [(1, 1, "♪"), ("end", 1)]
-    assert not phone.call.failed and not phone.call.noticed and "voice" not in caplog.text
+    assert not phone.call.failed and not phone.call.notice and "voice" not in caplog.text
 
 
 async def test_once_google_failed_in_a_reply_no_step_of_it_opens_a_connection(phone, wdb, at_google, monkeypatch):
