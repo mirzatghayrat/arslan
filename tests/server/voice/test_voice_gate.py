@@ -261,6 +261,7 @@ GIVES_A_SECRET = [
     "密码如下：芝麻开门",
     "The password has been changed to tiger.",
     "Your passphrase is **correct horse battery staple**.",
+    "I set the password, see " + "." * 300 + "hunter22 for it.",
 ]
 ONLY_NAMES_ONE = [
     "The API key is missing from the config.",
@@ -425,6 +426,22 @@ for start, piece in {kinds!r}:
     assert ran.returncode == 0, ran.stderr[-500:]
 
 
+def test_a_check_costs_no_more_than_its_text_is_long():
+    """Four times the text, not sixteen times the time. Of each, thousands of places in it are looked at one by one."""
+    in_its_own_process("""
+    from server.services.voice.secret import holds_secret
+    took = []
+    for size in (1500, 6000):
+        all, runs = text(start, piece, size), []
+        for _ in range(5):
+            begun = time.process_time()
+            assert not holds_secret(all), (start, piece)
+            runs.append(time.process_time() - begun)
+        took.append(min(runs))
+    assert took[1] < 8 * took[0] + 0.002, (start, piece, took)
+""", [("密码页面。", "点击“确定”。"), ("The password is old. ", "It was in 1998. "), ("密码页面。", "嗯……。")])
+
+
 def test_what_a_piece_costs_does_not_grow_with_what_came_before_it():
     """As a reply comes: the same 2,000 characters after a short and after a long beginning."""
     in_its_own_process("""
@@ -475,19 +492,35 @@ def test_from_its_ceiling_on_a_stretch_stays_on_the_screen_and_he_is_told_once(s
 
 
 @pytest.mark.parametrize("size", [None, 8])
+def test_a_line_of_one_sentence_is_one_piece(size):
+    assert spoken("- 好了。\n" * 400, size) == ["好了。"] * gates._MOST + [ON_SCREEN]
+    assert spoken("The build is ready. " * gates._MOST, size) == ["The build is ready."] * gates._MOST       # nothing is left
+
+
+@pytest.mark.parametrize("size", [None, 8])
 def test_code_tables_and_what_is_held_do_not_bring_the_ceiling_nearer(size):
     much = "```\nx = 1. y!\n```\n" * 400 + "| a. | b! |\n" * 400 + f"\n\n{KEY} " + "One more. " * 400
     assert spoken(f"Look.\n{much}\n\nIt is done.", size) == ["Look.", ON_SCREEN, "It is done."]
 
 
 @pytest.mark.parametrize("size", [None, 8])
-@pytest.mark.parametrize("end,then", [("Here is the password:", "zebra giraffe"), ("Your passwords:\n- giraffe\n", "- zebra"), ("### Password\n\n", "zebra")])
+@pytest.mark.parametrize("end,then", [("Here is the password:", "zebra giraffe"), ("Your passwords:\n- giraffe\n", "- zebra"), ("### Password\n\n", "zebra"),
+                                      ("Here is the password for the account that we set up together yesterday evening, so that you can sign in from the other computer as well:", "zebra giraffe")])
 def test_a_label_at_the_end_of_what_was_not_read_holds_what_stands_under_it(size, end, then):
     gate, text = Gate(), "The build is ready. " * 1000 + "\n\n" + end
     for at in range(0, len(text), size or len(text)):
         gate.feed(text[at:at + (size or len(text))])
     gate.finish()
     assert gate.feed(f"{then}\n\nKeep it safe.\n") == [ON_SCREEN, "Keep it safe."]
+
+
+@pytest.mark.parametrize("size", [None, 8])
+def test_a_label_on_both_sides_of_the_ceiling_counts_too(size):
+    gate, text = Gate(), "The build is ready. " * (gates._MOST - 1) + "The password? It is the one word that stands right here:"
+    for at in range(0, len(text), size or len(text)):
+        gate.feed(text[at:at + (size or len(text))])
+    gate.finish()
+    assert gate.feed("zebra\n\nKeep it safe.\n") == [ON_SCREEN, "Keep it safe."]
 
 
 @pytest.mark.parametrize("ceiling", [1, 3, 7])
@@ -520,6 +553,12 @@ def test_a_line_of_more_than_is_looked_at_is_decided_when_it_has_all_come(line):
 LONG = "tiger " * 2000                                    # more than the gate looks at with a piece
 
 
+def test_a_line_that_was_waited_for_does_not_keep_the_next_sentence_waiting():
+    gate = Gate()
+    assert gate.feed("word " * 1700) == [ON_SCREEN] and gate.feed("\n\nOne is here. Two") == ["One is here."]
+    assert gate.finish() == ["Two"] and gate.feed("-") == [] and gate.feed(" One is here. Two") == ["One is here."]
+
+
 @pytest.mark.parametrize("size", [None, 50])
 @pytest.mark.parametrize("text,out", [
     # A line that opens code: nothing after it before the code is really closed, and never if it is not.
@@ -544,6 +583,17 @@ def test_what_stands_behind_a_line_of_more_than_is_looked_at(text, out, size):
                                  "\n" + "tiger " * 6000 + "and the other password:" + " " * 5000 + "\n\nzebra"])
 def test_a_paragraph_that_is_held_and_taken_at_once_still_holds_what_it_names(end, size):
     assert spoken(f"{KEY}. {'One more thing. ' * 2500}{end}\n\nIt is done.", size) == [ON_SCREEN, "It is done."]
+
+
+def test_the_cut_of_a_held_paragraph_keeps_the_label_at_its_end():
+    label = "The other password, for the account that we set up together yesterday evening so that you can sign in from the other computer as well:"
+    much = "One more thing. "
+    much *= (16 * gates._LOOK - len(KEY)) // len(much) - 1      # it is the label that brings the paragraph above what is kept
+    assert spoken(f"{KEY}. {much}{label}\n\nzebra\n\nIt is done.") == [ON_SCREEN, "It is done."]
+
+
+def test_a_name_far_behind_its_value_counts_when_it_has_come():
+    assert spoken("It is hunter22. " + "One more thing. " * 200 + "That is the password.") == [ON_SCREEN]
 
 
 @pytest.mark.parametrize("size", [8, 10**9])

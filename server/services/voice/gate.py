@@ -175,7 +175,7 @@ class Gate:
             opens = _OPEN.search(line if long else _CLOSED.sub(lambda m: " " * len(m.group()), line)) if end is None else None
             self.shown = self.shown or "```" in piece
             words = "" if self.held else _plain(piece[:opens.start()] if opens else piece)
-            if not self.held:
+            if not self.held and not piece.isspace():              # what is left of a line behind its last sentence is no piece
                 self.checks += 1
                 if self.checks > _MOST:
                     self.over = self.held = self.item = True   # held like a list: what goes on with it stays out too

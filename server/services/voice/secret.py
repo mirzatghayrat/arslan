@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterator
 
 from arslan.companion import content_policy
 
@@ -66,8 +67,8 @@ _LOOSE = re.compile(r"(?a:\b)(?:keys?|tokens?|secrets?|pin|codes?)(?:['’]s\b|\
 _NAMED = re.compile(_NAME, re.IGNORECASE)
 #: Letters with a sign in the middle, or that change their case again and again.
 _NO_WORD = re.compile(r"(?<![\w./@-])(?=[^\s]{6})[A-Za-z]+[#$%&*+=!^][A-Za-z#$%&*+=!^]*[A-Za-z]\b|\b[A-Za-z]*(?:[a-z][A-Z]+){3}[A-Za-z]*\b", re.ASCII)
-#: Anywhere in a paragraph that names a secret: letters with digits, or four digits and more.
-_VALUE = re.compile(r"(?<![\w./@-])(?:(?=[\w#$%&*+=!@.-]{4})(?=[^\s\d]*\d)(?:(?=[\w#$%&*+=!@.-]*[A-Za-z])[\w#$%&*+=!@.-]+|\d[\d -]{2,}\d)"
+#: Anywhere in a paragraph that names a secret: letters with digits, or four digits and more. `_values` looks for the digit.
+_VALUE = re.compile(r"(?<![\w./@-])(?:(?=[\w#$%&*+=!@.-]{4})(?:(?=[\w#$%&*+=!@.-]*[A-Za-z])[\w#$%&*+=!@.-]+|\d[\d -]{2,}\d)"
                     r"|\d(?: ?\d){3,})(?![\w/@])",
                     re.ASCII)
 #: Four single digits and more, as one reads them out: "4, 8, 2, 1".
@@ -95,16 +96,34 @@ def _form(text: str) -> str:
     return re.sub(r"\\(?=[!-/:-@\[-`{-~])", "", unicodedata.normalize("NFKC", content_policy.visible_only(text)))
 
 
+def _values(text: str) -> Iterator[re.Match]:
+    """What has the form of one and a digit before the next blank. The next digit or blank is looked for once for all that
+    stands before it: from each place anew, the time would grow with the square of the text."""
+    stop = None
+    for m in _VALUE.finditer(text):
+        if not stop or stop.start() < m.start():
+            stop = re.compile(r"[\s\d]", re.ASCII).search(text, m.start())
+        if not stop:
+            return
+        if stop.group().isdigit():
+            yield m
+
+
+def _near(pattern: re.Pattern, text: str, end: int) -> bool:
+    """Whether this stands right before `end`. Not looked for from the start of the text: the time, as above."""
+    return bool(pattern.search(text, max(0, end - 40), end))
+
+
 def _looks_like_one(text: str) -> bool:
     """Whether a paragraph that names a secret holds something, anywhere, that has the look of a value."""
     return bool(_NO_WORD.search(text) or _ONE_BY_ONE.search(text)) or any(
-        not (_NO_VALUE.fullmatch(m.group().strip(".!-")) or (" " not in m.group() and _COUNTED.match(text, m.end())) or _YEAR.search(text[:m.end()]))
-        for m in _VALUE.finditer(text))
+        not (_NO_VALUE.fullmatch(m.group().strip(".!-")) or (" " not in m.group() and _COUNTED.match(text, m.end())) or _near(_YEAR, text, m.end()))
+        for m in _values(text))
 
 
 def _set_off(text: str) -> bool:
     return any(not (_NAMED.search(m[m.lastindex]) or _NO_SECRET.fullmatch(m[m.lastindex])
-                    or _PLACE_BEFORE.search(text[:m.start()]) or _PLACE_AFTER.match(text, m.end())) for m in _SET_OFF.finditer(text))
+                    or _near(_PLACE_BEFORE, text, m.start()) or _PLACE_AFTER.match(text, m.end())) for m in _SET_OFF.finditer(text))
 
 
 def _holds(text: str) -> bool:
