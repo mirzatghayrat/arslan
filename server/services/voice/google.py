@@ -10,7 +10,9 @@ import base64
 import json
 import time
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 import httpx
 from sqlalchemy import delete, select
@@ -20,6 +22,7 @@ from arslan.llm.providers.gemini_provider import GeminiProvider
 from server.db import session as db_session
 from server.db.models import ProviderConfig, Setting
 from server.services import provider_config_service, settings_service
+from server.services.voice.asked import Failed, failed
 
 MODEL = "gemini-3.8-flash-tts"
 #: Google's names; the first is used until he picks another.
@@ -35,23 +38,22 @@ _used: float | None = None
 FRESH_S = http_pool.KEEPALIVE_S / 2
 
 
-#: httpcore's words for a connection that closed before an answer began. A nonsensical answer is the same class of fault.
-_CLOSED = "Server disconnected without sending a response"
-
-
-class Failed(Exception):
-    """Google gave no sound, or not all of it. Says why without the text or the key. `how`, for the count: "slow", "refused" (it
-    answered, and not with sound) or "fell" (the connection). `unanswered`: it closed before an answer began."""
-    def __init__(self, why: str, how: str = "refused", unanswered: bool = False) -> None:
-        super().__init__(why)
-        self.how, self.unanswered = how, unanswered
-
-
 @dataclass(frozen=True)
 class Choice:
     key: str = field(repr=False)
     voice: str
     config: int
+    name: ClassVar[str] = "google"
+    turn: ClassVar = nullcontext()                                   # it makes several sentences at once
+
+    async def holds(self) -> bool:
+        return await holds(self)
+
+    async def open_early(self) -> None:
+        await open_early(self)
+
+    def speak(self, text: str, fresh: bool = False) -> AsyncIterator[str]:
+        return speak(self, text, fresh)
 
 
 def usable(row: ProviderConfig) -> bool:
@@ -143,11 +145,8 @@ async def speak(choice: Choice, text: str, fresh: bool = False) -> AsyncIterator
         whole = True
         if not size:
             raise Failed("no sound")
-    except httpx.TimeoutException as exc:
-        raise Failed(type(exc).__name__, "slow") from None
     except httpx.HTTPError as exc:
-        closed = isinstance(exc, (httpx.ReadError, httpx.WriteError)) or str(exc).startswith(_CLOSED)
-        raise Failed(type(exc).__name__, "fell", closed and not answered) from None
+        raise failed(exc, answered) from None
     except (ValueError, AttributeError) as exc:
         raise Failed(type(exc).__name__) from None
     finally:
