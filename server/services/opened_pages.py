@@ -21,11 +21,13 @@ from server.db.models import RunStep
 #: A reply's list holds the first so many. An address past the length is left out: cut, it would lead somewhere else.
 MOST, LONGEST_URL, LONGEST_TITLE = 50, 2048, 200
 
-#: A field of a query, also of an address inside it, and the names that keep an address off the list: the footer's, and
-#: these as a whole name or a part of one. Stricter than the footer, since the list is kept longer than a run's details.
+#: A field of a query, also of an address inside it, and the names that keep an address off the list: the footer's, these as
+#: a whole name or a word of one (`user_pass`, `sessionId`), and some written as one word. Stricter than the footer, since
+#: the list is kept longer than a run's details.
 _FIELD = re.compile(r"(?:^|[?&;#])([^?&;#=]*)=")
 _NAMES = re.compile(rf"{_SECRET.pattern}|(?<![a-z0-9])(?:pass|passwd|pwd|passcode|pin|otp|sig|sign|auth|key|code|session|sid|jwt"
-                    r"|ticket|nonce|state)(?![a-z0-9])", re.I)
+                    r"|ticket|nonce|state)(?![a-z0-9])|sess(?:ion)?id|passphrase|(?:auth|access|private)(?:key|code)", re.I)
+_CAPITAL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 #: What a page's head is read for: past a comment and what else can hold a title that isn't the page's, up to its body.
 _HEAD = re.compile(r"<!--.*?(?:-->|\Z)|<(script|style|svg|template|noscript)(?=[\s/>]).*?(?:</\1|\Z)"
                    r"|(?P<title><title(?:\s[^<>]*)?>)|(?P<body><body[\s>])", re.I | re.S)
@@ -48,7 +50,7 @@ def page(url: str, title: str | None) -> dict | None:
         query = at.query.decode()
         while (plain := unquote(query)) != query:       # an address in a value is encoded, one in that twice
             query = plain
-        if any(map(_NAMES.search, _FIELD.findall(query))):
+        if any(_NAMES.search(_CAPITAL.sub("_", name)) for name in _FIELD.findall(query)):
             return None
     except (httpx.InvalidURL, ValueError, TypeError):
         return None

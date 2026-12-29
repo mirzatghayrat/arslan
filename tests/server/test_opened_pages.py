@@ -385,8 +385,8 @@ def test_the_address(url, shown):
     ("design=1&encode=2&passage=3&author=4&spin=5", True), ("next=https%3A%2F%2Fb.example%2F%3Fpage%3D2", True),
     *[(f"{name}=made-up", False) for name in (
         "pass", "passwd", "pwd", "passcode", "pin", "otp", "sig", "sign", "auth", "key", "code", "session", "sid", "jwt", "ticket",
-        "nonce", "state", "KEY", "auth_key", "x-amz-sig", "login.code", "access_key", "user[pass]", "api_key", "X-Amz-Signature",
-        "client_secret", "p%77d", "token[]")],
+        "nonce", "state", "KEY", "auth_key", "sessionId", "authCode", "PHPSESSID", "authkey", "x-amz-sig", "login.code",
+        "access_key", "user[pass]", "api_key", "X-Amz-Signature", "client_secret", "p%77d", "token[]")],
     ("a=1;token=made-up", False), ("a=1&amp;pwd=made-up", False), ("token=", False), ("next=/x?sid=made-up", False),
     ("next=https%3A%2F%2Fb.example%2F%3Ftoken%3Dmade-up", False), ("next=https%3A%2F%2Fb.example%2F%23code%3Dmade-up", False),
     ("a=https%3A%2F%2Fb.example%2F%3Fnext%3Dhttps%253A%252F%252Fc.example%252F%253Fx%253D1%2526pin%253Dmade-up", False),
