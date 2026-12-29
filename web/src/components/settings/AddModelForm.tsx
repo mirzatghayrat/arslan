@@ -12,7 +12,7 @@ import type { ModelInfo } from '../../api/client.types';
 import Select, { type SelectOption } from '../Select';
 import ModelCombobox from '../ModelCombobox';
 import ToolTransportWarning from './ToolTransportWarning';
-import KeyField, { TrialLine, type KeyTrial } from './KeyField';
+import KeyField, { looksShortened, ShortenedLine, TrialLine, type KeyTrial } from './KeyField';
 import { INPUT_CLS, LABEL_CLS } from './ProviderDetailPane';
 
 /** Draft state for the add-new flow (owned by the container as state). */
@@ -61,6 +61,7 @@ export default function AddModelForm({ draft, trial, busy, providerLabel, provid
   const modelSource = preview?.state === 'live' ? 'live' : preview?.state === 'loading' ? 'loading' : 'built-in';
   const models = preview?.state === 'live' ? preview.models : builtInModels;
   const failed = trial?.state === 'failed';
+  const shortened = looksShortened(draft.api_key);
   return (
     <div data-testid="provider-detail-pane" className="set-fields min-w-0 space-y-3.5">
       <div className="min-w-0">
@@ -80,7 +81,7 @@ export default function AddModelForm({ draft, trial, busy, providerLabel, provid
           <input type="text" data-testid="provider-draft-baseurl" value={draft.base_url} onChange={(e) => onBaseUrl(e.target.value)}
             onBlur={onBaseUrlBlur} placeholder={baseUrlPlaceholder || t('settings.labelBaseUrl')} aria-label={t('settings.labelBaseUrl')}
             className={INPUT_CLS} />
-          {draft.base_url !== draft.committed_base_url && draft.api_key.trim() && (draft.base_url.trim() || draft.provider !== 'custom') && (
+          {draft.base_url !== draft.committed_base_url && draft.api_key.trim() && !shortened && (draft.base_url.trim() || draft.provider !== 'custom') && (
             <div className="key-line" role="status" data-testid="provider-draft-address-line">
               <b>{t('modelKeys.keyNotSent')}</b>
               <button type="button" data-testid="provider-draft-address-check" onClick={onAddressCheck}>{t('modelKeys.checkNow')}</button>
@@ -100,7 +101,7 @@ export default function AddModelForm({ draft, trial, busy, providerLabel, provid
           replaceLabel={t(failed ? 'modelKeys.pasteAnother' : 'modelKeys.replace')} />
         {trial
           ? <TrialLine trial={trial} isNew={false} provider={providerLabel} testId="provider-draft-trial" onRetry={onKeyRetry} />
-          : draft.provider && (
+          : shortened ? <ShortenedLine testId="provider-draft-shortened" /> : draft.provider && (
             <p data-testid="provider-draft-key-hint" className="key-line">{t('settings.addModelKeyHint', { provider: providerLabel })}</p>
           )}
       </div>
@@ -142,7 +143,7 @@ export default function AddModelForm({ draft, trial, busy, providerLabel, provid
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <button type="button" data-testid="provider-draft-confirm" onClick={onConfirm}
-          disabled={!draft.provider || !draft.model || (draft.provider === 'custom' && !draft.base_url.trim()) || busy}
+          disabled={!draft.provider || !draft.model || (draft.provider === 'custom' && !draft.base_url.trim()) || shortened || busy}
           className="rounded-[9px] bg-foreground px-3 py-[5px] text-[13px] text-background transition-opacity hover:opacity-90 disabled:opacity-30">
           {t(failed ? 'modelKeys.addAnyway' : 'settings.btnAddConfirm')}
         </button>

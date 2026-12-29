@@ -15,7 +15,7 @@ import CapabilityBadges from './CapabilityBadges';
 import UnpricedNote from '../models/UnpricedNote';
 import ToolTransportWarning from './ToolTransportWarning';
 import AddressField, { type AddressTrial } from './AddressField';
-import KeyField, { TrialLine, type KeyTrial } from './KeyField';
+import KeyField, { looksShortened, ShortenedLine, TrialLine, type KeyTrial } from './KeyField';
 import { hasKey } from './ProviderCard';
 import { formatRelativeTime } from './relativeTime';
 
@@ -112,6 +112,8 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
         {trial ? (
           <TrialLine trial={trial} isNew={saved} withAddress={newAddress} provider={props.providerLabel} testId={`provider-config-trial-${index}`}
             onRetry={() => props.onKeyCommit(trial.key)} onKeep={saved ? props.onKeyCancel : undefined} onSave={props.onKeySaveAnyway} />
+        ) : looksShortened(typedKey ?? '') ? (
+          <ShortenedLine testId={`provider-config-shortened-${index}`} />
         ) : typedKey !== null && saved ? (
           <div className="key-line"><span>{t(newAddress ? 'modelKeys.pasteWaits' : 'modelKeys.oldStays')}</span></div>
         ) : noAddress ? (
