@@ -95,12 +95,13 @@ class Call:
         #: good (`failed`), the system's voice says so and speaks to the end. A call changes its voice this once and never back.
         self.mouth = mouth
         self.google = begun                                          # none: not in this call, or no longer
+        self.retried = 0                                             # sentences Google said at the second try
         self.left = False                                            # he ended it, and the Mac's voice has not begun yet
         self.change: _Said | None = None                             # the line that says so, once it is handed over
         self.changed = self.told_change = False                      # the system's voice speaks; he began to hear the line
         self.too_long = 0                                            # stretches of the turns before that met the gate's ceiling
         self.not_said = 0                                            # sentences left out because it has no sound for a word
-        self.gone = ""                                               # how it failed: "voice_fell", "voice_slow" or "google_fell"
+        self.gone = ""                                               # how it failed: "voice_fell" or "voice_slow", or "google_" and `Failed.how`
         self.out: asyncio.Queue = asyncio.Queue()                    # commands for the helper; None: the call is over
         self.over = False
         self.run: int | None = None                                  # the turn that is spoken
@@ -153,7 +154,7 @@ class Call:
         if _call is self:
             _call = None
         kept = {k: v for k, v in (("second_ear", self.waits), ("not_said", self.not_said),
-                                 ("too_long", self.too_long + self.gate.met), (self.gone, 1), ("voice_changed", int(self.changed))) if k and v}
+                                 ("too_long", self.too_long + self.gate.met), (self.gone, 1), ("google_retried", self.retried), ("voice_changed", int(self.changed))) if k and v}
         if kept:                                                     # with the conversation, and gone with it; numbers only
             kept = asyncio.create_task(recap_service.log_event(self.conversation_id, "call", kept, ""))
             _keeping.add(kept)
@@ -370,23 +371,32 @@ class Call:
             self.waiting.discard(said)
         if self.mouth is not None:
             return await self._made_here(said)
+        if self.google is None:
+            return said.sound.put_nowait(False)
         try:
-            if self.google is not None and not await google.holds(self.google):
-                self.google, self.left = None, True                  # he switched it off: he knows, and it is not said
-            choice = None if self.failed else self.google
-            if choice is None:
-                return said.sound.put_nowait(False)
             last = clock() + _LONGEST_S
             async with usage_ledger.scope("voice", self.conversation_id), asyncio.timeout(_SILENT_S) as limit:
-                async for piece in google.speak(choice, said.text):
-                    said.sound.put_nowait(piece)
-                    limit.reschedule(min(clock() + _SILENT_S, last))
+                for again in (False, True):                          # both within one limit
+                    if self.google is not None and not await google.holds(self.google):
+                        self.google, self.left = None, True          # he switched it off: he knows, and it is not said
+                    if self.failed or self.google is None:
+                        return said.sound.put_nowait(False)
+                    try:
+                        async for piece in google.speak(self.google, said.text, fresh=again):
+                            said.sound.put_nowait(piece)
+                            limit.reschedule(min(clock() + _SILENT_S, last))
+                        self.retried += again
+                        break
+                    except google.Failed as exc:
+                        if again or not exc.unanswered:              # a kept connection was gone already: that is no refusal
+                            raise
             said.sound.put_nowait(None)
         except Exception as exc:  # noqa: BLE001 — whatever is wrong with Google, the call goes on
             logger.warning("voice: Google did not speak a sentence: %s",
                            exc if isinstance(exc, google.Failed) else type(exc).__name__)
             if not self.failed and self.google is not None:          # else he switched it off, and it is no fault
-                self.failed, self.notice, self.gone = True, "google_failed", "google_fell"
+                how = "slow" if isinstance(exc, TimeoutError) else getattr(exc, "how", "")       # none: a fault of our own
+                self.failed, self.notice, self.gone = True, "google_failed", how and f"google_{how}"
             said.sound.put_nowait(False)
 
     async def _speak(self) -> None:

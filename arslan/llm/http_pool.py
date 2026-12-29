@@ -73,9 +73,10 @@ def client(provider: str, base_url: str, *, trust_env: bool = True) -> httpx.Asy
 
 @asynccontextmanager
 async def borrowed(provider: str, base_url: str, *, trust_env: bool = True,
-                   transport=None) -> AsyncIterator[httpx.AsyncClient]:
-    """`async with` the shared client; leaving returns it, open. With a transport, a client of its own, closed."""
-    if transport is not None:
+                   transport=None, fresh: bool = False) -> AsyncIterator[httpx.AsyncClient]:
+    """`async with` the shared client; leaving returns it, open. With a transport, or `fresh` (surely a new connection), a
+    client of its own, closed."""
+    if transport is not None or fresh:
         async with _new(transport, trust_env=trust_env) as own:
             yield own
         return

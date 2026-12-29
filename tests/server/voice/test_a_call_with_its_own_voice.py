@@ -244,7 +244,7 @@ async def test_that_google_failed_and_that_the_voice_changed_are_kept_as_numbers
         await asyncio.sleep(0.2)
     await hung_up(call)
     found = await kept(wdb)
-    assert "'google_fell': 1" in found and ("'voice_changed': 1" in found) == handed_over and "Hello" not in found
+    assert "'google_refused': 1" in found and ("'voice_changed': 1" in found) == handed_over and "Hello" not in found
 
 
 async def test_what_the_voice_that_failed_told_him_is_not_told_again(phone):

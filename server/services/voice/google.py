@@ -35,8 +35,16 @@ _used: float | None = None
 FRESH_S = http_pool.KEEPALIVE_S / 2
 
 
+#: httpcore's words for a connection that closed before an answer began. A nonsensical answer is the same class of fault.
+_CLOSED = "Server disconnected without sending a response"
+
+
 class Failed(Exception):
-    """Google gave no sound, or not all of it. Says why without the text or the key."""
+    """Google gave no sound, or not all of it. Says why without the text or the key. `how`, for the count: "slow", "refused" (it
+    answered, and not with sound) or "fell" (the connection). `unanswered`: it closed before an answer began."""
+    def __init__(self, why: str, how: str = "refused", unanswered: bool = False) -> None:
+        super().__init__(why)
+        self.how, self.unanswered = how, unanswered
 
 
 @dataclass(frozen=True)
@@ -108,16 +116,18 @@ async def open_early(begun: Choice) -> None:
     _used = time.monotonic()
 
 
-async def speak(choice: Choice, text: str) -> AsyncIterator[str]:
-    """The sound of `text` as it is made: base64 pieces of 24 kHz mono, 16-bit little-endian."""
+async def speak(choice: Choice, text: str, fresh: bool = False) -> AsyncIterator[str]:
+    """The sound of `text` as it is made: base64 pieces of 24 kHz mono, 16-bit little-endian. `fresh`: on a new connection, not
+    a kept one. Nothing here or below asks a second time by itself: httpx sends a request again only when it was not sent."""
     body = {"model": MODEL, "input": [{"type": "user_input", "content": [{"type": "text", "text": text}]}],
             "response_format": {"type": "audio"}, "generation_config": {"speech_config": [{"voice": choice.voice}]},
             "stream": True, "store": False}
     global _used
-    size, whole = 0, False
+    size, whole, answered = 0, False, False
     try:
-        async with http_pool.borrowed("gemini", _URL, transport=_transport) as http, \
+        async with http_pool.borrowed("gemini", _URL, transport=_transport, fresh=fresh) as http, \
                 http.stream("POST", _URL, headers={"x-goog-api-key": choice.key}, json=body, timeout=_TIMEOUT) as reply:
+            answered = True
             if reply.status_code != 200:
                 raise Failed(f"HTTP {reply.status_code}")
             async for line in reply.aiter_lines():
@@ -133,10 +143,15 @@ async def speak(choice: Choice, text: str) -> AsyncIterator[str]:
         whole = True
         if not size:
             raise Failed("no sound")
-    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+    except httpx.TimeoutException as exc:
+        raise Failed(type(exc).__name__, "slow") from None
+    except httpx.HTTPError as exc:
+        closed = isinstance(exc, (httpx.ReadError, httpx.WriteError)) or str(exc).startswith(_CLOSED)
+        raise Failed(type(exc).__name__, "fell", closed and not answered) from None
+    except (ValueError, AttributeError) as exc:
         raise Failed(type(exc).__name__) from None
     finally:
-        _used = time.monotonic() if whole else None              # one that breaks off closes its connection
+        _used = time.monotonic() if whole and not fresh else None        # one that breaks off closes its connection, too
         if size:                         # no price is on file for it, so the usage shows it without one
             usage_sink.report_detail(tokens_in=len(text), tokens_out=round(size / _BYTES_PER_SECOND * _TOKENS_PER_SECOND),
                                      model=MODEL, provider="gemini")
