@@ -139,6 +139,42 @@ def test_an_address_that_names_a_secret_is_left_out_and_never_on_the_step(app, m
     assert _db(app, read) == [None, None, ENDED] and "access_token" not in _steps(app)
 
 
+CUT = {**ENDED, "partial": True}
+
+
+def test_a_page_read_in_part_says_so_unless_it_was_read_whole_too(app, model):  # noqa: F811
+    path, part = _open("/start")
+    part = (path, {**part, "max_chars": 20})
+    sent = model(_calls(part), "One.", _calls(part), _calls(_open("/start")), "Two.", _calls(_open("/start")), _calls(part), "Three.",
+                 _calls(part), _calls(part), "Four.")
+    assert [_say(app)["opened_pages"] for _ in range(4)] == [[CUT], [ENDED], [ENDED], [CUT]]
+    assert _pages(app) == [[CUT], [ENDED], [ENDED], [CUT]]
+    assert '"partial": true' not in "".join(sent).replace("\\", "")
+
+
+def test_one_shortened_on_its_way_to_the_model_is_read_in_part(app, model, monkeypatch):  # noqa: F811
+    """`tool_loop._web_read_feedback`: a text whose JSON is too long, though `web_extract` cut nothing."""
+    async def fetch(url):
+        run_trace.note_page(url, TITLE)
+        return "\x01" * 39_000
+    monkeypatch.setattr(net_pin, "_fetch_text", fetch)
+    model(_calls(("web_extract", {"url": ENDED["url"], "max_chars": 40_000})), "Here it is.")
+    assert _say(app)["opened_pages"] == [CUT] == _pages(app)[0]
+
+
+@pytest.mark.parametrize("over", [0, 1])
+def test_the_browsers_text_cut_at_its_limit_is_read_in_part(app, model, monkeypatch, over):  # noqa: F811
+    head = f"### Page\n- Page URL: {ENDED['url']}\n- Page Title: {TITLE}\n### Snapshot\n"
+
+    async def call(tool, arguments, *, who=None, on=None):
+        return head + "x" * (agent_browser.TEXT_LIMIT - len(head) + over) if tool == "browser_snapshot" else ""
+    monkeypatch.setattr(agent_browser._worker, "call", call)
+    monkeypatch.setattr(agent_browser, "available", lambda: True)
+    monkeypatch.setattr(agent_browser, "last_seen", lambda who: agent_browser.Page(SITE, "D1", ENDED["url"]))
+    model(_calls(("browser_open", {"url": f"{SITE}/start"})), _calls(_open("/plain.txt")), "Here it is.")
+    assert _say(app)["opened_pages"] == [CUT if over else ENDED, PLAIN] == _pages(app)[0]
+
+
 def test_a_search_is_no_opened_page(app, model, monkeypatch):  # noqa: F811
     from server.registry import executors
 

@@ -1,4 +1,5 @@
-"""The web pages Arslan opened for a reply (`opened_pages`): `[{"url", "title"}, …]`, for the window alone.
+"""The web pages Arslan opened for a reply (`opened_pages`): `[{"url", "title"}, …]`, for the window alone. `"partial":
+true` on one says that the model was given only the beginning of its text.
 
 `web_extract` and `browser_open` note the page they got text from (`run_trace.note_page`), beside the call's result and
 never in it, so no model reads it. It is kept on the call's step (`RunStep.ref["page"]`) and nowhere else: compaction
@@ -64,11 +65,14 @@ def in_browser(text: str, seen) -> tuple[str, str | None] | None:
 
 
 def once(pages) -> list[dict]:
-    """In the order opened, each address once, at most `MOST`."""
-    titles: dict[str, str | None] = {}
+    """In the order opened, each address once, at most `MOST`. One read whole at any time isn't `partial`."""
+    found: dict[str, dict] = {}
     for one in pages:
-        titles[one["url"]] = titles.get(one["url"]) or one["title"]
-    return [{"url": url, "title": title} for url, title in list(titles.items())[:MOST]]
+        before = found.get(one["url"], one)
+        partial = before.get("partial") and one.get("partial")
+        found[one["url"]] = {"url": one["url"], "title": before["title"] or one["title"],
+                             **({"partial": True} if partial else {})}
+    return list(found.values())[:MOST]
 
 
 def live() -> list[dict]:

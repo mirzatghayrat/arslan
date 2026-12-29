@@ -85,8 +85,11 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
     if unfinished:
         entry["unfinished"] = unfinished             # v0.1.69 (`note_unfinished`)
     page = held.pop("page", None) if held is not None else None
-    if page and ok:
-        entry["page"] = page                         # `note_page`: a call that failed after it opened none
+    cut = held.pop("cut", None) if held is not None else None
+    if page and ok:                                  # `note_page`: a call that failed after it opened none
+        source = result.get("source") if isinstance(result, dict) else None     # web_extract's receipt, as delivered
+        cut = cut or isinstance(source, dict) and source.get("truncated") is True
+        entry["page"] = {**page, "partial": True} if cut else page
     if isinstance(result, dict) and isinstance(result.get("exit_code"), int):
         entry["exit_code"] = result["exit_code"]
     if isinstance(result, dict) and result.get("sandbox_denied"):
@@ -205,6 +208,13 @@ def note_page(url: str, title: str | None) -> None:
     held = _denial.get()
     if held is not None:
         held["page"] = opened_pages.page(url, title)
+
+
+def note_cut() -> None:
+    """The text of the page being read was cut: the model gets its beginning alone (`note_page`)."""
+    held = _denial.get()
+    if held is not None:
+        held["cut"] = True
 
 
 def note_unfinished(fact: dict) -> None:
