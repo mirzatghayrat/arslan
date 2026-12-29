@@ -125,6 +125,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## The desktop cat — `Arslan.app/Contents/Helpers/ArslanCat.app` (`desktop/cat/`)
+
+### Inigo Quilez's articles — MIT License (verified at the source 2026-12-29)
+- Copyright (c) Inigo Quilez. <https://iquilezles.org/articles/> puts the code snippets of his articles under the MIT License.
+- **Adapted (shortened):** two shader functions in `desktop/cat/src/shader.js`, the smooth minimum
+  (<https://iquilezles.org/articles/smin>) and the distance to a triangle (<https://iquilezles.org/articles/distfunctions2d>).
+- The full notice is at the top of that file, which the helper carries in its page.
+- The rest of `desktop/cat/` is a copy of the user's own project [comma](https://github.com/mirzatghayrat/comma), Apache License 2.0
+  (`desktop/cat/LICENSE`).
+
 ## Arslan Hands — `Arslan.app/Contents/Resources/hands/` (desktop 0.1.53+)
 
 ### lahfir/agent-desktop — Apache License 2.0 (verified 2026-10-03)

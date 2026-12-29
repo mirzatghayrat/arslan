@@ -8,16 +8,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 APP="$OUT/ArslanCat.app"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-BUNDLE_ID=com.arslan.desktop.cat VERSION="$VERSION" "$HERE/../desktop/cat/build.sh" "$WORK"
-# Comma is the project's name; the cat is Arslan's.
-plutil -replace CFBundleName -string "Arslan Cat" "$WORK/Comma.app/Contents/Info.plist"
-if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
-  codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp --options runtime "$WORK/Comma.app"
-else
-  codesign --force --sign - "$WORK/Comma.app"
-fi
-codesign --verify --strict "$WORK/Comma.app"
+# Comma is the project's name; the cat is Arslan's. build.sh signs him, checks the signature and runs his self-test, once.
+BUNDLE_ID=com.arslan.desktop.cat BUNDLE_NAME="Arslan Cat" VERSION="$VERSION" SIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:-}" \
+  "$HERE/../desktop/cat/build.sh" "$WORK"
 mkdir -p "$OUT"
 rm -rf "$APP"
 mv "$WORK/Comma.app" "$APP"
-"$APP/Contents/MacOS/Comma" --selftest

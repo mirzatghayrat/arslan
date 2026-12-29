@@ -1,3 +1,18 @@
+/* sm() and tri() below are from Inigo Quilez's articles (iquilezles.org/articles/smin, iquilezles.org/articles/distfunctions2d),
+   shortened, under the MIT License:
+
+   Copyright (c) Inigo Quilez
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation
+   files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy,
+   modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+   Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice
+   shall be included in all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+   WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+   COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 const NT = 18;
 const VS = `#version 300 es
 in vec2 p;out vec2 uv;void main(){uv=p*.5+.5;gl_Position=vec4(p,0,1);}`;
@@ -43,7 +58,7 @@ float trunk(vec3 p){if(lng>.01){float d=9.;for(int i=0;i<6;i++)d=sm(d,cone(p,YY[
 float map(vec3 p){float t=trunk(p),b=9.;for(int i=0;i<4;i++)b=min(b,sm(t,legD(p,i),.060));
   b=min(b,sm(t,tailD(p),.090));return sm(b,headD(p),.075);}
 float e;float on(float d){return smoothstep(e,-e,d);}
-float hash(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*97.);}
+float hash(vec2 p){return fract(p.x*.618034+p.y*.754878+p.x*p.y*.569840);}
 /* every mark set by hand: along the body, round the body, size, turn. a ring that never quite closes, or a plain dot */
 const int NM=10;
 const vec4 MK[NM]=vec4[NM](vec4(-.07,.74,.048,.9),vec4(.245,.66,.050,3.6),vec4(.555,.70,.046,5.6),vec4(.84,.72,.036,2.2),

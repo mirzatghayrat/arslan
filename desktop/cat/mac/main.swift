@@ -3,8 +3,8 @@ import JavaScriptCore
 import WebKit
 
 // The cat on the desktop. Reads: where the pointer is, where windows are (never their titles or contents), how long ago a
-// key or the mouse was last used (never which key), and whether the button is down. Sends nothing anywhere, writes only
-// its own settings.
+// key or the mouse was last used (never which key), whether the button is down, which desktop is in front, and light or
+// dark mode. Sends nothing anywhere, writes only its own settings.
 //
 // On its own it has a menu-bar item. With --embedded another app owns it: one JSON line on stdin per change,
 //   {"on":true,"coat":"icon","note":"You've been at it for {m} min"}
@@ -14,17 +14,18 @@ final class Pane: NSPanel {
   override var canBecomeMain: Bool { false }
 }
 final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
-  var pane: Pane!, web: WKWebView!, item: NSStatusItem!, timer: Timer?, over = false, down = false, n = 0, work = 0.0, ready = false,
-    last = CACurrentMediaTime()
+  var pane: Pane!, web: WKWebView!, item: NSStatusItem!, timer: Timer?, over = false, down = false, work = 0.0, ready = false,
+    last = CACurrentMediaTime(), began = CACurrentMediaTime()
   let box = UserDefaults.standard, embedded = CommandLine.arguments.contains("--embedded")
   // ---- screens: he is on one of them at a time. Carry him over the edge, or go and work on the other one and he follows ----
   var scr = CGMainDisplayID(), grip = false, going: (to: CGDirectDisplayID, dir: String, call: NSPoint?, at: Double)?, elsewhere = 0.0,
     patience = Double.random(in: 10...22)
   func num(_ s: NSScreen) -> CGDirectDisplayID { (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0 }
   func screen(_ id: CGDirectDisplayID) -> NSScreen? { NSScreen.screens.first { num($0) == id } }
-  var screen: NSScreen { screen(scr) ?? NSScreen.screens.first! }
-  var frame: NSRect { screen.frame }
-  var zero: CGFloat { NSScreen.screens.first!.frame.maxY }
+  /// nil while macOS reports no display at all; then he keeps the frame he had
+  var screen: NSScreen? { screen(scr) ?? NSScreen.screens.first }
+  var frame: NSRect { screen?.frame ?? pane?.frame ?? .zero }
+  var zero: CGFloat { NSScreen.screens.first?.frame.maxY ?? 0 }
   func under(_ m: NSPoint) -> NSScreen? { NSScreen.screens.first { NSMouseInRect(m, $0.frame, false) } }
   /// which way the other screen lies, and the part of the shared edge he can walk through, in his own coordinates
   func way(_ s: NSScreen) -> (String, Double, Double) {
@@ -126,7 +127,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     pane.hidesOnDeactivate = false
     pane.isReleasedWhenClosed = false
     web = WKWebView(frame: NSRect(origin: .zero, size: frame.size), configuration: fast())
-    web.setValue(false, forKey: "drawsBackground")
+    if web.responds(to: NSSelectorFromString("_setDrawsBackground:")) { web.setValue(false, forKey: "drawsBackground") }
     web.navigationDelegate = self
     web.autoresizingMask = [.width, .height]
     pane.contentView = web
@@ -136,7 +137,12 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     home = desktop()
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(moved), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-    NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { e in
+    let left: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+    let others: NSEvent.EventTypeMask = [
+      .rightMouseDown, .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp,
+    ]
+    NSEvent.addLocalMonitorForEvents(matching: left.union(others)) { e in
+      if others.contains(.init(type: e.type)) { return nil }  // the page's own menu offers Reload, which would empty it
       let p = self.point()
       switch e.type {
       case .leftMouseDown:
@@ -152,15 +158,19 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     DistributedNotificationCenter.default().addObserver(
       self, selector: #selector(theme), name: .init("AppleInterfaceThemeChangedNotification"), object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(screens), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    let w = NSWorkspace.shared.notificationCenter
+    w.addObserver(self, selector: #selector(dark), name: NSWorkspace.screensDidSleepNotification, object: nil)
+    w.addObserver(self, selector: #selector(light), name: NSWorkspace.screensDidWakeNotification, object: nil)
   }
   /// as many pictures a second as the screen can show, not the sixty a web page is held to
   func fast() -> WKWebViewConfiguration {
     let c = WKWebViewConfiguration()
+    c.websiteDataStore = .nonPersistent()  // the page keeps nothing, so WebKit makes no folder for it
     let all = NSSelectorFromString("_features")
     let set = NSSelectorFromString("_setEnabled:forFeature:")
     guard WKPreferences.responds(to: all), c.preferences.responds(to: set),
       let l = (WKPreferences.self as AnyObject).perform(all)?.takeUnretainedValue() as? [NSObject],
-      let f = l.first(where: { ($0.value(forKey: "key") as? String) == "PreferPageRenderingUpdatesNear60FPSEnabled" })
+      let f = l.first(where: { $0.responds(to: NSSelectorFromString("key")) && ($0.value(forKey: "key") as? String) == "PreferPageRenderingUpdatesNear60FPSEnabled" })
     else { return c }
     typealias F = @convention(c) (NSObject, Selector, Bool, NSObject) -> Void
     unsafeBitCast(c.preferences.method(for: set), to: F.self)(c.preferences, set, false, f)
@@ -168,8 +178,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
   }
   @objc func screens() {
     going = nil
+    guard let first = NSScreen.screens.first else { return }
     let lost = screen(scr) == nil
-    if lost { place(NSScreen.screens.first!) } else { pane.setFrame(frame, display: true) }
+    if lost { place(first) } else { pane.setFrame(frame, display: true) }
     js("host.W=\(frame.width);host.H=\(frame.height)")
     if lost && on { arrive(-1) }
   }
@@ -179,6 +190,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     return NSPoint(x: m.x - frame.minX, y: frame.maxY - m.y)
   }
   func webView(_ w: WKWebView, didFinish _: WKNavigation!) {
+    guard !ready else { return }
     ready = true
     theme()
     if !box.bool(forKey: "seen") {
@@ -186,38 +198,125 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
       js("L.eager=5")
     }
     js("set('style','\(coatNow)')")
-    js("set('eyes','\(box.string(forKey: "eyes") ?? "white")')")
+    js("set('eyes','\(eyesNow)')")
     say(words["note"]!)
-    if let k = box.string(forKey: "keepsake"), k.hasPrefix("{") { js("L.recall(\(k))") }
-    timer = Timer(timeInterval: 1 / 60, repeats: true) { _ in self.beat() }
-    RunLoop.main.add(timer!, forMode: .common)
+    recall()
+    if !asleep { pace(true) }
+    sentry()
   }
+  /// the same watch over this program: if its own main thread stops, he would keep the mouse, so he ends
+  func sentry() {
+    Thread.detachNewThread {
+      while true {
+        let s = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async { s.signal() }
+        if s.wait(timeout: .now() + 8) == .timedOut { exit(1) }
+        sleep(3)
+      }
+    }
+  }
+  /// how well he knows you, and where he likes to sleep. Saved text never runs as code: only its numbers go to the page
+  struct Keepsake: Decodable { var trust: Double, den: [Double]? }
+  func recall() {
+    guard let t = box.string(forKey: "keepsake"), let k = try? JSONDecoder().decode(Keepsake.self, from: Data(t.utf8)) else { return }
+    let one = { (v: Double) in min(1, max(0, v)) }
+    let den = k.den.flatMap { $0.count == 2 ? "[\(one($0[0])),\(one($0[1]))]" : nil } ?? "null"
+    js("L.recall({trust:\(one(k.trust)),den:\(den)})")
+  }
+
+  // ---- how often the page is asked: sixty times a second while the pointer is in use or he is carried, else ten ----
+  var quick = false, asleep = false, slept = Date(), saved = CACurrentMediaTime(), looked = 0.0
+  func pace(_ q: Bool) {
+    if timer != nil && q == quick { return }
+    quick = q
+    timer?.invalidate()
+    let t = Timer(timeInterval: q ? 1 / 60 : 1 / 10, repeats: true) { _ in self.beat() }
+    t.tolerance = q ? 0 : 0.02
+    RunLoop.main.add(t, forMode: .common)
+    timer = t
+  }
+  /// the displays sleep: nobody can see him, so he stops, and goes on from there when they wake
+  @objc func dark() {
+    guard !asleep else { return }
+    asleep = true
+    slept = Date()
+    timer?.invalidate()
+    timer = nil
+    letGo()
+    js("rest(true)")
+  }
+  @objc func light() {
+    guard asleep else { return }
+    asleep = false
+    if Date().timeIntervalSince(slept) > 300 { work = 0 }
+    last = CACurrentMediaTime()
+    mute = 0
+    js("rest(false)")
+    if ready { pace(true) }
+  }
+
+  // ---- when the page does not answer: the mouse goes back at once, and after a while he starts afresh ----
+  var mute = 0.0
+  func letGo() {
+    over = false
+    down = false
+    pane.ignoresMouseEvents = true
+  }
+  /// The page hangs, its process ended, or it can no longer draw. The app that owns him starts him again; on his own he does
+  /// it himself, unless he had only just started, so that a Mac that cannot show him is not asked for ever.
+  func afresh() {
+    letGo()
+    timer?.invalidate()
+    if embedded || CACurrentMediaTime() - began < 60 { exit(1) }
+    let c = NSWorkspace.OpenConfiguration()
+    c.createsNewApplicationInstance = true
+    c.activates = false
+    NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: c) { _, _ in exit(1) }
+  }
+  func webViewWebContentProcessDidTerminate(_ w: WKWebView) { afresh() }
   @objc func theme() {
     let d = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
     js("set('theme','\(d ? "dark" : "light")')")
   }
   func idle(_ t: CGEventType) -> Double { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: t) }
   func beat() {
-    n += 1
-    if n % 3600 == 0 { js("L.keepsake()") { if let k = $0 as? String { self.box.set(k, forKey: "keepsake") } } }  // how well he knows you, and where he likes to sleep
     let p = point()
     let now = CACurrentMediaTime()
     let dt = min(1, now - last)
     last = now
+    if now - saved > 60 {
+      saved = now
+      js("L.keepsake()") { if let k = $0 as? String { self.box.set(k, forKey: "keepsake") } }
+    }
     let key = idle(.keyDown)
-    let any = min(key, idle(.mouseMoved), idle(.leftMouseDown), idle(.scrollWheel))
+    let hand = min(idle(.mouseMoved), idle(.leftMouseDragged), idle(.leftMouseDown))
+    let any = min(key, hand, idle(.scrollWheel))
     if any < 60 { work += dt } else if any > 300 { work = 0 }
+    pace(hand < 1 || grip || down)
     if let c = come, now > c { arrive(home < desktop() ? -1 : 1) }
-    guard on, pane.isOnActiveSpace else { return }
+    guard on, screen != nil, pane.isOnActiveSpace else {
+      mute = 0
+      return
+    }
+    // time without an answer, counted in beats: a pause of the whole program is not the page's silence
+    mute += dt
+    if mute > 5 {
+      afresh()
+      return
+    }
+    if mute > 0.5 { letGo() }
     var w = ""
-    if n % 6 == 1 {
+    if now - looked > (quick ? 0.09 : 0.45) {  // windows move when the pointer does; the rest can wait half a second
+      looked = now
       let e = edges()
-      w = ",h:\(frame.maxY - screen.visibleFrame.minY),w:[\(e.0)],r:[\(e.1)]"
+      w = ",h:\(frame.maxY - (screen?.visibleFrame.minY ?? 0)),w:[\(e.0)],r:[\(e.1)]"
     }
     js(
       "sense({x:\(p.x),y:\(p.y),cl:\(idle(.leftMouseDown)),dn:\(CGEventSource.buttonState(.combinedSessionState, button: .left) ? 1 : 0),key:\(key),idle:\(any),work:\(work)\(w)})"
     ) { r in
-      let v = (r as? Int) ?? 0
+      guard let v = r as? Int else { return }  // an error, or he cannot draw any more: no answer
+      self.mute = 0
+      guard self.on, !self.asleep else { return }
       let o = v & 1 == 1 || self.down
       self.watch(v, dt)
       if o != self.over {
@@ -228,7 +327,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
   }
   /// the top edges of ordinary windows, only the parts no other window covers, and the floor
   func edges() -> (String, String) {
-    let v = screen.visibleFrame
+    let v = screen?.visibleFrame ?? frame
     let dx = -frame.minX
     let dy = frame.maxY - zero
     let floor = frame.maxY - v.minY - 2
@@ -266,7 +365,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     s.state = .on
     m.addItem(s)
     m.addItem(.separator())
-    for (t, v) in ["icon", "ink", "gold"].map({ (words[$0]!, $0) }) {
+    for (t, v) in coats.map({ (words[$0]!, $0) }) {
       let i = NSMenuItem(title: t, action: #selector(coat(_:)), keyEquivalent: "")
       i.target = self
       i.representedObject = v
@@ -281,7 +380,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
       let i = NSMenuItem(title: t, action: #selector(eyes(_:)), keyEquivalent: "")
       i.target = self
       i.representedObject = v
-      i.state = (box.string(forKey: "eyes") ?? "white") == v ? .on : .off
+      i.state = eyesNow == v ? .on : .off
       em.addItem(i)
     }
     m.addItem(.separator())
@@ -313,23 +412,29 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     }
     come = nil
     going = nil
+    letGo()
     js("L.do('gone')")
     DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if !self.on { if self.embedded { NSApp.terminate(nil) } else { self.pane.orderOut(nil) } } }
   }
 
   // ---- owned by another app: what it says on stdin ----
   struct Order: Decodable { var on: Bool, coat: String?, note: String? }
-  var coatNow: String { box.string(forKey: "coat") ?? "icon" }
+  let coats = ["icon", "ink", "gold"]
+  func known(_ k: String, _ l: [String]) -> String { box.string(forKey: k).flatMap { l.contains($0) ? $0 : nil } ?? l[0] }
+  var coatNow: String { known("coat", coats) }
+  var eyesNow: String { known("eyes", ["white", "gold"]) }
   /// the words of the note, as a string the page can read whatever is in it
   func say(_ t: String) { if let d = try? JSONEncoder().encode([t]), let a = String(data: d, encoding: .utf8) { js("set('note',\(a)[0])") } }
   func obey() {
     Thread.detachNewThread {
       while let l = readLine() { if let o = try? JSONDecoder().decode(Order.self, from: Data(l.utf8)) { DispatchQueue.main.async { self.take(o) } } }
       DispatchQueue.main.async { NSApp.terminate(nil) }
+      sleep(2)
+      exit(0)  // the main thread is stuck: he must not outlive the app that owns him
     }
   }
   func take(_ o: Order) {
-    if let c = o.coat, ["icon", "ink", "gold"].contains(c) {
+    if let c = o.coat, coats.contains(c) {
       box.set(c, forKey: "coat")
       js("set('style','\(c)')")
     }

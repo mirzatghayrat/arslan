@@ -22,9 +22,11 @@ function props() {
     note.style.transform = `translate(calc(${L.x}px - 50%),${L.y - L.U * 1.32}px)`;
   }
 }
-/* told by the shell, sixty times a second: the pointer, the windows, how long you have been at it. The answer, in bits:
+/* told by the shell, ten to sixty times a second: the pointer, the windows, how long you have been at it. No answer (null)
+   means he can no longer draw, and the shell starts him afresh. The answer, in bits:
    1 he is under the pointer, 2 he is being carried, 4 he has left this screen, 8 he is free to, 16 asleep, 32 he was called */
 function sense(o) {
+  if (cat.g_.isContextLost()) return null;
   L.sensed(o);
   L.pointer(o.x, o.y);
   if (o.key < 0.4) L.typing();
@@ -63,8 +65,17 @@ function hideNow() {
 let last = performance.now(),
   px = 0,
   py = 0,
-  calmT = 0;
+  calmT = 0,
+  resting = false;
+/* the displays sleep: nothing is drawn and his time stands still */
+function rest(v) {
+  if (v === resting) return;
+  resting = v;
+  last = performance.now();
+  if (!v) requestAnimationFrame(frame);
+}
 function frame(n) {
+  if (resting) return;
   requestAnimationFrame(frame);
   const gap = (n - last) / 1000,
     still = ['sit', 'loaf', 'bread', 'sleep', 'side'].includes(cat.mode),

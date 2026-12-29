@@ -3,7 +3,8 @@
 //! He is a helper app at `Arslan.app/Contents/Helpers/ArslanCat.app`. He gets one JSON line on stdin per change (on or
 //! off, the coat, the words of his note) and nothing else: no port, no token. Off walks him off the screen and he quits;
 //! when Arslan quits the OS closes his stdin and he quits at once. The choice is this Mac's, so it is kept here, like the
-//! app icon, not in the backend's settings.
+//! app icon, not in the backend's settings. He ends with an error when his page hangs or can no longer draw, and is started
+//! again like after a crash.
 //!
 //! Dev builds (no Helpers folder) have no cat, and the page shows no switch.
 
@@ -11,7 +12,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tauri::Manager;
 
@@ -44,6 +45,9 @@ fn order(choice: Choice, note: &str) -> String {
     line
 }
 
+/// He walks off and quits within about 6 s of being told; after this he is stuck.
+const TIME_TO_LEAVE: Duration = Duration::from_secs(10);
+
 #[derive(Default)]
 struct Keeper {
     running: Option<(Child, ChildStdin)>,
@@ -53,6 +57,8 @@ struct Keeper {
     asked_on: bool,
     failures: u32,
     next_try: Option<Instant>,
+    /// He was told to leave and must be gone by then.
+    leave_by: Option<Instant>,
 }
 
 impl Keeper {
@@ -67,9 +73,20 @@ impl Keeper {
                 }
             }
         }
-        if !choice.on {
+        if choice.on {
+            self.leave_by = None;
+        } else {
             self.failures = 0;
             self.next_try = None;
+            let by = *self
+                .leave_by
+                .get_or_insert_with(|| Instant::now() + TIME_TO_LEAVE);
+            if Instant::now() >= by {
+                if let Some((mut child, _)) = self.running.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
         }
         self.asked_on = choice.on;
         let line = order(choice, note);
@@ -163,7 +180,10 @@ pub fn set_desktop_cat(app: tauri::AppHandle, choice: Choice) -> Result<(), Stri
     std::fs::create_dir_all(path.parent().ok_or("Missing settings directory")?)
         .map_err(|e| e.to_string())?;
     let bytes = serde_json::to_vec(&choice).map_err(|e| e.to_string())?;
-    std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+    // Renamed into place: a poll at this instant must not read an empty file, which would mean "off".
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(temp, path).map_err(|e| e.to_string())?;
     tick(&app);
     Ok(())
 }
@@ -171,7 +191,6 @@ pub fn set_desktop_cat(app: tauri::AppHandle, choice: Choice) -> Result<(), Stri
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     const ON: Choice = Choice {
         on: true,
@@ -253,6 +272,28 @@ mod tests {
             "on again: at once, he had not died"
         );
         assert!(wait_until(|| lines() == 6));
+    }
+
+    #[test]
+    fn a_cat_that_does_not_leave_is_ended() {
+        let (script, _) = stand_in("stuck");
+        std::fs::write(&script, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        let mut keeper = Keeper::default();
+        let off = Choice { on: false, ..ON };
+        keeper.apply(&script, ON, "n");
+        keeper.apply(&script, off, "n");
+        assert!(keeper.running.is_some(), "he gets time to walk off");
+        keeper.leave_by = Some(Instant::now());
+        keeper.apply(&script, off, "n");
+        assert!(keeper.running.is_none(), "still there after that: ended");
+        keeper.apply(&script, ON, "n");
+        assert!(
+            keeper.running.is_some() && keeper.leave_by.is_none(),
+            "on again: at once, and with his full time the next time he is told to leave"
+        );
+        let (mut child, _) = keeper.running.take().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 
     #[test]

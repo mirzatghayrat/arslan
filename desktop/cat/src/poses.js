@@ -509,10 +509,10 @@ const POSE = {
       p.tail.v = 3;
     }
     if (lw > 0.01) {
-      p.R[1] = lerp(p.R[1], 0.3, lw);
-      p.M[1] = lerp(p.M[1], 0.255, lw);
-      p.C[1] = lerp(p.C[1], 0.24, lw);
-      p.H = V(p.H, [0.445, 0.335, 0], lw);
+      p.R[1] = lerp(p.R[1], 0.288, lw);
+      p.M[1] = lerp(p.M[1], 0.272, lw);
+      p.C[1] = lerp(p.C[1], 0.268, lw);
+      p.H = V(p.H, [0.478, 0.392, 0], lw);
       p.pup = lerp(p.pup, 0.82, lw);
       p.look[1] = lerp(p.look[1], 0.04, lw);
       const tl = p.tail;

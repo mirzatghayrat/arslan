@@ -5,7 +5,7 @@
 	<key>CFBundleIdentifier</key>
 	<string>__ID__</string>
 	<key>CFBundleName</key>
-	<string>Comma</string>
+	<string>__NAME__</string>
 	<key>CFBundleExecutable</key>
 	<string>Comma</string>
 	<key>CFBundleIconFile</key>
