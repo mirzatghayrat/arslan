@@ -277,7 +277,7 @@
     "phonePairedAt": "Jumelé {{when}}",
     "phoneConnecting": "Connexion…",
     "phoneConnected": "Connecté",
-    "phoneConnectedSeen": "Connecté · vu {{when}}",
+    "phoneLastSeen": "Vu {{when}}",
     "phoneError": "Ça n’a pas marché. Réessayez.",
     "labelLearnedPractices": "Utiliser aussitôt les meilleures méthodes apprises",
     "learnedPracticesDesc": "Quand vous corrigez Arslan, ou qu’il trouve comment contourner un échec sur ce Mac, il retient la pratique et l’utilise la fois suivante. Vous pouvez voir et annuler chacune dans Mémoire. Une pratique apprise après lecture de pages web ou de fichiers attend votre accord. Désactivé : toutes attendent.",

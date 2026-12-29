@@ -11,7 +11,7 @@ import { useTranslation } from "react-i18next";
 import { Trash2 } from "lucide-react";
 import { api } from "../../api/client";
 import type { PhoneCode, PhoneDevice, PhoneRequest, PhoneStatus } from "../../api/client.types";
-import { formatRelativeTime } from "./relativeTime";
+import { formatRelativeTime, parseUtcMs } from "./relativeTime";
 import { confirmSheet } from "../kit";
 import MarkdownLink from "../MarkdownLink";
 import { SettingRow, Switch } from "./Row";
@@ -22,6 +22,9 @@ export const IPHONE_APP_STORE_URL = "https://apps.apple.com/us/app/arslan-ai-age
 const EMPTY: PhoneStatus = { connected: false, bridge: {}, devices: [], pending: [], code: null };
 /** How long an allowed phone shows as Connecting… before the Bridge's own list must take over. */
 const ACCEPTED_GRACE_MS = 15_000;
+/** An iPhone with Arslan open answers the Mac every minute, and the Bridge keeps that time to the minute: up to two minutes
+ *  old, and a little for the way. Older than this, its app is not open. */
+const HERE_MS = 3 * 60_000;
 
 export default function PhoneSection({ pollMs = 3000, enabled = false, onEnabledChange }: {
   pollMs?: number;
@@ -119,19 +122,29 @@ export default function PhoneSection({ pollMs = 3000, enabled = false, onEnabled
   );
 }
 
-/** "Connecting…" until the Bridge has read a message from the phone, then "Connected · last seen …"
- *  (mobile-bridge-protocol §3.3). An older Bridge sends no state, and nothing is shown. */
+/** "Connecting…" until the Bridge has read a message from the phone (mobile-bridge-protocol §3.3). From then on the Bridge
+ *  calls it connected for good, so the time it was last heard decides: "Connected" now, or when it was last seen. An older
+ *  Bridge sends no state, and nothing is shown. */
 function DeviceState({ device }: { device: PhoneDevice }) {
   const { t } = useTranslation();
-  if (device.state !== "connecting" && device.state !== "connected") return null;
-  const connected = device.state === "connected";
+  const lastSeen = device.state === "connected" ? device.last_seen : null;
+  const until = lastSeen ? parseUtcMs(lastSeen) + HERE_MS : null;
+  const state = until !== null && Date.now() >= until ? "away" : device.state;
+  // It turns by itself when the time is over, whether or not a new answer comes.
+  const [, turn] = useState(0);
+  useEffect(() => {
+    const left = until === null ? 0 : until - Date.now();
+    if (!(left > 0)) return;
+    const timer = setTimeout(() => turn((n) => n + 1), left);
+    return () => clearTimeout(timer);
+  }, [until]);
+  if (state !== "connecting" && state !== "connected" && state !== "away") return null;
   return (
-    <span data-testid={`phone-device-state-${device.device_id}`} data-state={device.state}
+    <span data-testid={`phone-device-state-${device.device_id}`} data-state={state}
       className="flex items-center gap-1.5 text-[11px] text-muted-foreground whitespace-nowrap">
-      <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-foreground" : "bg-border-strong animate-pulse"}`} />
-      {!connected ? t("settings.phoneConnecting")
-        : device.last_seen ? t("settings.phoneConnectedSeen", { when: formatRelativeTime(device.last_seen, t) })
-        : t("settings.phoneConnected")}
+      <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${state === "connected" ? "bg-foreground" : state === "away" ? "bg-border-strong" : "bg-border-strong animate-pulse"}`} />
+      {state === "away" ? t("settings.phoneLastSeen", { when: formatRelativeTime(lastSeen!, t) })
+        : t(state === "connected" ? "settings.phoneConnected" : "settings.phoneConnecting")}
     </span>
   );
 }

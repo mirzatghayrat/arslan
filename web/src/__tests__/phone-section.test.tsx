@@ -140,7 +140,7 @@ describe("Settings › iPhone", () => {
   });
 
   // §3.3 (2026-10-07): a phone is "connecting" until the Bridge has heard from it.
-  it("shows each phone as Connecting… or Connected with when it was last seen", async () => {
+  it("shows each phone as Connecting…, or when it was last seen once that is some minutes ago", async () => {
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000 - 1000).toISOString();
     vi.spyOn(api, "phoneStatus").mockResolvedValue(online({ devices: [
       { device_id: "iphone-1", name: "A", paired_at: "2026-10-07T00:00:00Z", state: "connecting" },
@@ -151,9 +151,9 @@ describe("Settings › iPhone", () => {
     const connecting = await screen.findByTestId("phone-device-state-iphone-1");
     expect(connecting).toHaveTextContent("settings.phoneConnecting");
     expect(connecting.querySelector(".animate-pulse")).not.toBeNull();
-    const connected = screen.getByTestId("phone-device-state-iphone-2");
-    expect(connected).toHaveTextContent("settings.phoneConnectedSeen:settings.timeMinutesAgo:5");
-    expect(connected.querySelector(".animate-pulse")).toBeNull();
+    const away = screen.getByTestId("phone-device-state-iphone-2");
+    expect(away).toHaveTextContent("settings.phoneLastSeen:settings.timeMinutesAgo:5");
+    expect(away.querySelector(".animate-pulse")).toBeNull();
     expect(screen.getByTestId("phone-device-iphone-2")).toHaveTextContent("settings.phonePairedAt");
     expect(screen.queryByTestId("phone-device-state-iphone-3")).toBeNull();   // an older Bridge says nothing
   });
@@ -178,7 +178,7 @@ describe("Settings › iPhone", () => {
     await waitFor(() => expect(screen.getByTestId("phone-device-state-iphone-new")).toHaveAttribute("data-state", "connected"));
     expect(screen.getAllByTestId("phone-device-iphone-new")).toHaveLength(1);
     expect(within(screen.getByTestId("phone-device-iphone-new")).getByLabelText("settings.phoneRemove")).toBeInTheDocument();
-    expect(screen.getByTestId("phone-device-state-iphone-new")).toHaveTextContent("settings.phoneConnectedSeen:settings.timeJustNow");
+    expect(screen.getByTestId("phone-device-state-iphone-new")).toHaveTextContent(/^settings\.phoneConnected$/);
   });
 
   it("an allowed phone the Bridge never lists stops showing as Connecting… after a while", async () => {
