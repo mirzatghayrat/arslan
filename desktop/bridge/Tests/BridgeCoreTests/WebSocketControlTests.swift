@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import XCTest
 @testable import BridgeCore
 
@@ -39,6 +40,34 @@ final class WebSocketControlTests: XCTestCase {
         defer { socket?.stop() }
         XCTAssertNotNil(socket?.currentTask)
         XCTAssertTrue(channels.open(conversationID: "c 1") { _ in } === socket, "one socket per conversation")
+    }
+
+    /// The first frame of a conversation's socket is its whole history, in one message. URLSession's own limit is 1 MiB:
+    /// past it the socket failed at once, again after every reconnect, and the phone heard nothing of a long conversation.
+    func testALongConversationsHistoryArrives() async throws {
+        let socketOptions = NWParameters.tcp
+        socketOptions.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
+        let listener = try NWListener(using: socketOptions, on: .any)
+        let ready = expectation(description: "listening"), arrived = expectation(description: "the history")
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+        let words = String(repeating: "x", count: 3 << 20)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            let text = NWConnection.ContentContext(identifier: "history", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
+            connection.send(content: Data(#"{"type":"history","messages":[{"message_id":1,"content":"\#(words)"}]}"#.utf8),
+                            contentContext: text, completion: .idempotent)
+        }
+        listener.start(queue: .global())
+        defer { listener.cancel() }
+        await fulfillment(of: [ready], timeout: 30)
+        let socket = WebSocketControl(port: Int(listener.port!.rawValue), token: "t", path: "/ws/arslan/long")
+        defer { socket.stop() }
+        socket.onFrame = { frame in
+            let messages = frame["messages"] as? [[String: Any]]
+            if (messages?.first?["content"] as? String)?.count == 3 << 20 { arrived.fulfill() }
+        }
+        socket.start()
+        await fulfillment(of: [arrived], timeout: 30)
     }
 
     /// `send` runs on the poll loop and the conversation links while `stop` and `run` touch the socket from
