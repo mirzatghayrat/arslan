@@ -1,0 +1,339 @@
+"""A reply carries the web pages Arslan opened for it (`opened_pages`): on the frame that ends it and in the window's
+history, and nowhere else. The turns go over the window's own socket, on a stand-in model and a stand-in network."""
+import asyncio
+import json
+from datetime import datetime
+
+import httpx
+import pytest
+from sqlalchemy import select, update
+
+from arslan.models import LLMResponse
+from server.db.models import ArslanMessage, Run, RunStep
+from server.orchestrator import run_trace, tool_batch, tool_loop
+from server.registry import net_pin
+from server.services import (agent_browser, background_jobs, conversation_search, execution_context, opened_pages,
+                             recap_service, run_redact, run_registry, sub_sessions)
+from tests.server.test_pasted_images_across_turns import data_dir  # noqa: F401
+from tests.server.test_side_chat_attachments import MAIN, _chat, _db, app  # noqa: F401
+from tests.server.test_web_extract_page_fetch import hermetic, serve  # noqa: F401
+
+SITE = "https://pages.example"
+TITLE = "Zebra quartz & co"
+ENDED = {"url": f"{SITE}/walnut-ferry?q=1", "title": TITLE}
+PLAIN = {"url": f"{SITE}/plain.txt", "title": None}
+
+
+def _html(title: str) -> str:
+    return f"<html><head><title>{title}</title></head><body><article><p>{'The body of the page. ' * 20}</p></article></body></html>"
+
+
+def _site(request: httpx.Request) -> httpx.Response:
+    path = request.url.path
+    if path == "/start":
+        return httpx.Response(302, headers={"location": "/walnut-ferry?q=1#part"})
+    if path == "/plain.txt":
+        return httpx.Response(200, text="plain text", headers={"content-type": "text/plain"})
+    if path == "/empty":
+        return httpx.Response(200, html="<html><head><title>Empty</title></head><body></body></html>")
+    if path == "/gone":
+        return httpx.Response(404, html=_html("Gone"))
+    return httpx.Response(200, html=_html("\n  Zebra quartz &amp; co "))
+
+
+def _calls(*calls) -> LLMResponse:
+    return LLMResponse(usage={}, content="", tool_calls=[
+        {"id": f"c{n}", "type": "function", "function": {"name": name, "arguments": args}}
+        for n, (name, args) in enumerate(calls)])
+
+
+def _open(path: str) -> tuple[str, dict]:
+    return "web_extract", {"url": f"{SITE}{path}"}
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """`model(reply, …)`: the replies of the model, in order; returns what it was sent. Each may be a function."""
+    serve(monkeypatch, _site)
+
+    def scripted(*replies):
+        sent, left = [], list(replies)
+
+        class Adapter:
+            async def chat(self, system, user, history=None, tools=None):
+                sent.append(json.dumps([system, user, history], default=str))
+                reply = left.pop(0)
+                reply = await reply() if callable(reply) else reply
+                return reply if isinstance(reply, LLMResponse) else LLMResponse(usage={}, content=reply)
+        monkeypatch.setattr(tool_loop, "_get_adapter", lambda: Adapter())
+        return sent
+    return scripted
+
+
+def _say(app, cid: str = MAIN, until=("stream_end",)) -> dict:  # noqa: F811
+    """One turn, waited for until its run is recorded; the frame it ended with."""
+    with app.websocket_connect(f"/ws/arslan/{cid}") as ws:
+        assert ws.receive_json()["type"] == "history"
+        ws.send_json({"type": "user_message", "content": "look it up"})
+        while (frame := ws.receive_json())["type"] not in until:
+            pass
+
+        async def ended(db):
+            for _ in range(500):
+                if "recording" not in (await db.scalars(select(Run.status))).all():
+                    return True
+                await db.rollback()
+                await asyncio.sleep(0.01)
+        assert _db(app, ended)
+    return frame
+
+
+def _replies(app, cid: str = MAIN) -> list[dict]:  # noqa: F811
+    with app.websocket_connect(f"/ws/arslan/{cid}") as ws:
+        return [m for m in ws.receive_json()["messages"] if m["role"] != "user"]
+
+
+def _pages(app, cid: str = MAIN) -> list:  # noqa: F811
+    return [reply.get("opened_pages") for reply in _replies(app, cid)]
+
+
+def _steps(app) -> str:  # noqa: F811
+    async def read(db):
+        return json.dumps([list(row) for row in await db.execute(select(RunStep.ref, RunStep.detail))])
+    return _db(app, read)
+
+
+def _run(app) -> int:  # noqa: F811
+    async def read(db):
+        return await db.scalar(select(Run.id).order_by(Run.id.desc()))
+    return _db(app, read)
+
+
+@pytest.mark.parametrize("kind", ["main", "side"])
+def test_the_reply_and_a_reload_have_the_pages_that_gave_text_where_they_ended(app, model, kind):  # noqa: F811
+    model("Hello.")                  # to its parent, for a side chat
+    cid = _chat(app, kind)
+    model(_calls(_open("/start")), _calls(_open("/plain.txt")), _calls(_open("/gone")), _calls(_open("/empty")),
+          _calls(_open("/walnut-ferry?q=1#other")), "Here it is.", "You are welcome.")
+    assert _say(app, cid)["opened_pages"] == [ENDED, PLAIN]
+    assert "opened_pages" not in _say(app, cid)
+    first, second = _replies(app, cid)
+    assert first["opened_pages"] == [ENDED, PLAIN] and "opened_pages" not in second
+
+
+def test_pages_read_side_by_side_stand_in_the_order_asked(app, model):  # noqa: F811
+    model(_calls(_open("/plain.txt"), _open("/start")), "Here it is.")
+    assert _say(app)["opened_pages"] == [PLAIN, ENDED] == _pages(app)[0]
+
+
+def test_a_search_is_no_opened_page(app, model, monkeypatch):  # noqa: F811
+    from server.registry import executors
+
+    class Search:
+        async def execute(self, args):
+            return {"ok": True, "results": [{"title": TITLE, "url": ENDED["url"], "snippet": "x"}]}
+    monkeypatch.setitem(executors.EXECUTORS, "web_search", Search())
+    model(_calls(("web_search", {"query": "quartz"})), "Here it is.")
+    assert "opened_pages" not in _say(app) and _pages(app) == [None]
+    assert "web_search" in _steps(app)
+
+
+def test_the_browsers_page_is_one_and_a_later_look_is_not(app, model, monkeypatch):  # noqa: F811
+    at = {"url": ""}
+
+    async def run(action, arguments, *, who=None, on=None):
+        at["url"] = f"{SITE}/walnut-ferry?q=1" if action == "open" else f"{SITE}/moved"
+        return f"### Page\n- Page URL: {at['url']}\n- Page Title: {TITLE}\n### Snapshot\n- text"
+    monkeypatch.setattr(agent_browser, "run", run)
+    monkeypatch.setattr(agent_browser, "available", lambda: True)
+    monkeypatch.setattr(agent_browser, "last_seen", lambda who: agent_browser.Page(SITE, "D1", at["url"]))
+    model(_calls(("browser_open", {"url": f"{SITE}/start"})), _calls(("browser_look", {})), "Here it is.")
+    assert _say(app)["opened_pages"] == [ENDED] == _pages(app)[0]
+
+
+def test_only_the_window_is_given_them(app, model):  # noqa: F811
+    sent = model(_calls(_open("/start")), "Here it is.", "And again.")
+    _say(app)
+    _say(app)
+    assert _pages(app) == [[ENDED], None] and len(sent) == 3
+
+    async def read(db):
+        rows = [dict(row._mapping) for table in (ArslanMessage, Run)
+                for row in (await db.execute(select(*table.__table__.c))).all()]
+        return rows, await recap_service.get_recap(MAIN), [
+            await conversation_search.search(word, for_model=model) for word in ("walnut", "Zebra") for model in (True, False)]
+    phone = [app.get(f"/api/v1/phone/{path}") for path in (f"conversations/{MAIN}/history", f"runs/{_run(app) - 1}")]
+    assert [got.status_code for got in phone] == [200, 200], [got.text for got in phone]
+    said = json.dumps([sent, _db(app, read), [got.json() for got in phone]], default=str)
+    assert "Here it is." in said and "The body of the page." in said
+    for word in ("walnut-ferry", "Zebra", "opened_pages"):
+        assert word not in said
+
+
+def test_compaction_and_the_retention_sweep_leave_them(app, model):  # noqa: F811
+    model(_calls(_open("/start")), "Here it is.")
+    _say(app)
+
+    async def compacted(db):
+        await db.execute(update(ArslanMessage).values(tool_results=None, native_turn=None, native_receipt=None))
+        await db.execute(update(Run).values(created_at=datetime(2020, 1, 1)))
+        await db.commit()
+    _db(app, compacted)
+    assert app.portal.call(run_redact.sweep, 30) == 1
+    assert _pages(app) == [[ENDED]]
+
+
+@pytest.mark.parametrize("every", [False, True])
+def test_erasing_the_details_takes_them(app, model, every):  # noqa: F811
+    model(_calls(_open("/start")), "Here it is.")
+    _say(app)
+    assert "walnut-ferry" in _steps(app)
+    app.portal.call(run_redact.redact_all) if every else app.portal.call(run_redact.redact_run, _run(app))
+    assert _pages(app) == [None] and _replies(app)[0]["content"].startswith("Here it is.")
+    assert "walnut-ferry" not in _steps(app) and "Zebra" not in _steps(app)
+
+
+def test_a_turn_erased_while_it_goes_ends_without_them(app, model):  # noqa: F811
+    async def erased():
+        await run_redact.redact_run(execution_context.current_run_id())
+        return "Here it is."
+    model(_calls(_open("/start")), erased)
+    assert "opened_pages" not in _say(app)
+    assert _pages(app) == [None] and "walnut-ferry" not in _steps(app)
+
+
+def test_deleting_the_conversation_takes_them_off_its_runs_alone(app, model):  # noqa: F811
+    model(_calls(_open("/start")), "One.", _calls(_open("/start")), "Two.")
+    _say(app)
+    _say(app, "c-other")
+    assert app.delete(f"/api/v1/conversations/{MAIN}").status_code == 200
+    assert _steps(app).count("walnut-ferry") == 1 and _steps(app).count('"tool": "web_extract"') == 2
+    assert _pages(app, "c-other") == [[ENDED]]
+
+
+def test_a_turn_that_ends_after_its_conversation_was_deleted_keeps_none(app, model, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(sub_sessions, "_deleted", set())
+
+    async def deleted():
+        sub_sessions._deleted.add(MAIN)         # as `before_delete` marks it: its rows went while this turn ran
+        return "Here it is."
+    model(_calls(_open("/start")), deleted)
+    _say(app)
+    assert '"tool": "web_extract"' in _steps(app) and "walnut-ferry" not in _steps(app)
+
+
+CHOICE = ("ask_user_choice", {"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]})
+
+
+@pytest.mark.parametrize("text", ["", "I read it."])
+def test_a_choice_card_has_them_only_with_a_text_of_its_own(app, model, monkeypatch, text):  # noqa: F811
+    monkeypatch.setattr(tool_batch, "_shown", lambda _turn_text: text)      # what went out before the card (K8a)
+    model(_calls(_open("/start")), _calls(CHOICE))
+    frame, shown = _say(app), [ENDED] if text else None
+    assert (frame["message_id"] is not None) == bool(text)
+    assert frame.get("opened_pages") == shown and _pages(app) == [shown]
+
+
+def test_a_turn_that_fails_or_is_stopped_stores_no_reply_and_no_list(app, model):  # noqa: F811
+    async def broken():
+        raise ValueError("no")
+
+    async def stopped():
+        run_registry.cancel(execution_context.current_run_id())
+        await asyncio.sleep(5)
+    for last, end in (([broken] * 9, "error"), ([stopped], "run_cancelled")):
+        model(_calls(_open("/start")), *last)
+        frame = _say(app, until=("stream_end", "error", "run_cancelled"))
+        assert frame["type"] == end and "opened_pages" not in frame
+    assert _replies(app) == [] and _steps(app).count("walnut-ferry") == 2
+
+
+def test_a_jobs_result_is_posted_with_its_own_runs_pages(app, model):  # noqa: F811
+    model(_calls(_open("/start")), "Here it is.")
+    _say(app)
+    job = background_jobs.Job.__new__(background_jobs.Job)
+    job.run_id, job.job_id = _run(app), "j"
+    assert app.portal.call(background_jobs._made, job)["opened_pages"] == [ENDED]
+
+
+@pytest.mark.parametrize("url, shown", [
+    ("https://invented:key@a.example/x?q=1#part", "https://a.example/x?q=1"),
+    ("https://invented@a.example", "https://a.example/"),
+    ("HTTP://A.example:80/x", "http://a.example/x"),
+    ("https://a.example:8443/x", "https://a.example:8443/x"),
+    ("https://a.example/\u4e2d\u202e", "https://a.example/%E4%B8%AD%E2%80%AE"),
+    (f"https://a.example/{'x' * 2100}", None),
+    ("file:///etc/hosts", None), ("about:blank", None), ("chrome-error://chromewebdata/", None), ("https://", None),
+    ("https://a.example/\n", None), ("", None), (None, None),
+])
+def test_the_address(url, shown):
+    assert (opened_pages.page(url, None) or {}).get("url") == shown
+
+
+@pytest.mark.parametrize("title, shown", [
+    ("  two\r\nlines\t", "two lines"), ("a\u202eb\u200b\u2066c\x00\x07", "abc"), ("t" * 300, "t" * 200),
+    ("\u4e2d\u6587 \u2013 caf\u00e9", "\u4e2d\u6587 \u2013 caf\u00e9"), ("<b>&lt;", "<b>&lt;"),
+    ("\ufffd\ufffd read wrong", None), (" \u200b ", None), ("", None), (None, None),
+])
+def test_the_title(title, shown):
+    assert opened_pages.page(SITE, title)["title"] == shown
+
+
+@pytest.mark.parametrize("text, title", [
+    (_html("A &lt;b&gt; &amp; c"), "A <b> & c"),
+    ('<TITLE lang="en">Upper</TITLE><p>x', "Upper"),
+    ("<html><body><svg><title>icon</title></svg></body></html>", None),
+    ("<title>never closed" + "x" * 5000, "never closed" + "x" * 1988),
+    ("<title-bar>no</title-bar>", None), ("no title", None), ("", None),
+])
+def test_a_pages_own_title(text, title):
+    assert opened_pages.html_title(text) == title
+
+
+HEAD = "### Page\n- Page URL: {}\n- Page Title: {}\n### Snapshot\n"
+LONG = f"{SITE}/{'x' * 400}"
+
+
+@pytest.mark.parametrize("text, address, found", [
+    (HEAD.format(f"{SITE}/a#b", "T"), f"{SITE}/a", (f"{SITE}/a", "T")),
+    (HEAD.format(LONG, "T"), LONG[:300], (LONG, "T")),
+    (HEAD.format("https://other.example/", "T"), LONG[:300], None),
+    ("- text", LONG[:300], None),
+    ("- text", f"{SITE}/a", (f"{SITE}/a", None)),
+    (f"### Page\n- Page URL: {SITE}/a\n### Snapshot\n- text", f"{SITE}/a", (f"{SITE}/a", None)),
+    ("### Error\nTimeout\n" + HEAD.format(f"{SITE}/before", "T"), f"{SITE}/before", None),
+    ("### Error\nTimeout\n- text", f"{SITE}/before", None),
+    (HEAD.format(f"{SITE}/a", "T") + '- text "### Error"', f"{SITE}/a", (f"{SITE}/a", "T")),
+], ids=["short", "long", "long and elsewhere", "long and unsaid", "no head", "no title", "didn't open", "didn't open, no head",
+        "an error it writes itself"])
+def test_the_browsers_answer(text, address, found):
+    assert opened_pages.in_browser(text, agent_browser.Page(SITE, "D1", address)) == found
+
+
+@pytest.mark.parametrize("seen", [None, agent_browser.UNREAD, agent_browser.Page("", "D1", "")])
+def test_a_page_the_browser_cannot_name_is_left_out(seen):
+    assert opened_pages.in_browser(HEAD.format(f"{SITE}/a", "T"), seen) is None
+
+
+def test_each_address_once_and_no_more_than_fifty():
+    pages = [{"url": f"{SITE}/{n}", "title": None} for n in range(60)]
+    assert opened_pages.once(pages) == pages[:50]
+    named = {"url": f"{SITE}/0", "title": "T"}
+    assert opened_pages.once([*pages[:2], named, pages[0]]) == [named, pages[1]]
+
+
+async def test_a_page_that_cannot_be_noted_is_read_all_the_same(monkeypatch):
+    serve(monkeypatch, _site)
+
+    def broken(url, title):
+        raise RuntimeError("no")
+    monkeypatch.setattr(run_trace, "note_page", broken)
+    assert "The body of the page." in await net_pin._fetch_text(f"{SITE}/start")
+
+
+def test_a_mark_never_lands_on_another_call():
+    with run_trace.collecting() as calls:
+        run_trace.note_page(SITE, "T")
+        run_trace.record(tool="web_extract", args={}, result={}, ok=False, error="no", ms=None)
+        run_trace.record(tool="web_extract", args={}, result={}, ok=True, error=None, ms=None)
+    assert not [call for call in calls if "page" in call]

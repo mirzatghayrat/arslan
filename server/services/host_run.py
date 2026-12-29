@@ -16,7 +16,8 @@ from arslan.execution_budget import BudgetExceeded, governed, wall_clock_expired
 from server.orchestrator import run_trace
 from contextvars import ContextVar
 
-from server.services import background_tasks, checkpoints, execution_context, run_recorder, run_registry, run_temp
+from server.services import (background_tasks, checkpoints, execution_context, opened_pages, run_recorder, run_redact,
+                             run_registry, run_temp)
 
 # K8a: a failure the run's answer did not end with an `error` frame for (a holder per run: a child task
 # writes into the same dict).
@@ -111,6 +112,9 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
             chunks[:] = [event.get("keep") or ""]      # K8a: earlier steps' text stays; the replaced step goes
         if event.get("type") == "stream_end":
             summary_id = event.get("message_id")
+            # As a reload has it (`reply_extras`): a stored reply alone, and none once its run's details were erased.
+            if type(summary_id) is int and not run_redact.erased_going(recorder.run_id) and (pages := opened_pages.live()):
+                event["opened_pages"] = pages
         if event.get("type") == "error":
             error = event.get("message") or "host execution failed"
         tee(event)

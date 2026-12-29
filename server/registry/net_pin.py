@@ -49,6 +49,7 @@ import logging
 import re
 import socket
 import time
+from contextlib import suppress
 from urllib.parse import urljoin, urlparse, urlunparse
 from urllib.request import getproxies, proxy_bypass
 
@@ -868,7 +869,14 @@ async def _fetch_text(url: str) -> str:
     resp = await pinned_get(url, headers=_page_headers())
     resp.raise_for_status()
     media_type = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if media_type in {"text/plain", "text/markdown"}:
+    plain = media_type in {"text/plain", "text/markdown"}
+    with suppress(Exception):       # for the window's list alone: it never fails a read
+        from server.orchestrator import run_trace
+        from server.services import opened_pages
+        # Where it ended, after redirects: the request went to the pinned address, and names its host in `Host`.
+        ended = resp.request.url.copy_with(netloc=resp.request.headers["host"].encode())
+        run_trace.note_page(str(ended), None if plain else opened_pages.html_title(resp.text))
+    if plain:
         # Treat literal code/README placeholders as data, not HTML tags. The
         # executor's character cap and untrusted-result framing still apply.
         return resp.text

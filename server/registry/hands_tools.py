@@ -321,7 +321,8 @@ class _BrowserTool:
     timeout_s = 2 * RUN_S              # the first use sets the browser up (1–2 min)
 
     async def execute(self, args: dict) -> dict:
-        from server.services import agent_browser
+        from server.orchestrator import run_trace
+        from server.services import agent_browser, opened_pages
         args, origin = dict(args or {}), None
         conversation_id, job_id = _conversation_and_job()
         who = job_id or conversation_id              # whose last look an action is compared with
@@ -400,6 +401,8 @@ class _BrowserTool:
             return {"ok": False, "error": f"browser: {str(exc)[:400]}"}
         # Page content is untrusted external text: framed as such by the tool loop.
         seen = agent_browser.last_seen(who)
+        if self.action == "open" and (opened := opened_pages.in_browser(text, seen)):
+            run_trace.note_page(*opened)
         return {"ok": True, "external": True, "text": text,
                 "summary": f"{self.action} · {seen.address if seen else ''}"}
 
