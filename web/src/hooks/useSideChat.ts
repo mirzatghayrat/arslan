@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import type { ArslanServerMessage, PastedPicture } from "../api/client.types";
+import type { ArslanServerMessage, OpenedPage, PastedPicture } from "../api/client.types";
 import { announceProactiveChange } from "../api/proactive";
 import type { SentAttachments } from "../lib/lastSend";
 import type { MessageAttachment, TurnFailure } from "../types";
@@ -15,12 +15,14 @@ export interface SideLine {
   id: number; role: "user" | "arslan"; text: string; cancelled?: boolean; failed?: TurnFailure;
   /** What was attached to a message sent from here (this window's own previews); a stored one's names and saved pictures. */
   attachments?: MessageAttachment[]; attached?: AttachedEarlier[]; pasted?: PastedPicture[];
+  /** The web pages opened for a reply. */
+  pages?: OpenedPage[];
   /** Sent before the conversation's history came: not in it, so it is kept when it arrives. */
   ahead?: boolean;
 }
 
-type Frame = { type?: string; messages?: { message_id: number; role: string; content: string; turn_failed?: TurnFailure; attached?: AttachedEarlier[]; pasted?: PastedPicture[] }[];
-  message_id?: number | null; role?: string; content?: string; message?: string };
+type Frame = { type?: string; messages?: { message_id: number; role: string; content: string; turn_failed?: TurnFailure; attached?: AttachedEarlier[]; pasted?: PastedPicture[]; opened_pages?: OpenedPage[] }[];
+  message_id?: number | null; role?: string; content?: string; message?: string; opened_pages?: OpenedPage[] };
 
 type ActionFrame = Extract<ArslanServerMessage, { type: "propose_action" }>;
 type ResolvedFrame = Extract<ArslanServerMessage, { type: "card_resolved" }>;
@@ -58,12 +60,12 @@ export function useSideChat(id: string) {
 
   const onFrame = useCallback((raw: unknown) => {
     const f = raw as Frame;
-    const end = (text: string | null, messageId: number | null | undefined, cancelled = false) => {
+    const end = (text: string | null, messageId: number | null | undefined, cancelled = false, pages?: OpenedPage[]) => {
       live.current = null;
       setStreaming(null);
       setBusy(false);
       if (text) setLines((prev) => (messageId != null && prev.some((l) => l.id === messageId) ? prev
-        : [...prev, { id: messageId ?? clientSeq--, role: "arslan", text, ...(cancelled ? { cancelled } : {}) }]));
+        : [...prev, { id: messageId ?? clientSeq--, role: "arslan", text, ...(cancelled ? { cancelled } : {}), ...(pages?.length ? { pages } : {}) }]));
     };
     switch (f.type) {
       case "history":
@@ -77,6 +79,7 @@ export function useSideChat(id: string) {
         setLines((prev) => [...(f.messages ?? []).filter((m) => m.role === "user" || m.role === "arslan")
           .map((m) => ({ id: m.message_id, role: m.role as SideLine["role"], text: m.content,
             ...(m.turn_failed ? { failed: m.turn_failed } : {}),
+            ...(m.role === "arslan" && m.opened_pages?.length ? { pages: m.opened_pages } : {}),
             ...(m.role === "user" && m.attached?.length ? { attached: m.attached } : {}),
             ...(m.role === "user" && m.pasted?.length ? { pasted: m.pasted } : {}) })),
           ...prev.filter((l) => l.ahead).map(({ ahead: _, failed: __, ...l }) => l)]);
@@ -99,7 +102,7 @@ export function useSideChat(id: string) {
         setStreaming(live.current);
         break;
       case "stream_end":
-        end(live.current, f.message_id);
+        end(live.current, f.message_id, false, f.opened_pages);
         break;
       case "run_cancelled":
         end(live.current || null, f.message_id, true);

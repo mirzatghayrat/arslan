@@ -13,6 +13,7 @@ import CopyButton from "../CopyButton";
 import DotMark from "../kit/DotMark";
 import MessageBody from "../MessageBody";
 import PastedPictures, { pastedPictures } from "../PastedPictures";
+import { PagesList, PagesButton, webPages } from "../reply/PagesRead";
 import TurnFailed from "../reply/TurnFailed";
 import { toast } from "../kit";
 import SideCards from "./SideCards";
@@ -41,6 +42,23 @@ function UserLine({ line }: { line: SideLine }) {
     <PastedPictures pictures={pictures} />
     {text && <div className="whitespace-pre-line rounded-[18px] bg-fill px-3.5 py-2 text-[14px] leading-[1.6] [overflow-wrap:anywhere]">{text}</div>}
     {line.failed && <TurnFailed failure={line.failed} />}
+  </div>;
+}
+
+/** One of Arslan's replies, with the web pages opened for it, copy, and the way back to the main conversation. */
+function ReplyLine({ line, onBringBack }: { line: SideLine; onBringBack: () => void }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const pages = webPages(line.pages);
+  return <div className="group/side min-w-0" data-testid="side-reply">
+    <MessageBody text={line.text} className={REPLY} />
+    <div className="-ml-1.5 mt-1.5 flex flex-wrap items-center gap-1">
+      {pages.length > 0 && <PagesButton count={pages.length} open={open} onToggle={() => setOpen(!open)} className={act} />}
+      <CopyButton text={line.text} className={act} />
+      <button type="button" className={act} data-testid="side-bring-back" onClick={onBringBack}>
+        <CornerUpLeft size={12} aria-hidden />{t("sideChat.bringBack")}</button>
+    </div>
+    {open && pages.length > 0 && <PagesList pages={pages} />}
   </div>;
 }
 
@@ -104,14 +122,7 @@ export default function SideChatTab({ chat, covered = false }: { chat: SideChat;
           && <p className="m-auto max-w-[260px] text-center text-[13px] leading-relaxed text-muted-foreground">{t("sideChat.empty")}</p>}
         {lines.map((line) => line.role === "user"
           ? <UserLine key={line.id} line={line} />
-          : <div key={line.id} className="group/side min-w-0" data-testid="side-reply">
-            <MessageBody text={line.text} className={REPLY} />
-            <div className="-ml-1.5 mt-1.5 flex items-center gap-1">
-              <CopyButton text={line.text} className={act} />
-              <button type="button" className={act} data-testid="side-bring-back" onClick={() => bringBack(line.text)}>
-                <CornerUpLeft size={12} aria-hidden />{t("sideChat.bringBack")}</button>
-            </div>
-          </div>)}
+          : <ReplyLine key={line.id} line={line} onBringBack={() => bringBack(line.text)} />)}
         {streaming != null && (streaming || !waiting) && <div data-testid="side-streaming">
           {streaming ? <MessageBody text={streaming} streaming className={REPLY} />
             : <span className="flex items-center gap-2 text-[13px] text-muted-foreground"><DotMark mark="think" size={20} className="text-foreground" />{t("sideChat.thinking")}</span>}</div>}

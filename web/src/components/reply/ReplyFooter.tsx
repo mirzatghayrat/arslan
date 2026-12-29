@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { api } from "../../api/client";
-import type { ProcessSummary, RunCheckpoint } from "../../api/client.types";
+import type { OpenedPage, ProcessSummary, RunCheckpoint } from "../../api/client.types";
 import { useDismissable } from "../../hooks/useDismissable";
 import { useUnfinishedCommands } from "../../hooks/useUnfinishedCommands";
 import { fmtTok, fmtUsd } from "../../lib/usageFormat";
@@ -15,6 +15,7 @@ import type { Message } from "../../types";
 import { toast } from "../kit";
 import ProcessList, { fetchProcess, toEntries } from "./ProcessList";
 import { planProgress, planView, type PlanProgress } from "../../lib/plan";
+import { PagesButton, PagesList, webPages } from "./PagesRead";
 import StepPill from "./StepPill";
 import { toolsOf } from "../../lib/stepKinds";
 import UndoTurnSheet from "./UndoTurnSheet";
@@ -78,12 +79,13 @@ function ModelUsage({ summary }: { summary: ProcessSummary }) {
   // K3: the share of the turn's whole input read from the provider's cache (only when it reported one).
   const cacheHit = usage?.cache_read != null && usage.input_total ? Math.round((usage.cache_read / usage.input_total) * 100) : null;
   return (
-    <span className="relative">
+    // In a narrow column the name gives way first, before what the turn did.
+    <span className="relative min-w-6 shrink-[9999]">
       <button ref={anchorRef} type="button" onClick={() => { setUp(upward(anchorRef.current)); setOpen((v) => !v); }}
         aria-expanded={open} aria-haspopup="dialog"
         title={t("process.model")} data-testid="reply-model"
-        className="inline-flex max-w-[220px] items-center gap-0.5 truncate whitespace-nowrap rounded-md px-1 py-0.5 font-mono text-[11px] text-subtle-foreground hover:text-foreground">
-        {models.join(" + ")}<ChevronDown className="h-3 w-3" />
+        className="inline-flex max-w-[min(220px,100%)] items-center gap-0.5 whitespace-nowrap rounded-md px-1 py-0.5 font-mono text-[11px] text-subtle-foreground hover:text-foreground">
+        <span className="truncate">{models.join(" + ")}</span><ChevronDown className="h-3 w-3 shrink-0" />
       </button>
       {open && <div ref={floatingRef} role="dialog" data-testid="reply-usage"
         className={`absolute right-0 z-30 w-72 rounded-xl border border-border bg-background p-3 text-[12px] shadow-lg ${up ? "bottom-full mb-1.5" : "top-full mt-1.5"}`}>
@@ -109,15 +111,17 @@ function ModelUsage({ summary }: { summary: ProcessSummary }) {
  * above the answer. The latest reply shows it all; earlier ones show copy and ⋯ on hover.
  * #1361: a practice the turn learned is one short line under this row (`learned`: its messages, in order); the pill
  * leaves little room for it beside the model name in the 720px column.
+ * `pages`: the web pages opened for it, an icon beside the steps. Both open in the same place, one at a time.
  */
-export default memo(function ReplyFooter({ text, process, latest, onReplay, learned }: {
-  text: string; process: ReplyProcess; latest: boolean; onReplay?: (runId: number) => void; learned?: Message[];
+export default memo(function ReplyFooter({ text, process, latest, onReplay, learned, pages }: {
+  text: string; process: ReplyProcess; latest: boolean; onReplay?: (runId: number) => void; learned?: Message[]; pages?: OpenedPage[];
 }) {
   const { t } = useTranslation();
   // A turn is one line when it ends, a plan turn too (the owner, 2026-12-20, overturning v0.1.66's "opens with a plan"): only
   // the user's click opens it, and their choice wins.
-  const [toggled, setOpen] = useState<boolean | null>(null);
-  const open = toggled ?? false;
+  const [open, setOpen] = useState<"steps" | "pages" | null>(null);
+  const toggle = (what: "steps" | "pages") => setOpen(open === what ? null : what);
+  const read = webPages(pages);
   const [menu, setMenu] = useState(false);
   const [menuUp, setMenuUp] = useState(true);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -145,9 +149,11 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
     <div data-testid="reply-footer">
       <div ref={rowRef} className="flex min-h-[26px] items-center gap-2">
         {summary.steps > 0 && (
-          <StepPill summary={summary} tools={summary.tools ?? toolsOf(process.entries)} plan={planProgress} open={open} onToggle={() => setOpen(!open)} />
+          <StepPill summary={summary} tools={summary.tools ?? toolsOf(process.entries)} plan={planProgress} open={open === "steps"} onToggle={() => toggle("steps")} />
         )}
-        <span className={`flex items-center gap-0.5 transition-opacity ${quiet}`}>
+        {read.length > 0 && <PagesButton count={read.length} open={open === "pages"} onToggle={() => toggle("pages")}
+          className={`shrink-0 ${summary.steps > 0 ? "" : "-ml-1 "}${iconBtn}`} />}
+        <span className={`flex items-center gap-0.5 transition-opacity ${read.length > 0 ? "-ml-1.5 " : ""}${quiet}`}>
           <CopyButton text={text} className={iconBtn} />
           <span className="relative">
             <button ref={anchorRef} type="button" aria-label={t("process.more")} aria-haspopup="menu" aria-expanded={menu}
@@ -183,7 +189,8 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
         {learned.map((m) => m.learned && <LearnedLine key={m.id} id={m.learned.id} text={m.text} status={m.learned.status}
           notInEffect={m.learned.notInEffect} />)}
       </div>}
-      {open && <ProcessList runId={runId} live={process.entries} onReplay={onReplay} boxed />}
+      {open === "steps" && <ProcessList runId={runId} live={process.entries} onReplay={onReplay} boxed />}
+      {open === "pages" && read.length > 0 && <PagesList pages={read} />}
       {undo && runId && <UndoTurnSheet runId={runId} info={undo} onClose={() => setUndo(null)} />}
     </div>
   );

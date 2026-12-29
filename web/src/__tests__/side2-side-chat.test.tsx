@@ -172,6 +172,20 @@ describe("Start a side chat", () => {
     expect(screen.queryByTestId("side-streaming")).toBeNull();
     expect(screen.getByTestId("side-reply")).toHaveTextContent("Roughly a year.");
   });
+
+  it("lists the web pages opened for a reply, as it ends and from the history", async () => {
+    await useWorkbench.getState().startSide("c1", 42);
+    mountBench();
+    const push = ws.handlers.get("/ws/arslan/side-1")!;
+    const opened_pages = [{ url: "https://drives.example/lifetime", title: "How long drives last" }];
+    act(() => { push({ type: "history", messages: [{ message_id: 6, role: "arslan", content: "Before.", opened_pages }] });
+      push({ type: "stream_start" }); push({ type: "stream_chunk", content: "Roughly a year." });
+      push({ type: "stream_end", message_id: 7, opened_pages }); });
+    const pills = screen.getAllByTestId("reply-pages");
+    expect(pills).toHaveLength(2);
+    fireEvent.click(pills[1]);
+    expect(within(screen.getAllByTestId("side-reply")[1]).getByTestId("page-host")).toHaveTextContent("drives.example");
+  });
 });
 
 describe("pictures and files in a side chat (v0.1.69)", () => {

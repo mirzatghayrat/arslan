@@ -115,6 +115,8 @@ export interface Message {
   files?: import('./api/client.types').StoredArtifact[];
   /** Pictures connected servers' tools returned during this reply, with their source. */
   pictures?: import('./api/client.types').StoredArtifact[];
+  /** The web pages Arslan opened for this reply (the list in its footer row). */
+  openedPages?: import('./api/client.types').OpenedPage[];
   /** HTML deliverable card data (kind:"html" stream_end artifact). 🔒 Backend frames only. */
   artifactHtml?: HtmlArtifact;
   /** PA-3 structured clarification card: question + 2-4 one-click options.

@@ -32,6 +32,8 @@ export default function AnchoredPortal({
   matchAnchorWidth = false,
   /** Space that must remain below the anchor, or the menu flips above it. */
   flipMargin = 12,
+  /** Text to read, nothing to press: the pointer goes through it to what lies under it. */
+  passive = false,
 }: {
   anchorRef: RefObject<HTMLElement | null>;
   floatingRef: RefObject<HTMLDivElement | null>;
@@ -41,6 +43,7 @@ export default function AnchoredPortal({
   gap?: number;
   matchAnchorWidth?: boolean;
   flipMargin?: number;
+  passive?: boolean;
 }) {
   const [pos, setPos] = useState<{ top: number; left: number; width?: number } | null>(null);
 
@@ -93,6 +96,7 @@ export default function AnchoredPortal({
         // a menu that flashes in the corner is worse than one that appears a
         // frame later.
         ...(pos?.width != null ? { width: pos.width } : {}),
+        ...(passive ? { pointerEvents: "none" as const } : {}),
         visibility: pos ? "visible" : "hidden",
         zIndex: 1000,
       }}
