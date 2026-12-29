@@ -277,7 +277,7 @@
     "phonePairedAt": "Paired {{when}}",
     "phoneConnecting": "Connecting…",
     "phoneConnected": "Connected",
-    "phoneConnectedSeen": "Connected · last seen {{when}}",
+    "phoneLastSeen": "Last seen {{when}}",
     "phoneError": "That didn't work. Try again.",
     "labelLearnedPractices": "Use better ways it has learned right away",
     "learnedPracticesDesc": "When you correct Arslan, or it finds a way around something that failed on this Mac, it remembers the practice and uses it next time. You can see and undo each one in Memory. A practice learned after reading web pages or files waits for your OK. Off: every practice waits.",

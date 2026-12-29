@@ -96,6 +96,10 @@ button:disabled {
 .arslan-brand--monochrome { filter: invert(1); }
 .dark .arslan-brand--monochrome { filter: none; }
 
+/* The system draws a date or time field and its calendar light unless told. Only these fields: on the whole page it would
+   also change scroll bars, plain controls and the ground of a framed document. */
+.dark :is(input[type="date"], input[type="time"], input[type="datetime-local"]) { color-scheme: dark; }
+
 /* ─── RunReplay panel ─────────────────────────────────────────────────────── */
 
 /* Overlay scrim */

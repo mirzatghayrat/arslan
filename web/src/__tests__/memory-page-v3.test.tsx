@@ -326,7 +326,7 @@ describe("what is always in view", () => {
 });
 
 describe("what is always in view, whatever its age", () => {
-  // The server's store, newest first: the page loads 100 rows of it at a time, and the card asks for those in view.
+  // The server's store, newest first: the page reads it 100 rows at a time, and the card asks for those in view.
   let stored: MemoryEntry[];
   const card = (key: string) => within(screen.getByTestId(`in-view-${key}`));
   const lines = (key: string) => card(key).queryAllByRole("listitem").map(line => line.textContent);
@@ -343,12 +343,11 @@ describe("what is always in view, whatever its age", () => {
     vi.spyOn(companionApi, "deleteMemory").mockImplementation(async row => { stored = stored.filter(one => one.id !== row.id); });
   });
 
-  it("lists one older than the loaded rows, and takes it out of view there; the list keeps its own rows", async () => {
+  it("lists one older than the first hundred, and takes it out of view there; the list has it too", async () => {
     render(<MemoryList />);
     await screen.findByText("The build machine is upstairs");
     expect([lines("about_you"), lines("notes")]).toEqual([["Short replies"], ["The build machine is upstairs"]]);
-    expect(screen.queryByTestId("memory-old")).toBeNull();
-    expect(screen.getByText(/memoryPage.showAll:100/)).toBeInTheDocument();
+    expect(screen.getByText(/memoryPage.showAll:120 /)).toBeInTheDocument();
     await idle();
     fireEvent.click(card("notes").getByLabelText("companion.takeOutOfView"));
     await waitFor(() => expect(lines("notes")).toEqual([]));
@@ -356,12 +355,11 @@ describe("what is always in view, whatever its age", () => {
     expect(lines("about_you")).toEqual(["Short replies"]);
   });
 
-  it("lists it once when more of the list is loaded, and no longer once it is paused or deleted", async () => {
+  it("lists it once, though the list has it too, and no longer once it is paused or deleted", async () => {
     render(<><MemoryList /><ConfirmHost /></>);
     await screen.findByText("The build machine is upstairs");
     await idle();
-    fireEvent.click(screen.getByText(/memoryPage.showAll:100/));
-    fireEvent.click(screen.getByText("companion.loadMore"));
+    fireEvent.click(screen.getByText(/memoryPage.showAll:120 /));
     await screen.findByTestId("memory-old");                                  // now in both
     expect(lines("notes")).toEqual(["The build machine is upstairs"]);
     await idle();
@@ -369,7 +367,6 @@ describe("what is always in view, whatever its age", () => {
     await waitFor(() => expect(lines("about_you")).toEqual([]));
     expect(lines("notes")).toEqual(["The build machine is upstairs"]);
     await idle();
-    fireEvent.click(screen.getByText("companion.loadMore"));
     const old = await screen.findByTestId("memory-old");
     await idle();
     fireEvent.click(within(old).getByText("companion.remove"));
