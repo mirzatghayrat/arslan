@@ -1,6 +1,6 @@
 # Generated capability inventory
 
-Desktop configuration version: `0.1.69-beta.4`.
+Desktop configuration version: `0.1.69`.
 
 Generated in the release PR; between two releases it may not match the code.
 
