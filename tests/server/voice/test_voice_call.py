@@ -724,8 +724,8 @@ async def test_a_reply_that_came_whole_is_taken_back_whole(phone):
     phone.frame("stream_restart", label=label("stream_correction"), keep="")
     phone.text("Better this way.")
     *before, stop, after = await phone.got()                         # its first sentences may have been on their way already
-    assert (stop, after) == (("stop", 1), (2, 1, "Better this way.")) and [got[0] for got in before] == [1] * len(before)
-    assert len(before) <= calls.AHEAD
+    assert (stop, after) == (("stop", 1), (2, 1, "Better this way.")) and len(before) <= calls.AHEAD
+    assert before == [(1, s, words) for s, words in enumerate(ORDINARY[:len(before)], 1)]
 
 
 async def test_a_fault_in_a_reply_that_came_whole_does_not_silence_the_next(phone, monkeypatch, caplog):
