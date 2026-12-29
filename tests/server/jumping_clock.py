@@ -33,7 +33,7 @@ async def clock(monkeypatch):
         still = timeout if timeout is None else min(timeout, STEP_S if steps else 0.02)
         events = select(still)
         if not events and timeout:
-            passed["s"] += max(timeout, 1e-6)       # a wait too small to change the sum would be asked for for ever
+            passed["s"] += timeout + 1e-6           # a hair late, as a real timer: rounding never makes one early
         return events
     monkeypatch.setattr(loop._selector, "select", jumping)
     for name in ("_connect", "_execute"):
