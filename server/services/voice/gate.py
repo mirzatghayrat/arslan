@@ -57,6 +57,10 @@ def _plain(text: str) -> str:
     return text if any(c.isalnum() for c in text) else ""
 
 
+def _has_word(text: str) -> bool:
+    return bool(re.search(r"[^\W_]", re.sub(r"<[^<>]*>", "", text)))
+
+
 def _sentence_ends(line: str) -> Iterator[int]:
     kept = _WHOLE.finditer(line)
     whole = next(kept, None)
@@ -84,18 +88,15 @@ class Gate:
         self.within = False            # they stood behind other words: then they may close it there too
         self.waits = False             # nothing is decided about the line at hand before it has all come
         self.checks = 0                # how many pieces of this stretch were checked
-        self.over = False              # as many as there may be: the rest of it is not read
+        self.over = False              # as many as there may be: the rest of it is held, and read only for where it ends
         self.said = self.shown = self.told = False     # something was spoken; something was left out; and he was told so
 
     def feed(self, piece: str) -> list:
-        if self.over:
-            self.block = (self.block + piece)[-_LOOK:]         # a label at its end counts for the next stretch
-            return []
         self.text += piece
         return self._take(False)
 
     def finish(self) -> list:
-        out = [] if self.over else self._take(True)
+        out = self._take(True)
         self._end_block()
         self.code = ""
         if self.shown and not self.said:
@@ -111,7 +112,7 @@ class Gate:
         return [ON_SCREEN]
 
     def _end_block(self) -> None:
-        if re.search(r"[^\W_]", re.sub(r"<[^<>]*>", "", self.block)):         # a rule or an ornament alone changes nothing
+        if _has_word(self.block):                              # a rule or an ornament alone changes nothing
             self.after_label, self.after_list, self.held_list = ends_in_label(self.block), self.item, self.held and self.item
         self.block, self.spoken, self.held, self.item = "", "", False, False
 
@@ -151,7 +152,7 @@ class Gate:
                     continue
                 if not self.block:
                     self.item = item or (self.after_list and line[:1].isspace())
-                    held = self.after_label or (self.held_list and self.item)
+                    held = self.over or self.after_label or (self.held_list and self.item)
                 else:
                     self.item, held = self.item or item, not self.held and ends_in_label(self.block)
                 if held and not self.held:
@@ -177,20 +178,18 @@ class Gate:
             words = "" if self.held else _plain(piece[:opens.start()] if opens else piece)
             if not self.held and not piece.isspace():              # what is left of a line behind its last sentence is no piece
                 self.checks += 1
-                if self.checks > _MOST:
-                    self.over = self.held = self.item = True   # held like a list: what goes on with it stays out too
-                    self.block, self.text = (self.block + text[at:])[-_LOOK:], ""
-                    return out + self._on_screen()
+                self.over = self.checks > _MOST
                 come, *more = re.split(r"\n[^\S\n]*\n", text[at:at + 2 * _LOOK], maxsplit=1)
                 come += "\n" if more or last else ""
                 # As it came, with what is there of the rest; and all that would be spoken now.
-                if holds_secret(self.block[-_LOOK:] + come) or holds_secret(self.spoken[-_LOOK:] + words):
+                if self.over or holds_secret(self.block[-_LOOK:] + come) or holds_secret(self.spoken[-_LOOK:] + words):
                     self.held, words = True, ""
                     out += self._on_screen()
             self.block, at = self.block + piece, at + size
             if self.held:
-                if len(self.block) > 16 * _LOOK:                   # only its end is still asked for, whatever stands behind it
-                    self.block = self.block[max(0, len(self.block.rstrip()) - _LOOK):]
+                if len(self.block) > 16 * _LOOK:                   # still asked for: its end, and whether it has a word
+                    cut = max(0, len(self.block.rstrip()) - _LOOK)
+                    self.block = "x" * _has_word(self.block[:cut]) + self.block[cut:]
             else:
                 self.spoken += words + ("\n" if piece.endswith("\n") else " ")
             if words:

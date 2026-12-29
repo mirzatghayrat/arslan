@@ -264,6 +264,7 @@ GIVES_A_SECRET = [
     "I set the password, see " + "." * 300 + "hunter22 for it.",
 ]
 ONLY_NAMES_ONE = [
+    "The password is old: nobody has touched it since we moved on September 12, 1998.",
     "The API key is missing from the config.",
     "The password is wrong.",
     "You need an API key first.",
@@ -469,7 +470,7 @@ def test_a_long_text_that_is_hardly_checked_costs_no_more_than_reading_it():
 """, UNCHECKED)
 
 
-def test_a_long_text_of_short_pieces_costs_no_more_from_its_ceiling_on():
+def test_a_long_text_of_short_pieces_is_only_read_from_its_ceiling_on():
     in_its_own_process("""
     took = []
     for size in (60000, 600000):
@@ -477,7 +478,7 @@ def test_a_long_text_of_short_pieces_costs_no_more_from_its_ceiling_on():
         voice.feed(text(start, piece, size))
         took.append(time.process_time() - begun)
         assert voice.over, (start, piece, "does not meet the ceiling")
-    assert took[1] < 1.5 * took[0] + 0.1, (start, piece, took)
+    assert took[1] < 15 * took[0] + 0.1, (start, piece, took)
 """, CHECKED, 100)
 
 
@@ -505,13 +506,24 @@ def test_code_tables_and_what_is_held_do_not_bring_the_ceiling_nearer(size):
 
 @pytest.mark.parametrize("size", [None, 8])
 @pytest.mark.parametrize("end,then", [("Here is the password:", "zebra giraffe"), ("Your passwords:\n- giraffe\n", "- zebra"), ("### Password\n\n", "zebra"),
-                                      ("Here is the password for the account that we set up together yesterday evening, so that you can sign in from the other computer as well:", "zebra giraffe")])
+                                      ("Here is the password for the account that we set up together yesterday evening, so that you can sign in from the other computer as well:", "zebra giraffe"),
+                                      ("Here are the passwords:\n\n| a | b |\n|---|---|\n| home | lion |\n", "zebra giraffe")])
 def test_a_label_at_the_end_of_what_was_not_read_holds_what_stands_under_it(size, end, then):
     gate, text = Gate(), "The build is ready. " * 1000 + "\n\n" + end
     for at in range(0, len(text), size or len(text)):
         gate.feed(text[at:at + (size or len(text))])
     gate.finish()
     assert gate.feed(f"{then}\n\nKeep it safe.\n") == [ON_SCREEN, "Keep it safe."]
+
+
+@pytest.mark.parametrize("size", [None, 8])
+@pytest.mark.parametrize("end", ["", "\n\nThat is all of it.", "\n\n```\npassword:\n```\n"])
+def test_the_stretch_after_a_ceiling_starts_from_nothing(size, end):
+    gate, text = Gate(), "The build is ready. " * 1000 + end
+    for at in range(0, len(text), size or len(text)):
+        gate.feed(text[at:at + (size or len(text))])
+    gate.finish()
+    assert gate.feed("- One\n- Two\n") == ["One", "Two"]
 
 
 @pytest.mark.parametrize("size", [None, 8])
@@ -583,6 +595,13 @@ def test_what_stands_behind_a_line_of_more_than_is_looked_at(text, out, size):
                                  "\n" + "tiger " * 6000 + "and the other password:" + " " * 5000 + "\n\nzebra"])
 def test_a_paragraph_that_is_held_and_taken_at_once_still_holds_what_it_names(end, size):
     assert spoken(f"{KEY}. {'One more thing. ' * 2500}{end}\n\nIt is done.", size) == [ON_SCREEN, "It is done."]
+
+
+@pytest.mark.parametrize("size", [None, 50])
+def test_a_long_held_paragraph_that_ends_in_a_ruler_is_still_one_with_words(size):
+    much = " word" * 8000 + "-" * 2100
+    assert spoken(f"- {KEY}{much}\n\n- zebra\n\nIt is done.", size) == [ON_SCREEN, "It is done."]            # its list goes on
+    assert spoken(f"Your password:\n\nzebra{much}\n\nIt is done.", size) == ["Your password:", ON_SCREEN, "It is done."]
 
 
 def test_the_cut_of_a_held_paragraph_keeps_the_label_at_its_end():
