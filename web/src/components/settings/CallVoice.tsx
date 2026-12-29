@@ -51,7 +51,7 @@ export default function CallVoice({ configId, voice, configs, onChange }: Props)
     onChange({ voiceGoogleConfigId: id });
   };
   return (
-    <SettingRow testId="call-voice-setting" name={t('settings.labelCallVoice')} changed={shown !== '' && shown !== UNKNOWN}
+    <SettingRow testId="call-voice-setting" name={t('settings.labelCallVoice')} short={t('settings.callVoiceWhen')} changed={shown !== '' && shown !== UNKNOWN}
       below={<div className="flex flex-col gap-2 text-[12px] leading-snug text-muted-foreground">
         <p>{t('settings.callVoiceDesc')}</p>
         <p>{t(keys.length || chosen === UNKNOWN ? 'settings.callVoiceTerms' : 'settings.callVoiceNoKey')}</p>

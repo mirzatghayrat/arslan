@@ -42,13 +42,16 @@ class Phone:
     def frame(self, kind: str, **more) -> None:
         self.emit({"type": kind, "run_id": self.run, **more})
 
-    async def got(self) -> list:
+    async def got(self, many: int = 0) -> list:
         """What has come down since the last time: (n, s, text) for `say`, (n, s, "♪") for sound, ("end", n), "stop", or ("stop", n)
-        when only speech n goes."""
-        out = []
-        for _ in range(60):
+        when only speech n goes. It has all when nothing came for a third of a second. `many`: so many must come before that,
+        however slow the machine."""
+        out, looks = [], 0
+        while looks < 60 or len(out) < many and looks < 6000:
+            looks += 1
             await asyncio.sleep(0.005)
             while not self.call.out.empty():
+                looks = 0
                 c = self.call.out.get_nowait()
                 if c["c"] == "say":
                     out.append((c["n"], c["s"], c["text"]))
@@ -78,7 +81,7 @@ async def hung_up(call) -> None:
 
 @pytest.fixture
 async def phone(wdb):
-    call = await calls.begin(CHAT, "call-1")
+    call = await calls.begin(CHAT, "call-1", "zh-CN")
     yield Phone(call)
     await hung_up(call)
 
@@ -118,6 +121,8 @@ async def choose(wdb, *, provider="gemini", base_url="", config=1, voice_name=""
         db.add(Setting(key="voice_google_config_id", value=str(config)))
         db.add(Setting(key="voice_google_voice", value=voice_name))
         await db.commit()
+    if calls._call is not None:                                      # as if he had picked it before the call began
+        calls._call.google = await google.chosen()
 
 
 # ── which text becomes which speech ──────────────────────────────────────────
@@ -194,10 +199,116 @@ async def test_a_secret_is_replaced_by_the_line_that_it_is_on_the_screen(phone):
     assert said == ["给你。", runtime_messages.render("voice_on_screen", "zh"), "收好。"]
 
 
-async def test_the_system_voice_is_told_the_language_of_the_sentence(phone):
+async def test_a_call_has_one_language_and_the_macs_voice_reads_an_english_sentence_in_it(phone):
     phone.turn()
     phone.text("这是中文。This is the English one of them. ")
-    assert [(await asyncio.wait_for(phone.call.out.get(), 10))["lang"] for _ in range(2)] == ["zh-CN", "en-US"]
+    said = [await asyncio.wait_for(phone.call.out.get(), 10) for _ in range(2)]
+    assert [(c["text"], c["lang"]) for c in said] == [("这是中文。", "zh-CN"), ("This is the English one of them.", "zh-CN")]
+
+
+@pytest.mark.parametrize("lang,ours,other", [("zh-CN", "好的。", "これは日本語です。"), ("en-US", "That is all.", "这句是中文。"),
+                                             ("de-DE", "Das ist alles.", "这句是中文。"), ("ja-JP", "これは日本語です。", "이것은 한국어 문장입니다.")])
+async def test_a_sentence_in_a_script_the_macs_voice_does_not_read_is_on_the_screen(wdb, lang, ours, other):
+    call = await calls.begin(CHAT, "call-1", lang)
+    phone, on_screen = Phone(call), runtime_messages.render("voice_on_screen", lang[:2])
+    for run in (1, 2):                                          # he is told once in a speech
+        phone.turn(run)
+        phone.text(f"{other} {other} {ours}")
+        phone.frame("stream_end")
+        assert await phone.got() == [(run, 1, on_screen), (run, 2, ours), ("end", run)]
+    await hung_up(call)
+
+
+@pytest.mark.parametrize("lang,text", [
+    ("en-US", "I sent it to 王小明."), ("en-US", "The folder called 工作计划 is now in your Documents."), ("de-DE", "Der Ordner 工作计划 ist fertig."),
+    ("zh-CN", "作者是约翰・史密斯，去年写的。"), ("zh-CN", "附近有一家叫すき家的店，评分不错。"), ("fr-FR", "L’œuvre coûte 1 200 euros."), ("en-US", "12:30?"),
+    ("en-US", "ＲＥＡＤＭＥ is new."), ("ja-JP", "人々、色々。")])
+async def test_a_name_in_another_script_stops_no_sentence(wdb, lang, text):
+    call = await calls.begin(CHAT, "call-1", lang)
+    phone = Phone(call)
+    phone.turn()
+    phone.text(text)
+    assert await phone.got() == [(1, 1, text)]
+    await hung_up(call)
+
+
+@pytest.mark.parametrize("lang,text", [("en-US", "Она сказала привет и ушла."), ("zh-CN", "Она сказала привет и ушла."), ("en-US", "مرحبا بك في البيت."),
+                                       ("zh-CN", "中間報告書が完成しました。"), ("ko-KR", "全部完了。"), ("en-US", "工作计划 v23.")])
+async def test_a_sentence_mostly_in_another_script_is_on_the_screen_whatever_the_script(wdb, lang, text):
+    call = await calls.begin(CHAT, "call-1", lang)
+    phone = Phone(call)
+    phone.turn()
+    phone.text(text)
+    assert await phone.got() == [(1, 1, runtime_messages.render("voice_on_screen", lang[:2]))]
+    await hung_up(call)
+
+
+@pytest.mark.parametrize("lang", ["en-US", "zh-CN", "ja-JP", "es-ES", "de-DE", "fr-FR"])
+@pytest.mark.parametrize("outcome", ["done", "failed"])
+async def test_that_a_job_is_over_is_said_also_when_its_goal_is_only_on_the_screen(wdb, lang, outcome):
+    call = await calls.begin(CHAT, "call-1", lang)
+    phone = Phone(call)
+    phone.emit({"type": "job_spoken", "job_id": "j", "outcome": outcome, "goal": "Убрать папку загрузок"})
+    first, second, end = await phone.got()
+    line = runtime_messages.render("voice_job_done" if outcome == "done" else "voice_job_ended", lang[:2], goal="|")
+    assert first[2] == line.split("|")[0].strip() and second[2] == runtime_messages.render("voice_on_screen", lang[:2])
+    assert end == ("end", 1)
+    await hung_up(call)
+
+
+async def test_a_secret_after_a_sentence_he_was_told_of_is_not_told_again(wdb):
+    call = await calls.begin(CHAT, "call-1", "zh-CN")
+    phone = Phone(call)
+    phone.turn()
+    phone.text(f"これは日本語の文です。中间这句。\n\n{KEY}\n\n最后一句。")
+    phone.frame("stream_end")
+    said = [x[2] for x in await phone.got() if len(x) == 3]
+    assert said == [label("voice_on_screen"), "中间这句。", "最后一句。"]
+    await hung_up(call)
+
+
+async def test_after_a_secret_he_is_not_told_a_second_time_in_the_same_speech(wdb):
+    call = await calls.begin(CHAT, "call-1", "en-US")
+    phone = Phone(call)
+    phone.turn()
+    phone.text(f"Here you are.\n\n{KEY}\n\n这句是中文。 That is all.")
+    phone.frame("stream_end")
+    said = [x[2] for x in await phone.got() if len(x) == 3]
+    assert said == ["Here you are.", runtime_messages.render("voice_on_screen", "en"), "That is all."]
+    await hung_up(call)
+
+
+async def test_sentences_that_are_not_spoken_do_not_hold_up_those_behind_them(phone):
+    phone.turn()
+    phone.text("これは日本語です。" * (calls.AHEAD * 3) + "好的。")
+    phone.frame("stream_end")
+    assert await phone.got() == [(1, 1, label("voice_on_screen")), (1, 2, "好的。"), ("end", 1)]
+
+
+async def test_a_japanese_voice_reads_a_sentence_of_chinese_characters(wdb):
+    call = await calls.begin(CHAT, "call-1", "ja-JP")
+    phone = Phone(call)
+    phone.turn()
+    phone.text("全部完了。")
+    assert await phone.got() == [(1, 1, "全部完了。")]
+    await hung_up(call)
+
+
+@pytest.mark.parametrize("asked,app,got", [("en-US", "zh", "English"), ("zh-CN", "en", "Chinese"), ("", "zh", "Chinese"),
+                                           ("xx-XX", "fr", "French"), ("", "en", "English")])
+async def test_the_call_is_in_the_language_of_the_ear_and_the_model_is_told_so(wdb, asked, app, got):
+    from server.orchestrator import arslan
+    async with wdb() as db:
+        db.add(Setting(key="language", value=app))
+        await db.commit()
+    call = await calls.begin(CHAT, "call-1", asked)
+    note, = voice.turn_lines(CHAT, 1)
+    assert note.startswith(calls.CALL_NOTE) and f"This call is in {got}, " in note and f"reply in {got}," in note
+    for message in ("这句是中文。", "This is an English sentence for you.", "ok"):
+        assert f"Reply language for this turn: {got}. " in await arslan._turn_language_line(message, CHAT)
+    assert "turn: Chinese. " in await arslan._turn_language_line("这句是中文。", "another-chat")
+    await hung_up(call)
+    assert "turn: Chinese. " in await arslan._turn_language_line("这句是中文。", CHAT)
 
 
 # ── text taken back ──────────────────────────────────────────────────────────
@@ -238,12 +349,12 @@ async def test_a_corrected_draft_takes_nothing_with_it_that_was_said_before_the_
     phone.frame("tool_call")
     phone.step()
     phone.text("".join(draft))
-    assert await phone.got() == [(1, s, "♪") for s in range(1, 5)]
+    assert await phone.got(4) == [(1, s, "♪") for s in range(1, 5)]
     phone.frame("stream_restart", label=label("stream_correction"), keep="")
     phone.text("对的。")
     for s in range(1, 7):
         phone.call.heard({"t": "speaking", "n": 1, "s": s})
-    assert await phone.got() == [(1, 5, "♪"), (1, 6, "♪"), ("end", 1), (3, 1, "♪")]
+    assert await phone.got(4) == [(1, 5, "♪"), (1, 6, "♪"), ("end", 1), (3, 1, "♪")]
     asked = [json.loads(r.content)["input"][0]["content"][0]["text"] for r in at_google.asked]
     assert sorted(asked) == sorted([*before, "对的。"])           # nothing of the draft went there
 
@@ -304,6 +415,23 @@ async def test_after_a_stop_nothing_is_spoken_until_a_step_has_read_it(phone, by
     phone.text("五。")
     assert await phone.got() == [(2, 1, "五。")]
     assert len(lines) == 2 and "一。" in lines[1] and "二。" not in lines[1]
+
+
+@pytest.mark.parametrize("whole", [False, True])
+async def test_a_stop_while_a_very_long_text_is_looked_at_takes_all_of_it(phone, whole):
+    """The text comes at once and is on its way through the gate; the stop comes meanwhile."""
+    phone.turn()
+    phone.text("One. ")
+    assert await phone.got() == [(1, 1, "One.")]
+    phone.text("The password is missing. " * 8000)
+    if whole:
+        phone.frame("stream_end")
+    phone.stopped(1, 1, 1)
+    assert [said for said in await phone.got() if said != "stop"] == []
+    await voice.caught_up(CHAT)
+    phone.turn(2)
+    phone.text("Then restart.")
+    assert [said[-1] for said in await phone.got()] == ["Then restart."]
 
 
 async def test_after_a_stop_the_next_turn_is_spoken_and_reads_what_he_heard(phone):
@@ -513,7 +641,6 @@ async def test_a_card_that_is_answered_is_not_said_again_after_a_stop(phone):
             await phone.got()
         phone.stopped(1, 1, 2)
         assert [x[2] for x in await phone.got() if len(x) == 3] == [WAITING]      # one of them still waits
-        phone.call.lang = "en-US"                               # the reply may go on in another language
     assert await phone.got() == [("stop", 3)]
     phone.stopped(3, 0, 3)
     assert await phone.got() == []
@@ -576,6 +703,7 @@ async def test_what_is_said_before_the_work_waits_for_a_text_that_came_whole(pho
 
 
 async def test_what_comes_whole_is_checked_as_a_whole(phone):
+    phone.call.lang = "en-US"
     phone.turn()
     phone.text("It is hunter22. " + " ".join(ORDINARY) + " That is the password.")
     phone.frame("stream_end")
@@ -598,7 +726,9 @@ async def test_a_reply_that_came_whole_is_taken_back_whole(phone):
     phone.text(" ".join(ORDINARY))
     phone.frame("stream_restart", label=label("stream_correction"), keep="")
     phone.text("Better this way.")
-    assert await phone.got() == [("stop", 1), (2, 1, "Better this way.")]
+    *before, stop, after = await phone.got()                         # its first sentences may have been on their way already
+    assert (stop, after) == (("stop", 1), (2, 1, "Better this way.")) and len(before) <= calls.AHEAD
+    assert before == [(1, s, words) for s, words in enumerate(ORDINARY[:len(before)], 1)]
 
 
 async def test_a_fault_in_a_reply_that_came_whole_does_not_silence_the_next(phone, monkeypatch, caplog):
@@ -658,10 +788,10 @@ async def test_a_card_that_is_answered_before_its_line_was_heard_takes_the_line_
     phone.text("一。")
     phone.frame("tool_call")
     with desktop_status.awaiting_approval(CHAT):
-        assert (await phone.got())[2:] == [(2, 1, WAITING), ("end", 2)]
-    assert await phone.got() == [("stop", 2)]                   # it was with the helper already
+        assert (await phone.got(4))[2:] == [(2, 1, WAITING), ("end", 2)]
+    assert await phone.got(1) == [("stop", 2)]                  # it was with the helper already
     with desktop_status.awaiting_approval(CHAT):
-        await phone.got()
+        await phone.got(2)
         phone.call.heard({"t": "speaking", "n": 3, "s": 1})
     assert await phone.got() == []                              # what he is hearing is said to its end
     await choose(wdb)
@@ -669,12 +799,12 @@ async def test_a_card_that_is_answered_before_its_line_was_heard_takes_the_line_
     phone.text("".join(f"第{i}句。" for i in range(1, 8)))
     phone.frame("tool_call")
     with desktop_status.awaiting_approval(CHAT):
-        await phone.got()
+        await phone.got(calls.AHEAD)
     for s in range(1, 8):
         phone.call.heard({"t": "speaking", "n": 4, "s": s})
     phone.step()
     phone.text("好了。")
-    assert await phone.got() == [(4, 5, "♪"), (4, 6, "♪"), (4, 7, "♪"), ("end", 4), (6, 1, "♪")]
+    assert await phone.got(5) == [(4, 5, "♪"), (4, 6, "♪"), (4, 7, "♪"), ("end", 4), (6, 1, "♪")]
     assert WAITING not in str([json.loads(r.content)["input"] for r in at_google.asked])
 
 
@@ -755,7 +885,7 @@ async def test_a_jobs_line_that_waited_for_the_reply_is_said_after_a_stop(phone)
     assert await phone.got() == [(1, 1, "一。")]
     phone.stopped(1, 1, 1)
     phone.text("二。")
-    assert await phone.got() == [(2, 1, runtime_messages.render("voice_job_done", "zh", goal="整理发票")), ("end", 2)]
+    assert await phone.got() == [(2, 1, "后台的活做完了。"), (2, 2, "整理发票。"), ("end", 2)]
 
 
 async def test_a_temporary_turn_is_not_the_calls_turn(phone, monkeypatch):
@@ -779,7 +909,7 @@ async def test_a_finished_job_is_said_between_two_speeches(phone):
     phone.text("二。")
     phone.frame("stream_end")
     assert await phone.got() == [(1, 1, "一。"), (1, 2, "二。"), ("end", 1),
-                                 (2, 1, runtime_messages.render("voice_job_done", "zh", goal="整理发票")), ("end", 2)]
+                                 (2, 1, "后台的活做完了。"), (2, 2, "整理发票。"), ("end", 2)]
 
 
 async def test_a_jobs_goal_with_a_secret_is_not_said(phone):
@@ -822,6 +952,95 @@ async def test_every_request_says_store_false_and_carries_one_sentence_only(phon
     for r in at_google.asked:
         assert r.url.scheme == "https" and r.url.host == "generativelanguage.googleapis.com"
         assert r.headers["x-goog-api-key"] == "test-key" and "test-key" not in str(r.url)
+
+
+async def stored(wdb, **settings) -> None:
+    async with wdb() as db:
+        for key, value in settings.items():
+            await db.merge(Setting(key=key, value=value))
+        await db.commit()
+
+
+async def spoken(phone, run: int, words: str) -> list:
+    phone.turn(run)
+    phone.text(words)
+    phone.frame("stream_end")
+    got = await phone.got()
+    phone.call.heard({"t": "speaking", "n": run, "s": 1})
+    return got
+
+
+async def test_a_voice_picked_during_a_call_is_for_the_next_one(phone, wdb, at_google):
+    async with wdb() as db:
+        db.add(ProviderConfig(id=1, label="Mine", provider="gemini", model="m", base_url="", api_key=encrypt("test-key")))
+        db.add(ProviderConfig(id=2, label="Other", provider="gemini", model="m", base_url="", api_key=encrypt("other-key")))
+        await db.commit()
+    await stored(wdb, voice_google_config_id="1", voice_google_voice="Puck")
+    assert await spoken(phone, 1, "一。") == [(1, 1, "一。"), ("end", 1)]
+    phone.step(1)
+    await settle()
+    assert at_google.asked == at_google.opened == []                 # this call began with the Mac's voice
+    second = Phone(await calls.begin(CHAT, "call-2", "zh-CN"))
+    assert await spoken(second, 1, "二。") == [(1, 1, "♪"), ("end", 1)]
+    await stored(wdb, voice_google_config_id="2", voice_google_voice="Leda")
+    assert await spoken(second, 2, "三。") == [(2, 1, "♪"), ("end", 2)]
+    third = Phone(await calls.begin(CHAT, "call-3", "zh-CN"))
+    assert await spoken(third, 1, "四。") == [(1, 1, "♪"), ("end", 1)]
+    asked = [(r.headers["x-goog-api-key"], json.loads(r.content)["generation_config"]["speech_config"][0]["voice"]) for r in at_google.asked]
+    assert asked == [("test-key", "Puck"), ("test-key", "Puck"), ("other-key", "Leda")]
+    await hung_up(third.call)
+
+
+@pytest.mark.parametrize("how", ["switched off", "key deleted", "key changed", "sent elsewhere", "sent elsewhere behind another"])
+async def test_what_ends_googles_voice_holds_at_once_and_for_the_rest_of_the_call(phone, wdb, at_google, monkeypatch, how):
+    await choose(wdb)
+    assert await spoken(phone, 1, "一。") == [(1, 1, "♪"), ("end", 1)]
+    async with wdb() as db:
+        row = await db.get(ProviderConfig, 1)
+        if how == "switched off":
+            await db.merge(Setting(key="voice_google_config_id", value=""))
+        elif how == "key deleted":
+            await db.delete(row)
+        elif how == "key changed":
+            row.api_key = encrypt("a-new-key")
+        else:
+            if how == "sent elsewhere behind another":               # which he picked meanwhile, for the next call
+                db.add(ProviderConfig(id=2, label="Other", provider="gemini", model="m", base_url="", api_key=encrypt("other")))
+                await db.merge(Setting(key="voice_google_config_id", value="2"))
+            row.base_url = "https://proxy.example/v1beta"
+        await db.commit()
+    opened = len(at_google.opened)
+    monkeypatch.setattr(google, "_used", None)
+    phone.step(1)
+    await settle()
+    assert await spoken(phone, 2, "二。") == [(2, 1, "二。"), ("end", 2)] and not phone.call.notice          # he did it himself
+    if how == "switched off":
+        await stored(wdb, voice_google_config_id="1")                # and on again: for the next call
+        assert await spoken(phone, 3, "三。") == [(3, 1, "三。"), ("end", 3)]
+    assert len(at_google.asked) == 1 and len(at_google.opened) == opened
+
+
+async def test_a_sentence_that_fails_after_he_switched_google_off_is_no_fault_and_brings_no_voice_back(phone, wdb, at_google):
+    """The third and the fourth are made already then."""
+    await choose(wdb)
+    whole, off = at_google.answer, asyncio.Event()
+
+    async def answer(request):
+        if "二。" in json.loads(request.content)["input"][0]["content"][0]["text"]:
+            await off.wait()
+            return httpx.Response(500)
+        return whole(request)
+    at_google.answer = answer
+    phone.turn()
+    phone.text("一。二。三。四。五。")
+    phone.frame("stream_end")
+    assert await phone.got() == [(1, 1, "♪")]
+    await stored(wdb, voice_google_config_id="")
+    phone.call.heard({"t": "speaking", "n": 1, "s": 1})              # the fifth sees that it is off
+    assert await phone.got() == []
+    off.set()
+    assert await phone.got() == [(1, 2, "二。"), (1, 3, "三。"), (1, 4, "四。"), (1, 5, "五。"), ("end", 1)]
+    assert not phone.call.notice and not phone.call.failed and len(at_google.asked) == 4
 
 
 # ── the connection to Google, opened while the model works ──────────────────
@@ -929,7 +1148,73 @@ async def test_when_it_fails_he_hears_and_reads_nothing_of_it_and_no_sentence_wa
     assert not phone.call.failed and not phone.call.notice and "voice" not in caplog.text
 
 
-async def test_once_google_failed_in_a_reply_no_step_of_it_opens_a_connection(phone, wdb, at_google, monkeypatch):
+@pytest.mark.parametrize("breaks", ["before", "behind"])
+async def test_after_google_failed_the_rest_of_the_call_is_the_macs_voice_also_what_google_had_made(phone, wdb, at_google, breaks):
+    """The sentences behind it are being made meanwhile, and Google is not down for each of them."""
+    await choose(wdb)
+    made, whole = asyncio.Event(), at_google.answer
+    asked = []
+
+    async def answer(request):
+        asked.append(json.loads(request.content)["input"][0]["content"][0]["text"])
+        if "二" not in asked[-1]:
+            if "四" in asked[-1]:
+                made.set()
+            return whole(request)
+        await made.wait()                                            # the third and the fourth are there already
+        await asyncio.sleep(0.05)
+        if breaks == "before":
+            return httpx.Response(500)
+        return httpx.Response(200, text=whole(request).text.replace("data: [DONE]", 'data: {"event_type": "error"}'))
+    at_google.answer = answer
+    phone.turn()
+    phone.text("第一。第二。第三。第四。")
+    phone.frame("stream_end")
+    begun = [(1, 2, "♪")] if breaks == "behind" else []
+    at = 2 + len(begun)
+    assert await phone.got(at + 4) == [(1, 1, "♪"), *begun, (1, at, label("voice_changed")), (1, at + 1, "第二。"),
+                                       (1, at + 2, "第三。"), (1, at + 3, "第四。"), ("end", 1)]
+    at_google.answer = whole                                         # it would answer again
+    for run, words in ((2, "第五。"), (3, "第六。")):
+        phone.call.heard({"t": "speaking", "n": run - 1, "s": 1})
+        phone.turn(run)
+        phone.text(words)
+        phone.frame("stream_end")
+        assert await phone.got() == [(run, 1, words), ("end", run)]
+    assert len(asked) == 4
+    call = await calls.begin(CHAT, "call-2")                         # the next call begins with it
+    second = Phone(call)
+    second.turn(4)
+    second.text("第七。")
+    assert await second.got() == [(1, 1, "♪")] and len(asked) == 4 and len(at_google.asked) == 5
+    await hung_up(call)
+
+
+async def test_after_google_failed_no_more_is_handed_over_ahead_of_him_than_before(phone, wdb, at_google):
+    await choose(wdb)
+    at_google.answer = lambda _request: httpx.Response(500)
+    phone.turn()
+    phone.text("".join(f"第{i}句。" for i in range(1, 10)))
+    assert len(await phone.got()) == calls.AHEAD + 1                 # with the line that the voice changed
+
+
+async def test_what_is_written_just_as_google_fails_waits_for_its_turn_too(phone, wdb, at_google, monkeypatch):
+    await choose(wdb)
+    at_google.answer = lambda _request: httpx.Response(500)
+    call = phone.call
+    real = call._never_back
+
+    def at_that_moment():
+        for i in range(2, 10):
+            call._sentence(f"第{i}句。")                             # its task has not begun, so it does not wait yet
+        real()
+    monkeypatch.setattr(call, "_never_back", at_that_moment)
+    phone.turn()
+    phone.text("第1句。")
+    assert len(await phone.got()) == calls.AHEAD + 1
+
+
+async def test_once_google_failed_no_step_of_the_call_opens_a_connection(phone, wdb, at_google, monkeypatch):
     await choose(wdb)
     at_google.answer = lambda request: httpx.Response(500)
     phone.turn()
@@ -941,10 +1226,10 @@ async def test_once_google_failed_in_a_reply_no_step_of_it_opens_a_connection(ph
     phone.step()
     await settle()
     assert len(at_google.opened) == 1
-    phone.turn(8)                                                  # the next reply tries again
+    phone.turn(8)                                                  # nor the next reply
     phone.step(8)
     await settle()
-    assert len(at_google.opened) == 2
+    assert len(at_google.opened) == 1
 
 
 async def test_the_end_of_the_call_ends_an_attempt(phone, wdb, at_google):
@@ -1040,20 +1325,13 @@ async def test_when_google_fails_the_system_voice_speaks_and_the_window_says_so_
     at_google.answer = answer
     phone.turn()
     phone.text("一。")
-    assert await phone.got() == [(1, 1, "一。")]
+    assert await phone.got() == [(1, 1, label("voice_changed")), (1, 2, "一。")]
     phone.text("二。三。")
     phone.frame("stream_end")
-    assert await phone.got() == [(1, 2, "二。"), (1, 3, "三。"), ("end", 1)]
-    assert len(at_google.asked) == 1                            # the rest of this reply does not wait for it again
-    del at_google.answer
+    assert await phone.got() == [(1, 3, "二。"), (1, 4, "三。"), ("end", 1)]
     phone.turn(2)
     phone.text("四。")
-    assert await phone.got() == [(2, 1, "♪")]
-    at_google.answer = answer
-    phone.turn(3)
-    phone.text("五。")
-    phone.call.heard({"t": "speaking", "n": 2, "s": 1})
-    assert await phone.got() == [("end", 2), (3, 1, "五。")]
+    assert await phone.got() == [(2, 1, "四。")] and len(at_google.asked) == 1                 # nothing waits for it again
     lines = phone.call.commands()
     down = [json.loads(line) async for line in _until_quiet(lines)]
     assert [x for x in down if x.get("t") == "notice"] == [{"t": "notice", "code": "google_failed"}]
@@ -1067,17 +1345,17 @@ async def test_a_sentence_that_breaks_off_is_said_again_by_the_system_voice(phon
     at_google.answer = lambda _r: httpx.Response(200, text=f'data: {json.dumps(half)}\n\ndata: {{"event_type": "error"}}\n\n')
     phone.turn()
     phone.text("一。")
-    assert await phone.got() == [(1, 1, "♪"), (1, 2, "一。")]
+    assert await phone.got() == [(1, 1, "♪"), (1, 2, label("voice_changed")), (1, 3, "一。")]
 
 
 async def test_a_stop_ends_the_requests_and_no_later_sentence_is_asked_for(phone, wdb, at_google):
     await choose(wdb)
     phone.turn()
     phone.text("".join(f"第{i}句。" for i in range(1, 10)))
-    await phone.got()
+    await phone.got(calls.AHEAD)
     assert len(at_google.asked) == calls.AHEAD                  # not the whole reply before he has heard any of it
     phone.call.heard({"t": "speaking", "n": 1, "s": 2})
-    await phone.got()
+    await phone.got(2)
     assert len(at_google.asked) == calls.AHEAD + 2
     phone.stopped(1, 2, 1)
     phone.text("第十句。")
@@ -1128,15 +1406,20 @@ async def test_no_gap_in_the_numbers_silences_the_call(phone, monkeypatch, gap):
 
 async def test_without_word_of_what_is_heard_one_more_sentence_is_made_each_time(phone, wdb, at_google, monkeypatch):
     await choose(wdb)
-    monkeypatch.setattr(calls, "_PATIENCE_S", 0.4)
+    loop, later = asyncio.get_running_loop(), 0
+    real = loop.time
+    monkeypatch.setattr(loop, "time", lambda: real() + later)        # the test moves the clock; no real time is waited
+    monkeypatch.setattr(calls, "_PATIENCE_S", 1000)
     phone.turn()
     phone.text("".join(f"第{i}句。" for i in range(1, 30)))
     phone.call.heard({"t": "speaking", "n": 1, "s": 1})
     await phone.got()
     assert len(at_google.asked) in (calls.AHEAD, calls.AHEAD + 1)
     first = len(at_google.asked)
-    await asyncio.sleep(1.0)
-    assert first + 1 <= len(at_google.asked) <= first + 4
+    for more in (1, 2, 3):
+        later += 1000
+        await phone.got(1)
+        assert len(at_google.asked) == first + more
 
 
 SOUND = f'data: {json.dumps({"event_type": "step.delta", "delta": {"type": "audio", "data": PCM}})}'
@@ -1222,16 +1505,16 @@ async def test_the_addresses_need_a_call(client):
 
 async def test_the_lines_go_down_as_json_and_the_calls_end_with_the_connection(wdb):
     from server.api import voice as api
-    reply = await api.call(conversation=CHAT, call="call-9")
+    reply = await api.call(conversation=CHAT, call="call-9", lang="zh-CN")
     lines = reply.body_iterator
     phone = Phone(calls.find("call-9"))
     phone.turn()
     phone.text("一。")
-    hello = runtime_messages.render("voice_hello", "en")
+    hello = label("voice_hello")
     got = [line async for line in _until_quiet(lines)]
     assert all(line.endswith("\n") for line in got)
     assert [json.loads(line) for line in got] == [
-        {"t": "words", "n": 1, "s": 1, "text": hello}, {"c": "say", "n": 1, "s": 1, "text": hello, "lang": "en-US"},
+        {"t": "words", "n": 1, "s": 1, "text": hello}, {"c": "say", "n": 1, "s": 1, "text": hello, "lang": "zh-CN"},
         {"c": "end", "n": 1},
         {"t": "words", "n": 2, "s": 1, "text": "一。"}, {"c": "say", "n": 2, "s": 1, "text": "一。", "lang": "zh-CN"}]
     await api.heard(call="call-9", line={"t": "ended"})
@@ -1253,7 +1536,7 @@ async def test_the_window_gets_the_words_of_a_sentence_once_and_before_its_sound
     """The shell gives what has a "t" to the window and the rest to the helper; so the start of a line counts."""
     from server.api import voice as api
     await choose(wdb)
-    lines = (await api.call(conversation=CHAT, call="call-9")).body_iterator
+    lines = (await api.call(conversation=CHAT, call="call-9", lang="en-US")).body_iterator
     got = [line async for line in _until_quiet(lines)]
     assert [line[:6] for line in got] == ['{"t": ', *['{"c": '] * (len(got) - 1)]
     assert json.loads(got[0])["text"] == runtime_messages.render("voice_hello", "en")
@@ -1263,7 +1546,7 @@ async def test_the_window_gets_the_words_of_a_sentence_once_and_before_its_sound
 
 async def test_the_window_is_told_which_sentence_says_that_something_is_only_on_the_screen(wdb):
     from server.api import voice as api
-    lines = (await api.call(conversation=CHAT, call="call-9")).body_iterator
+    lines = (await api.call(conversation=CHAT, call="call-9", lang="zh-CN")).body_iterator
     phone = Phone(calls.find("call-9"))
     phone.turn()
     phone.text(f"给你。\n\n{KEY}\n\n收好。")
@@ -1278,7 +1561,7 @@ async def test_the_window_is_told_which_sentence_says_that_something_is_only_on_
 
 async def test_the_window_is_told_when_only_code_is_left_out(wdb):
     from server.api import voice as api
-    lines = (await api.call(conversation=CHAT, call="call-9")).body_iterator
+    lines = (await api.call(conversation=CHAT, call="call-9", lang="zh-CN")).body_iterator
     phone = Phone(calls.find("call-9"))
     phone.turn()
     phone.text("```\nx = 1\n```")
@@ -1292,14 +1575,14 @@ async def test_the_window_is_told_when_only_code_is_left_out(wdb):
 async def test_the_window_can_have_a_fixed_line_said_and_no_other(client, phone, line):
     assert (await client.post("/api/v1/voice/line", json={"conversation": CHAT, "line": line})).status_code == 200
     said = [x[2] for x in await phone.got() if len(x) == 3]
-    assert " ".join(said) == runtime_messages.render(f"voice_{line}", "en")
+    assert "".join(said) == label(f"voice_{line}")
     assert (await client.post("/api/v1/voice/line", json={"conversation": CHAT, "line": "waiting"})).status_code == 422
     assert (await client.post("/api/v1/voice/line", json={"conversation": "other", "line": "goodbye"})).status_code == 404
 
 
 async def test_the_call_ends_when_the_connection_drops(wdb):
     from server.api import voice as api
-    reply = await api.call(conversation=CHAT, call="call-9")
+    reply = await api.call(conversation=CHAT, call="call-9", lang="zh-CN")
     async for _ in _until_quiet(reply.body_iterator):
         pass
     current, waiting = calls.find("call-9"), asyncio.create_task(anext(reply.body_iterator))

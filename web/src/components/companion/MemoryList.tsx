@@ -379,6 +379,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           {(entry.loosest_use ?? entry.use_policy) !== "cloud_allowed" && <Tag>{t("memoryPage.localOnly")}</Tag>}
           {entry.copies_differ && <Tag tone="ask">{t("memoryPage.copiesDiffer")}</Tag>}
           {entry.confirmation_kind && <span>{t(`memoryPage.origin_${entry.origin === "read" || entry.origin === "kept" ? entry.origin : entry.confirmation_kind}`, { defaultValue: "" })}</span>}
+          {entry.from_call && <span>{t("memoryPage.fromCall", { date: new Date(entry.from_call).toLocaleDateString(i18n.resolvedLanguage) })}</span>}
           <button className="hover:text-foreground" onClick={() => setDialog({ kind: "source", entry })}>{t("companion.source")}</button>
         </span>
       </div>

@@ -39,6 +39,11 @@ def turn_lines(conversation_id: str | None, run_id: int | None = None) -> list[s
         run_id if run_id is not None else execution_context.current_run_id())) or []
 
 
+def language(conversation_id: str | None) -> str | None:
+    """The one language of the call this conversation is in, by its English name; None: there is no call."""
+    return _with_call(conversation_id, lambda call: call.language)
+
+
 async def caught_up(conversation_id: str | None) -> None:
     """Before a step is asked: a long text that came at once may still be on its way through the gate."""
     if waits := _with_call(conversation_id, lambda call: call.caught_up()):
@@ -152,6 +157,14 @@ def _part_of(its: Sentence, run_id: int) -> None:
 def beginning(run_id: int | None) -> Sentence | None:
     """The sentence of a call that began this run."""
     return next((s for s in reversed(_said.values()) if run_id in s.began), None)
+
+
+def said_in(message_id: int | None, run_id: int | None = None) -> int | None:
+    """This message if it was said on a call, or else the message of a sentence that is part of this run."""
+    said = [s for s in _said.values() if s.messages and not s.unsaid]
+    if any(message_id in s.messages for s in said):
+        return message_id
+    return next((s.messages[-1] for s in said if run_id in s.runs), None)
 
 
 async def misheard(number: int) -> Sentence:

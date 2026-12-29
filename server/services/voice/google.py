@@ -1,15 +1,16 @@
 """Google's voice (section 3 of the spec): one sentence in, its sound out. Google speaks what Arslan wrote; no Gemini
 model takes part in the conversation.
 
-Used only while the owner has picked one of his own Gemini keys for it in Settings (`voice_google_config_id`), and read
-again before every sentence, so switching it off holds at once. The key and the text go to Google's own host only."""
+Used only in a call that began while the owner had picked one of his own Gemini keys for it in Settings
+(`voice_google_config_id`). A call keeps the key and the voice it began with. That they still hold is looked up before every
+sentence, so nothing more is sent once it is switched off. The key and the text go to Google's own host only."""
 from __future__ import annotations
 
 import base64
 import json
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 from sqlalchemy import delete, select
@@ -34,14 +35,23 @@ _used: float | None = None
 FRESH_S = http_pool.KEEPALIVE_S / 2
 
 
+#: httpcore's words for a connection that closed before an answer began. A nonsensical answer is the same class of fault.
+_CLOSED = "Server disconnected without sending a response"
+
+
 class Failed(Exception):
-    """Google gave no sound, or not all of it. Says why without the text or the key."""
+    """Google gave no sound, or not all of it. Says why without the text or the key. `how`, for the count: "slow", "refused" (it
+    answered, and not with sound) or "fell" (the connection). `unanswered`: it closed before an answer began."""
+    def __init__(self, why: str, how: str = "refused", unanswered: bool = False) -> None:
+        super().__init__(why)
+        self.how, self.unanswered = how, unanswered
 
 
 @dataclass(frozen=True)
 class Choice:
-    key: str
+    key: str = field(repr=False)
     voice: str
+    config: int
 
 
 def usable(row: ProviderConfig) -> bool:
@@ -82,30 +92,42 @@ async def chosen() -> Choice | None:
             return None
         key = await provider_config_service.get_decrypted_key(db, row.id)
         name = await settings_service.voice_google_voice(db)
-    return Choice(key, name if name in VOICES else VOICES[0]) if key else None
+    return Choice(key, name if name in VOICES else VOICES[0], row.id) if key else None
 
 
-async def open_early() -> None:
+async def holds(begun: Choice) -> bool:
+    """Whether a call may go on with what it began with: Google's voice is not switched off, and this key is there as it was
+    and still talks to Google. Another key or voice picked since is for the next call."""
+    async with db_session.AsyncSessionLocal() as db:
+        if await _picked(db) is None:
+            return False
+        row = await db.get(ProviderConfig, begun.config)
+        return row is not None and usable(row) and await provider_config_service.get_decrypted_key(db, row.id) == begun.key
+
+
+async def open_early(begun: Choice) -> None:
     """Opens the connection that the next sentence will use, which is about half a second it need not wait. The request
-    has no key and no text in it, and its answer is not looked at. None with the Mac's own voice."""
+    has no key and no text in it, and its answer is not looked at. None when the choice no longer holds."""
     global _used
-    if _used is not None and time.monotonic() - _used < FRESH_S or await chosen() is None:
+    if _used is not None and time.monotonic() - _used < FRESH_S or not await holds(begun):
         return
     async with http_pool.borrowed("gemini", _URL, transport=_transport) as http:
         await http.head(httpx.URL(_URL).join("/"), timeout=_TIMEOUT)
     _used = time.monotonic()
 
 
-async def speak(choice: Choice, text: str) -> AsyncIterator[str]:
-    """The sound of `text` as it is made: base64 pieces of 24 kHz mono, 16-bit little-endian."""
+async def speak(choice: Choice, text: str, fresh: bool = False) -> AsyncIterator[str]:
+    """The sound of `text` as it is made: base64 pieces of 24 kHz mono, 16-bit little-endian. `fresh`: on a new connection, not
+    a kept one. Nothing here or below asks a second time by itself: httpx sends a request again only when it was not sent."""
     body = {"model": MODEL, "input": [{"type": "user_input", "content": [{"type": "text", "text": text}]}],
             "response_format": {"type": "audio"}, "generation_config": {"speech_config": [{"voice": choice.voice}]},
             "stream": True, "store": False}
     global _used
-    size, whole = 0, False
+    size, whole, answered = 0, False, False
     try:
-        async with http_pool.borrowed("gemini", _URL, transport=_transport) as http, \
+        async with http_pool.borrowed("gemini", _URL, transport=_transport, fresh=fresh) as http, \
                 http.stream("POST", _URL, headers={"x-goog-api-key": choice.key}, json=body, timeout=_TIMEOUT) as reply:
+            answered = True
             if reply.status_code != 200:
                 raise Failed(f"HTTP {reply.status_code}")
             async for line in reply.aiter_lines():
@@ -121,10 +143,15 @@ async def speak(choice: Choice, text: str) -> AsyncIterator[str]:
         whole = True
         if not size:
             raise Failed("no sound")
-    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+    except httpx.TimeoutException as exc:
+        raise Failed(type(exc).__name__, "slow") from None
+    except httpx.HTTPError as exc:
+        closed = isinstance(exc, (httpx.ReadError, httpx.WriteError)) or str(exc).startswith(_CLOSED)
+        raise Failed(type(exc).__name__, "fell", closed and not answered) from None
+    except (ValueError, AttributeError) as exc:
         raise Failed(type(exc).__name__) from None
     finally:
-        _used = time.monotonic() if whole else None              # one that breaks off closes its connection
+        _used = time.monotonic() if whole and not fresh else None        # one that breaks off closes its connection, too
         if size:                         # no price is on file for it, so the usage shows it without one
             usage_sink.report_detail(tokens_in=len(text), tokens_out=round(size / _BYTES_PER_SECOND * _TOKENS_PER_SECOND),
                                      model=MODEL, provider="gemini")

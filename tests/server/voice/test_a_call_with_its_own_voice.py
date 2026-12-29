@@ -5,12 +5,13 @@ import json
 import logging
 import sqlite3
 
+import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
-from server.db.models import ConversationEvent
-from server.services import runtime_messages
+from server.db.models import ConversationEvent, Setting
+from server.services import runtime_messages, voice
 from server.services.voice import call as calls
 from server.services.voice import google, kokoro
 from server.services.voice.gate import ON_SCREEN, Gate
@@ -20,7 +21,8 @@ from tests.server.voice.test_voice_call import CHAT, PCM, Phone, at_google, choo
 class Mouth:
     """Knows every word but "Zorblax", and cannot look up "Qwyjibo". `faults`: how the next sentences go wrong, one entry each:
     before or behind the first sound, only after its time is up, or in a way nobody thought of."""
-    def __init__(self):
+    def __init__(self, voice=""):
+        self.voice = voice
         self.said, self.faults, self.closed, self.warmed = [], [], False, 0
 
     def can_say(self, text):
@@ -71,6 +73,21 @@ def test_a_secret_in_a_sentence_the_voice_cannot_say_still_holds_what_follows(te
     assert Gate(lambda words: "Zorblax" not in words).feed(text + "\n\n") == Gate().feed(text + "\n\n") == [ON_SCREEN]
 
 
+async def test_a_call_has_the_voice_he_picked_and_keeps_it(phone, wdb):
+    assert phone.call.mouth.voice == kokoro.FIRST == "am_fenrir"
+    async with wdb() as db:
+        db.add(Setting(key="voice_english", value="bm_daniel"))
+        await db.commit()
+    assert phone.call.mouth.voice == "am_fenrir"
+    second = await calls.begin(CHAT, "call-2")
+    assert second.mouth.voice == "bm_daniel"
+    async with wdb() as db:
+        await db.merge(Setting(key="voice_english", value="nobody"))
+        await db.commit()
+    assert await kokoro.chosen() == "am_fenrir"
+    await hung_up(second)
+
+
 async def test_it_speaks_every_sentence_and_the_system_voice_none(phone):
     phone.turn()
     phone.text("Hello there. This is ready.")
@@ -96,6 +113,18 @@ async def test_a_sentence_with_an_unknown_word_never_reaches_it_and_is_counted(p
     phone.call.close()
     numbers = await kept(wdb)
     assert "'not_said': 2" in numbers and "voice_" not in numbers and "Zorblax" not in numbers
+
+
+async def test_how_often_a_reply_was_longer_than_is_read_aloud_is_counted(phone, wdb):
+    for run in (1, 2, 3):                                       # the second one is of an ordinary length
+        phone.turn(run)
+        phone.text("This is ready. " * (20 if run == 2 else 400))
+        phone.frame("tool_call")
+        phone.text("That is all.")
+        phone.frame("stream_end")
+        await voice.caught_up(CHAT)
+    phone.call.close()
+    assert "'too_long': 2" in await kept(wdb)
 
 
 async def test_nothing_of_a_call_with_it_goes_to_google_not_even_when_he_picks_a_key_meanwhile(phone, wdb, at_google):  # noqa: F811
@@ -166,6 +195,18 @@ async def sent(phone) -> list[dict]:
     return [phone.call.out.get_nowait() for _ in range(phone.call.out.qsize())]
 
 
+async def test_after_it_failed_the_call_is_still_in_its_one_language(phone):
+    phone.call.mouth.faults = ["slow"]
+    phone.turn()
+    phone.text("Hello there. 这句是中文。 That is all.")
+    phone.frame("stream_end")
+    said = []
+    while not said or said[-1]["c"] != "end":
+        said.append(await asyncio.wait_for(phone.call.out.get(), 10))
+    assert [c["text"] for c in said if c["c"] == "say"] == [CHANGED, "Hello there.", SCREEN["en"], "That is all."]
+    assert {c["lang"] for c in said if c["c"] == "say"} == {"en-US"}
+
+
 @pytest.mark.parametrize(("faults", "asked"), [(["before", "before"], 2), (["slow"], 1), (["behind", "behind"], 2), (["odd", "odd"], 2)])
 async def test_when_it_fails_for_good_he_hears_so_and_the_rest_from_the_systems_voice(phone, wdb, faults, asked):
     phone.call.mouth.faults = [None, *faults]
@@ -186,6 +227,33 @@ async def test_when_it_fails_for_good_he_hears_so_and_the_rest_from_the_systems_
     assert json.loads(await anext(lines)) == {"t": "notice", "code": "voice_gone"}
     await lines.aclose()                                             # which ends the call
     assert f"'voice_{'slow' if faults == ['slow'] else 'fell'}': 1" in await kept(wdb)
+
+
+@pytest.mark.parametrize("handed_over", [True, False])
+async def test_that_google_failed_and_that_the_voice_changed_are_kept_as_numbers(phone, wdb, at_google, handed_over):  # noqa: F811
+    await choose(wdb)
+    call = await calls.begin(CHAT, "call-2")
+    at_google.answer = lambda _request: httpx.Response(500)
+    second = Phone(call)
+    second.turn()
+    second.text("Hello there.")
+    if handed_over:
+        await second.got()
+    else:
+        call.speaker.cancel()                                        # the call ends before the sentence was his
+        await asyncio.sleep(0.2)
+    await hung_up(call)
+    found = await kept(wdb)
+    assert "'google_refused': 1" in found and ("'voice_changed': 1" in found) == handed_over and "Hello" not in found
+
+
+async def test_what_the_voice_that_failed_told_him_is_not_told_again(phone):
+    """It said that something is on the screen, then failed; the next thing for the screen is in the same speech."""
+    phone.call.mouth.faults = [None, None, "slow"]
+    phone.turn()
+    phone.text("Hello there. Zorblax has this. This one fails. 这句是中文。 That is all.")
+    phone.frame("stream_end")
+    assert await phone.got() == [(1, 1, "♪"), (1, 2, "♪"), (1, 3, CHANGED), (1, 4, "This one fails."), (1, 5, "That is all."), ("end", 1)]
 
 
 async def test_it_never_comes_back_after_the_change_not_even_with_a_sentence_it_had_made(phone):
@@ -217,6 +285,27 @@ async def test_the_line_that_the_voice_changed_is_said_again_until_he_began_to_h
     phone.frame("stream_end")
     said = [x[2] for x in await phone.got() if len(x) == 3]
     assert said == ([] if heard else [CHANGED]) + ["The next one."]
+
+
+@pytest.mark.parametrize("whose", ["the Mac's", "Google's"])
+@pytest.mark.parametrize("heard", ["nothing", "that the voice changed", "the line"])
+async def test_an_app_line_the_voice_failed_in_is_said_again_until_he_began_to_hear_it(phone, wdb, at_google, whose, heard):  # noqa: F811
+    if whose == "Google's":
+        await choose(wdb)
+        phone = Phone(await calls.begin(CHAT, "call-2"))
+        at_google.answer = lambda _request: httpx.Response(500)
+    else:
+        phone.call.mouth.faults = ["slow"]
+    line = runtime_messages.render("voice_waiting", "en")
+    phone.call.app_line("voice_waiting")
+    assert await phone.got() == [(1, 1, CHANGED), (1, 2, line), ("end", 1)]
+    s = {"nothing": None, "that the voice changed": 1, "the line": 2}[heard]
+    for k in range(1, (s or 0) + 1):
+        phone.call.heard({"t": "speaking", "n": 1, "s": k})
+    phone.stopped(1, s, 1)
+    said = [x[2] for x in await phone.got() if len(x) == 3]
+    assert said == {"nothing": [CHANGED, line], "that the voice changed": [line], "the line": []}[heard]
+    await hung_up(phone.call)
 
 
 async def test_after_the_change_the_first_half_is_dropped_as_before(phone):

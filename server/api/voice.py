@@ -2,6 +2,7 @@
 offers. The words that are spoken come from the conversation the call names; nothing here takes any."""
 from __future__ import annotations
 
+import base64
 from typing import Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -17,9 +18,11 @@ router = APIRouter(dependencies=[Depends(require_auth)])
 
 
 @router.get("/voice/call")
-async def call(conversation: str = Query(min_length=1, max_length=50), call: str = Query(min_length=1, max_length=40)):
-    """A call, for as long as the connection is open: commands for the helper, one JSON object a line."""
-    begun = await calls.begin(conversation, call)
+async def call(conversation: str = Query(min_length=1, max_length=50), call: str = Query(min_length=1, max_length=40),
+               lang: str = Query("", max_length=20)):
+    """A call, for as long as the connection is open: commands for the helper, one JSON object a line. `lang` is the locale
+    the helper hears in, so that the ear and the voice cannot be in two languages."""
+    begun = await calls.begin(conversation, call, lang)
     begun.app_line("voice_hello")
     return StreamingResponse(begun.commands(), media_type="application/x-ndjson", headers={"cache-control": "no-store"})
 
@@ -97,3 +100,14 @@ async def download_mouth():
 async def remove_mouth():
     await kokoro.MODEL.remove()
     return kokoro.MODEL.status()
+
+
+@router.post("/voice/mouth/sample")
+async def sample(voice: Literal["am_fenrir", "am_michael", "bm_daniel", "bm_george"] = Body(embed=True)):
+    """His press on one of its voices in Settings: a sentence of it, 24 kHz mono, 16-bit little-endian. Never into a call."""
+    if calls.talking() or not kokoro.usable("en"):
+        raise HTTPException(status_code=409, detail="not now")
+    try:
+        return {"pcm": base64.b64encode(await kokoro.sample(voice)).decode()}
+    except kokoro.Failed:
+        raise HTTPException(status_code=503, detail="the voice did not speak") from None

@@ -242,7 +242,7 @@ pub fn voice_conversation_start(
     show_in_menu_bar(app.clone(), weak_stdin.clone());
     // The island shows the call only while another app is in front, and may have been opened after the window was.
     crate::island::main_focus(&app, main.is_focused().unwrap_or(true));
-    let server = server_line(&app, &conversation, call, weak_stdin.clone());
+    let server = server_line(&app, &conversation, call, &locale, weak_stdin.clone());
     std::thread::spawn(move || {
         pump(stdout, weak_stdin, silence_ms, |line| {
             if crate::call::goes_up(&line) {
@@ -260,13 +260,20 @@ fn server_line(
     app: &AppHandle,
     conversation: &str,
     number: u64,
+    locale: &str,
     helper: Weak<Mutex<ChildStdin>>,
 ) -> mpsc::Sender<String> {
     let call = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let port = crate::resident::backend_port();
-    let line = Arc::new(Line::new(port, crate::read_api_token(), conversation, call));
+    let line = Arc::new(Line::new(
+        port,
+        crate::read_api_token(),
+        conversation,
+        call,
+        locale,
+    ));
     let (up, lines) = mpsc::channel();
     let (down, handle) = (line.clone(), app.clone());
     std::thread::spawn(move || {

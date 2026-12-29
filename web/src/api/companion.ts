@@ -58,6 +58,8 @@ export interface MemoryEntry extends Omit<MemoryWrite, "sensitivity" | "use_poli
   brought_back?: boolean;
   /** B1 provenance: `reference` names the conversation, message, run, task and tool it came from; `observed_at` is when. */
   sources: { id: string; revision_id: string; kind: string; author: string; reference: Record<string, unknown>; observed_at: string | null }[];
+  /** When the user said it, when that was on a call: the ear may have written down another voice in the room. */
+  from_call?: string | null;
   /** How it became active: user_form, explicit_user_request, auto_noticed, arslan_note, arslan_about_you (null while proposed). */
   confirmation_kind?: string | null;
   /** v0.1.69: whose words it holds: owner, arslan, kept (from a text the user pasted), read (written by Arslan

@@ -58,7 +58,7 @@ import CallEnded from '../call/CallEnded';
 import { CallStrip, CallWindow } from '../call/CallWindow';
 import { useCall } from '../call/store';
 import { useFollowEnd } from '../hooks/useFollowEnd';
-import { preferredVoiceLocale } from '../lib/speech';
+import { callLocale, preferredVoiceLocale } from '../lib/speech';
 import PastedPictures, { pastedPictures } from './PastedPictures';
 import { useComposerAttach, AttachChips, AttachControl, SentAttachments, attachedEarlier, attachmentImages, attachmentDelivery, attachmentImageBudgetExceeded } from './ComposerAttach';
 import { ComposerInput } from './ComposerInput';
@@ -203,7 +203,9 @@ export default function OrchestratorChat({
   const [voiceError, setVoiceError] = useState<string | null>(null);
   // A call belongs to a conversation that is kept: a temporary one is not spoken (spec, section 4).
   const strip = useCall((s) => s.place === 'chat' && s.call?.conversationId === (conversationId ?? 'main'));
-  const startCall = () => void useCall.getState().start({ conversationId: conversationId ?? 'main', locale: voiceLocale,
+  // A call has one language, for what he says and what Arslan answers: a setting of its own, apart from dictation's.
+  const locale = callLocale(settings?.call_language, settings?.language);
+  const startCall = () => void useCall.getState().start({ conversationId: conversationId ?? 'main', locale,
     silenceMs: clampEndpointSilenceMs(settings?.voice_endpoint_silence_ms) });
   const micControl = settings?.voice_mode === 'off' ? null : (
     <PushToTalk
@@ -214,7 +216,7 @@ export default function OrchestratorChat({
       {...(activeThread?.temporary ? { noCall: t('call.notTemporary') } : { onCall: startCall })}
     />
   );
-  const callEnded = <CallEnded conversationId={conversationId ?? 'main'} locale={voiceLocale} onAgain={startCall} />;
+  const callEnded = <CallEnded conversationId={conversationId ?? 'main'} locale={locale} onAgain={startCall} />;
   // Real capability display names (key → name) for equipped-capability chips.
   // Client-side user display name for the greeting + own-message sender label.
   const displayName = useProfileStore((s) => s.displayName);

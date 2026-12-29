@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import unicodedata
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
@@ -54,7 +55,7 @@ CALL_NOTE = (
     "'我是不是搞砸了？' - '没做好，但离搞砸还有距离。先把能救的那块救回来。' "  # lang-check: allow
     "'I bought another keyboard.' - 'Naturally. One can't be expected to type on just the one.' "
     "The first sentence is short and is already the answer, or says what you are about to do. Usually one to three sentences, "
-    "then let them speak; more only when they ask for it. Speak their language, in Chinese as people really speak it. No "
+    "then let them speak; more only when they ask for it. No "
     "headings, lists, stock phrases or speeches, and don't end by offering help or with a question only to keep the talk "
     "going. If something is unclear, ask one short question. When they have to choose, say the choices aloud in one sentence. "
     "Before work that takes a while, say in a few words what you are about to do. Do not read out code, links or tables: say "
@@ -64,8 +65,14 @@ CALL_NOTE = (
 _HALF_S = 0.6
 _STOPPED_NOTE = ("The user stopped your spoken reply. {heard} They can read the rest on the screen but may not have: do "
                  "not build on it, and do not start over unless they ask.")
+#: What a call can be in: one language from its beginning to its end, for the ear, the voice and what the model writes.
 _LOCALES = {"Chinese": "zh-CN", "English": "en-US", "Japanese": "ja-JP", "Korean": "ko-KR", "Spanish": "es-ES",
             "German": "de-DE", "French": "fr-FR"}
+_NAMES = {locale: name for name, locale in _LOCALES.items()}
+_LANGUAGE_NOTE = ("This call is in {language}, from its beginning to its end: reply in {language}, as people really speak it, also "
+                  "when a word or a text before you is in another language. A file or a message to someone else is in the language it needs.")
+#: The scripts, by their names in Unicode, that the Mac's own voice of a language reads beside the Latin one.
+_READS = {"zh": ("CJK", "IDEOGRAPHIC"), "ja": ("CJK", "IDEOGRAPHIC", "HIRAGANA", "KATAKANA"), "ko": ("HANGUL",)}
 _FOLDED = frozenset(table["stream_working_notes"] for table in runtime_messages.MESSAGES.values())
 
 
@@ -75,22 +82,26 @@ class _Said:
     n: int
     i: int = 0
     text: str | None = None
-    lang: str = ""
     screen: str = ""                                                # it says that "code" or a "held" line is only on the screen
     sound: asyncio.Queue = field(default_factory=asyncio.Queue)     # pieces, then None; False: the system voice
     task: asyncio.Task | None = None
 
 
 class Call:
-    def __init__(self, conversation_id: str, call_id: str, lang: str, mouth: kokoro.Mouth | None = None):
+    def __init__(self, conversation_id: str, call_id: str, lang: str, mouth: kokoro.Mouth | None = None,
+                 begun: google.Choice | None = None):
         self.conversation_id, self.id, self.lang = conversation_id, call_id, lang
-        #: The voice made on this Mac. A call that begins with it has it to its end, unless it fails for good (`failed`): then
-        #: the system's voice says so and speaks from there on. A call changes its voice this once and never back.
-        self.mouth, self.begun_in = mouth, lang
+        #: The voice made on this Mac, or none. Whichever voice the call began with, that one or Google's: when it fails for
+        #: good (`failed`), the system's voice says so and speaks to the end. A call changes its voice this once and never back.
+        self.mouth = mouth
+        self.google = begun                                          # none: not in this call, or no longer
+        self.retried = 0                                             # sentences Google said at the second try
+        self.left = False                                            # he ended it, and the Mac's voice has not begun yet
         self.change: _Said | None = None                             # the line that says so, once it is handed over
         self.changed = self.told_change = False                      # the system's voice speaks; he began to hear the line
+        self.too_long = 0                                            # stretches of the turns before that met the gate's ceiling
         self.not_said = 0                                            # sentences left out because it has no sound for a word
-        self.gone = ""                                               # it failed for good: "fell" or "slow"
+        self.gone = ""                                               # how it failed: "voice_fell" or "voice_slow", or "google_" and `Failed.how`
         self.out: asyncio.Queue = asyncio.Queue()                    # commands for the helper; None: the call is over
         self.over = False
         self.run: int | None = None                                  # the turn that is spoken
@@ -100,13 +111,14 @@ class Call:
         self.lines: dict[int, tuple[str, str, int]] = {}             # those made, by speech, until he begins to hear them
         self.apps: set[int] = set()                                  # the speeches that are the app's, not the model's
         self.line, self.line_turns = "", 0                           # what the model is told of a stop, for how long
-        self.failed = False                                          # Google, in this reply; the Mac's own voice, in this call
+        self.failed = False                                          # the voice this call began with, for good
         self.notice = ""                                             # what he is to be told of it
         self.told = False                                            # the window has it
         self.todo: asyncio.Queue = asyncio.Queue()
         self.tasks: set[asyncio.Task] = set()
         self.opening: asyncio.Task | None = None                     # the connection to Google, before it is needed
         self.at: _Said | None = None                                 # what is being handed over
+        self.unread = 0                                              # the last speech with a sentence the Mac's voice cannot read
         self.i = self.sent = 0                                       # sentences so far; the last speech handed over
         self.free, self.freed = AHEAD, 0.0                           # up to which one they may be made; when that rose
         self.waiting: set[_Said] = set()                             # those beyond it
@@ -141,7 +153,8 @@ class Call:
         self.out.put_nowait(None)
         if _call is self:
             _call = None
-        kept = {k: v for k, v in (("second_ear", self.waits), ("not_said", self.not_said), (f"voice_{self.gone}", self.gone and 1)) if v}
+        kept = {k: v for k, v in (("second_ear", self.waits), ("not_said", self.not_said),
+                                 ("too_long", self.too_long + self.gate.met), (self.gone, 1), ("google_retried", self.retried), ("voice_changed", int(self.changed))) if k and v}
         if kept:                                                     # with the conversation, and gone with it; numbers only
             kept = asyncio.create_task(recap_service.log_event(self.conversation_id, "call", kept, ""))
             _keeping.add(kept)
@@ -199,8 +212,8 @@ class Call:
         if run == self.run:
             return
         self._end()
+        self.too_long += self.gate.met
         self.run, self.gate, self.written, self.hold = run, self._gate(), set(), False
-        self.failed = self.failed and self.mouth is not None         # Google is tried again
         self.line_turns += 1
         if self.line_turns > 1:
             self.line = ""
@@ -214,12 +227,19 @@ class Call:
             self.hold = False
         if not self.failed and (self.opening is None or self.opening.done()):
             self.opening = asyncio.create_task(self._open_early())
-        return [CALL_NOTE, *filter(None, [self.line])]
+        return [f"{CALL_NOTE} {_LANGUAGE_NOTE.format(language=self.language)}", *filter(None, [self.line])]
+
+    @property
+    def language(self) -> str:
+        return _NAMES[self.lang]
 
     async def _open_early(self) -> None:
         """The program of the voice on this Mac, or the connection to Google."""
         try:
-            await (google.open_early() if self.mouth is None else self.mouth.warm())
+            if self.mouth is not None:
+                await self.mouth.warm()
+            elif self.google is not None:
+                await google.open_early(self.google)
         except Exception as exc:  # noqa: BLE001 — then the sentence opens it, as it would have
             logger.debug("voice: not opened early: %s", type(exc).__name__)
 
@@ -276,7 +296,7 @@ class Call:
     def app_line(self, key: str, **values) -> None:
         if key == "voice_waiting" and any(line[0] == key for line in (*self.lines.values(), *self.later)):
             return                                                   # he has not heard the last one yet: one is enough
-        text = runtime_messages.render(key, self._own_lang(), **values)
+        text = runtime_messages.render(key, self.lang[:2], **values)
         self.later.append((key, text)) if self.open else self._app_speech(key, text)
 
     def _app_speech(self, key: str, text: str) -> None:
@@ -301,20 +321,14 @@ class Call:
     def _make(self, words) -> None:
         screen = "held" if words is ON_SCREEN else "code" if words is CODE_ON_SCREEN else ""
         if screen:
-            words = runtime_messages.render("voice_on_screen", self._own_lang())
-        self.lang = _language(words) or self.lang
+            words = runtime_messages.render("voice_on_screen", self.lang[:2])
         self.i += 1
         self.made.add(self.n)
-        said = _Said(self.n, self.i, words, self.lang, screen)
+        said = _Said(self.n, self.i, words, screen)
         said.task = asyncio.create_task(self._sound(said))
         self.tasks.add(said.task)
         said.task.add_done_callback(self.tasks.discard)
         self.todo.put_nowait(said)
-
-    def _own_lang(self) -> str:
-        """The app's own lines are in the language of the talk, unless that is one the voice does not speak."""
-        any_language = self.mouth is None or self.failed
-        return (self.lang if any_language or self.lang[:2] in kokoro.LANGUAGES else self.begun_in)[:2]
 
     async def _made_here(self, said: _Said) -> None:
         """The voice made on this Mac. When its program falls it is asked a second time and goes on where it was; when that
@@ -338,7 +352,7 @@ class Call:
                     gone = "slow"
                     break
         if not self.failed:
-            self.failed, self.notice, self.gone = True, "voice_gone", gone
+            self.failed, self.notice, self.gone = True, "voice_gone", f"voice_{gone}"
             self.mouth.close()
         said.sound.put_nowait(False)
 
@@ -357,22 +371,33 @@ class Call:
             self.waiting.discard(said)
         if self.mouth is not None:
             return await self._made_here(said)
+        if self.google is None:
+            return said.sound.put_nowait(False)
         try:
-            choice = None if self.failed else await google.chosen()
-            if choice is None:
-                return said.sound.put_nowait(False)
             last = clock() + _LONGEST_S
             async with usage_ledger.scope("voice", self.conversation_id), asyncio.timeout(_SILENT_S) as limit:
-                async for piece in google.speak(choice, said.text):
-                    said.sound.put_nowait(piece)
-                    limit.reschedule(min(clock() + _SILENT_S, last))
+                for again in (False, True):                          # both within one limit
+                    if self.google is not None and not await google.holds(self.google):
+                        self.google, self.left = None, True          # he switched it off: he knows, and it is not said
+                    if self.failed or self.google is None:
+                        return said.sound.put_nowait(False)
+                    try:
+                        async for piece in google.speak(self.google, said.text, fresh=again):
+                            said.sound.put_nowait(piece)
+                            limit.reschedule(min(clock() + _SILENT_S, last))
+                        self.retried += again
+                        break
+                    except google.Failed as exc:
+                        if again or not exc.unanswered:              # a kept connection was gone already: that is no refusal
+                            raise
             said.sound.put_nowait(None)
         except Exception as exc:  # noqa: BLE001 — whatever is wrong with Google, the call goes on
             logger.warning("voice: Google did not speak a sentence: %s",
                            exc if isinstance(exc, google.Failed) else type(exc).__name__)
-            self.failed = True
+            if not self.failed and self.google is not None:          # else he switched it off, and it is no fault
+                how = "slow" if isinstance(exc, TimeoutError) else getattr(exc, "how", "")       # none: a fault of our own
+                self.failed, self.notice, self.gone = True, "google_failed", how and f"google_{how}"
             said.sound.put_nowait(False)
-            self.notice = "google_failed"
 
     async def _speak(self) -> None:
         """Hands over one sentence after the other, whichever was made first."""
@@ -386,10 +411,12 @@ class Call:
             s = s + 1 if said.n == self.sent else 1
             self.sent, self.numbered[said.n, s] = said.n, said
             begun = False
-            while piece := False if self.changed else await said.sound.get():       # never back to the voice that failed
+            while piece := await said.sound.get():
                 words = {} if begun else {"text": said.text, "screen": said.screen}
                 begun = True
                 self.out.put_nowait({"c": "sound", "n": said.n, "s": s, "pcm": piece, "last": False, **words})
+            if begun and piece is None and said.screen:              # another voice than the Mac's has told him
+                self.unread = said.n
             if not begun and piece is None:                          # no sound at all, and no other voice for it
                 del self.numbered[said.n, s]
                 s -= 1
@@ -398,15 +425,47 @@ class Call:
             if piece is False:
                 if begun:                                            # it broke off: once more, whole
                     s += 1
-                if self.mouth is not None and self.change is None:
+                if self.left:
+                    self.left = False
+                    self._never_back()
+                if self.failed and self.change is None:
                     self.changed = True
-                    line = runtime_messages.render("voice_changed", self._own_lang())
-                    self.change = self.numbered[said.n, s] = _Said(said.n, said.i, line, self.lang)
+                    self._never_back()
+                    line = runtime_messages.render("voice_changed", self.lang[:2])
+                    self.change = self.numbered[said.n, s] = _Said(said.n, said.i, line)
                     self.out.put_nowait({"c": "say", "n": said.n, "s": s, "text": line, "lang": self.lang, "screen": ""})
                     s += 1
+                said = self._for_the_mac(said)
+                if said.text is None:                                # he was told once already: nothing is said for it
+                    self.numbered.pop((said.n, s), None)
+                    s -= 1
+                    self.free, self.freed = max(self.free, said.i + AHEAD), asyncio.get_running_loop().time()
+                    self.moved.set()
+                    continue
                 self.numbered[said.n, s] = said
-                self.out.put_nowait({"c": "say", "n": said.n, "s": s, "text": said.text, "lang": said.lang,
+                self.out.put_nowait({"c": "say", "n": said.n, "s": s, "text": said.text, "lang": self.lang,
                                      "screen": said.screen})
+
+    def _never_back(self) -> None:
+        """What the voice that failed, or that he switched off, has made already or is making is thrown away: he would hear it
+        again between the sentences of the Mac's voice. Those whose turn has not come see for themselves that it is over."""
+        for said in _drain(self.todo):
+            if said.task and said.i <= self.free:
+                said.task.cancel()
+                said.sound = asyncio.Queue()
+                said.sound.put_nowait(False)
+            self.todo.put_nowait(said)
+
+    def _for_the_mac(self, said: _Said) -> _Said:
+        """The Mac's voice of the call's language reads every sentence but one in a script it does not know, as Japanese in a
+        Chinese call: that one is on the screen. He is told so once in a speech, whatever kept a sentence from being said and
+        whichever voice told him. No other voice is asked for it."""
+        if not said.screen and _reads(said.text, self.lang[:2]):
+            return said
+        told, self.unread = self.unread == said.n, said.n
+        if told:
+            return _Said(said.n, said.i)
+        return said if said.screen else _Said(said.n, said.i, runtime_messages.render("voice_on_screen", self.lang[:2]), "held")
 
     def _drop(self) -> None:
         """What is not handed over yet is dropped, and the speech at hand gets no more."""
@@ -475,7 +534,8 @@ class Call:
                 self.last = self.numbered[n, s]
                 if n > self.past:
                     self.line = ""                                   # said after a step was told of the stop, see `hold`
-            self.lines = {k: line for k, line in self.lines.items() if k > n}
+            self.lines = {k: line for k, line in self.lines.items()
+                          if k > n or k == n and self.numbered[n, s] is self.change}     # that is not the line yet
             self.moved.set()
         elif kind == "stopped" and line.get("by") != "reply" and dropped > self.stops:      # the shell may tell it twice
             before, self.stops, self.past = self.stops, dropped, self.n
@@ -485,7 +545,8 @@ class Call:
                 draft = " (from a draft you then replaced)." if last and last.n in self.taken else ""
                 heard = f"The last words they heard: \"{last.text}\"{draft}" if last else "They had heard nothing of it."
                 self.line, self.line_turns = _STOPPED_NOTE.format(heard=heard), 0
-            again = [line for k, line in self.lines.items() if not s or k > n] + self.later
+            only_change = self.change is not None and self.numbered.get((n, s)) is self.change       # of speech n he heard that
+            again = [line for k, line in self.lines.items() if not s or k > n or k == n and only_change] + self.later
             self.lines, self.later = {}, []
             self._drop()
             self.hold = True
@@ -537,33 +598,45 @@ def _drain(queue: asyncio.Queue) -> list:
     return [queue.get_nowait() for _ in range(queue.qsize())]
 
 
-def _language(text: str) -> str:
-    from server.orchestrator.arslan import reply_language
-    return _LOCALES.get(reply_language(text[:300]), "")       # it takes long over a long text
+def _reads(text: str, lang: str) -> bool:
+    """Whether the Mac's voice of `lang` reads this sentence: at most a third of its letters are in scripts it does not know.
+    A name stops no sentence. A third and not half: a Japanese sentence is often half Chinese characters."""
+    letters = [unicodedata.name(c, "") for c in unicodedata.normalize("NFKC", text) if c.isalpha()]
+    return 3 * sum(not name.startswith(("LATIN", *_READS.get(lang, ()))) for name in letters) <= len(letters)
 
 
 _call: Call | None = None                # there is one microphone, so there is one call
 _keeping: set[asyncio.Task] = set()       # an ended call's numbers on their way into the database
 
 
-async def begin(conversation_id: str, call_id: str) -> Call:
+async def begin(conversation_id: str, call_id: str, lang: str = "") -> Call:
+    """`lang`: the locale the ear was started with; the app's own when it names none that a call can be in."""
     global _call
-    locale = await runtime_messages.selected_locale()
-    lang = next((v for v in _LOCALES.values() if v.startswith(locale)), "en-US")
-    mouth = await _mouth(lang)
+    if lang not in _NAMES:
+        locale = await runtime_messages.selected_locale()
+        lang = next((v for v in _LOCALES.values() if v.startswith(locale)), "en-US")
+    begun, mouth = await _voice(lang)
     if _call is not None:                                            # nothing waits between this and the new one
         _call.close()
-    _call = Call(conversation_id, call_id, lang, mouth)
+    kokoro.stop_sample()                                             # one he is trying in Settings, or asked for just now
+    _call = Call(conversation_id, call_id, lang, mouth, begun)
     return _call
 
 
-async def _mouth(lang: str) -> kokoro.Mouth | None:
-    """Google's while he has picked a key for it, else the one made on this Mac once it is here, else the Mac's own (None)."""
+async def _voice(lang: str) -> tuple[google.Choice | None, kokoro.Mouth | None]:
+    """The voice of a call, settled as it begins; a change in Settings is for the next one. Google's while he has picked a key
+    for it, else the one made on this Mac once it is here, else the Mac's own (neither)."""
     try:
-        return kokoro.Mouth() if kokoro.usable(lang) and await google.chosen() is None else None
+        if begun := await google.chosen():
+            return begun, None
+        return None, kokoro.Mouth(await kokoro.chosen()) if kokoro.usable(lang) else None
     except Exception as exc:  # noqa: BLE001 — its lists or the settings cannot be read: the Mac's own voice
-        logger.warning("voice: the voice on this Mac: %s", type(exc).__name__)
-        return None
+        logger.warning("voice: which voice this call has: %s", type(exc).__name__)
+        return None, None
+
+
+def talking() -> bool:
+    return _call is not None
 
 
 def find(call_id: str) -> Call | None:

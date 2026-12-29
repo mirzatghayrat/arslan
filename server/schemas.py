@@ -81,6 +81,8 @@ class SettingsIn(BaseModel):
     voice_input_locale: str | None = None
     voice_mode: str | None = None
     voice_endpoint_silence_ms: str | None = None
+    call_language: str | None = None
+    voice_english: str | None = None
     voice_google_config_id: str | None = None
     voice_google_voice: str | None = None
     tool_timeout_s: str | None = None        # v0.1.66 (7): seconds, 10-120 (clamped when read)
@@ -159,6 +161,8 @@ class SettingsOut(BaseModel):
     voice_input_locale: str = ""
     voice_mode: str = ""
     voice_endpoint_silence_ms: str = ""
+    call_language: str = ""            # a locale; empty: the app's language
+    voice_english: str = ""            # empty: the first of them
     voice_google_config_id: str = ""   # empty: the Mac's own voice
     voice_google_voice: str = ""
     tool_timeout_s: str = ""

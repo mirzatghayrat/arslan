@@ -45,8 +45,9 @@ MESSAGES = {
         "voice_cant_hear": "I can't hear you, so I'll hang up now. Call me when you need me.",
         "voice_goodbye": "All right, talk soon.",
         "voice_waiting": "Something on the screen is waiting for you.",
-        "voice_job_done": "The background job is done: {goal}.",
-        "voice_job_ended": "A background job has stopped and needs a look: {goal}.",
+        # A call: two sentences, so that he hears the first when the goal can only be on the screen.
+        "voice_job_done": "The background job is done. {goal}.",
+        "voice_job_ended": "A background job has stopped and needs a look. {goal}.",
         "links_not_verified": "These links were not verified: {links}",  # K8a
         "image_refused": "The model you configured could not read the image. It may not support image input. Choose a model with image support, or describe the picture in words.",
         "picture_refused_after_steps": "The model could not read the picture, so I stopped here. Steps already started in this turn: {count}; the step list shows them. I did not start the turn over.",
@@ -186,8 +187,8 @@ MESSAGES = {
         "voice_cant_hear": "我听不到你说话，先挂了，要我就再打。",
         "voice_goodbye": "好，回头聊。",
         "voice_waiting": "屏幕上有件事等你决定。",
-        "voice_job_done": "后台的活做完了：{goal}。",
-        "voice_job_ended": "后台的活停下来了，要你看一眼：{goal}。",
+        "voice_job_done": "后台的活做完了。{goal}。",
+        "voice_job_ended": "后台的活停下来了，要你看一眼。{goal}。",
         "links_not_verified": "这些链接未经验证：{links}",  # K8a
         "image_refused": "当前模型无法读取这张图片，可能不支持图片输入。请选择支持图片的模型，或用文字描述图片。",
         "picture_refused_after_steps": "模型无法读取这张图片，所以我停在这里。这一轮已经开始的步骤数：{count}，步骤列表里可以看到。我没有把这一轮从头再做一遍。",
@@ -321,8 +322,8 @@ MESSAGES = {
         "voice_cant_hear": "声が聞こえないので、いったん切りますね。必要になったらまた呼んでください。",
         "voice_goodbye": "はい、ではまた。",
         "voice_waiting": "画面であなたの判断を待っているものがあります。",
-        "voice_job_done": "バックグラウンドの作業が終わりました：{goal}。",
-        "voice_job_ended": "バックグラウンドの作業が止まりました。確認してください：{goal}。",
+        "voice_job_done": "バックグラウンドの作業が終わりました。{goal}。",
+        "voice_job_ended": "バックグラウンドの作業が止まったので、確認してください。{goal}。",
         "links_not_verified": "次のリンクは検証されていません：{links}",  # K8a
         "image_refused": "設定したモデルは画像を読み取れませんでした。画像入力に対応していない可能性があります。画像対応モデルを選ぶか、画像の内容を文章で説明してください。",
         "picture_refused_after_steps": "モデルが画像を読み取れなかったため、ここで止めました。このターンで開始済みのステップ数：{count}（ステップ一覧で確認できます）。このターンを最初からやり直すことはしていません。",
@@ -456,8 +457,8 @@ MESSAGES = {
         "voice_cant_hear": "No te oigo, así que cuelgo por ahora. Llámame cuando me necesites.",
         "voice_goodbye": "Vale, hablamos luego.",
         "voice_waiting": "Hay algo en la pantalla que espera tu decisión.",
-        "voice_job_done": "El trabajo en segundo plano ha terminado: {goal}.",
-        "voice_job_ended": "Un trabajo en segundo plano se ha detenido y conviene que lo mires: {goal}.",
+        "voice_job_done": "El trabajo en segundo plano ha terminado. {goal}.",
+        "voice_job_ended": "Un trabajo en segundo plano se ha detenido y conviene que lo mires. {goal}.",
         "links_not_verified": "Estos enlaces no se verificaron: {links}",  # K8a
         "image_refused": "El modelo configurado no pudo leer la imagen. Es posible que no admita imágenes. Elige un modelo compatible o describe la imagen con palabras.",
         "picture_refused_after_steps": "El modelo no pudo leer la imagen, así que me detuve aquí. Pasos ya iniciados en este turno: {count}; aparecen en la lista de pasos. No volví a empezar el turno.",
@@ -591,8 +592,8 @@ MESSAGES = {
         "voice_cant_hear": "Ich höre dich nicht, deshalb lege ich jetzt auf. Ruf einfach wieder an.",
         "voice_goodbye": "Gut, bis später.",
         "voice_waiting": "Auf dem Bildschirm wartet etwas auf dich.",
-        "voice_job_done": "Die Hintergrundaufgabe ist fertig: {goal}.",
-        "voice_job_ended": "Eine Hintergrundaufgabe hat angehalten, sieh sie dir bitte an: {goal}.",
+        "voice_job_done": "Die Hintergrundaufgabe ist fertig. {goal}.",
+        "voice_job_ended": "Eine Hintergrundaufgabe hat angehalten, bitte sieh nach. {goal}.",
         "links_not_verified": "Diese Links wurden nicht geprüft: {links}",  # K8a
         "image_refused": "Das konfigurierte Modell konnte das Bild nicht lesen. Möglicherweise unterstützt es keine Bildeingaben. Wähle ein Modell mit Bildunterstützung oder beschreibe das Bild mit Worten.",
         "picture_refused_after_steps": "Das Modell konnte das Bild nicht lesen, deshalb habe ich hier aufgehört. In diesem Durchgang bereits begonnene Schritte: {count}; die Schrittliste zeigt sie. Ich habe den Durchgang nicht von vorn begonnen.",
@@ -726,8 +727,8 @@ MESSAGES = {
         "voice_cant_hear": "Je ne t’entends pas, alors je raccroche. Rappelle-moi quand tu veux.",
         "voice_goodbye": "D’accord, à plus tard.",
         "voice_waiting": "Quelque chose attend ta décision à l’écran.",
-        "voice_job_done": "La tâche en arrière-plan est terminée : {goal}.",
-        "voice_job_ended": "Une tâche en arrière-plan s’est arrêtée, il faut y jeter un œil : {goal}.",
+        "voice_job_done": "La tâche en arrière-plan est terminée. {goal}.",
+        "voice_job_ended": "Une tâche en arrière-plan s’est arrêtée, il faut y jeter un œil. {goal}.",
         "links_not_verified": "Ces liens n’ont pas été vérifiés : {links}",  # K8a
         "image_refused": "Le modèle configuré n’a pas pu lire l’image. Il ne prend peut-être pas en charge les images. Choisis un modèle compatible ou décris l’image avec des mots.",
         "picture_refused_after_steps": "Le modèle n’a pas pu lire l’image, je me suis donc arrêté ici. Étapes déjà commencées pendant ce tour : {count} ; la liste des étapes les montre. Je n’ai pas recommencé le tour.",

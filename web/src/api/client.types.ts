@@ -444,6 +444,8 @@ export interface AppSettings {
   voice_input_locale?: string;   // BCP-47, "" = follow the UI language
   voice_mode?: string;            // "off" hides the sound button; anything else shows it
   voice_endpoint_silence_ms?: string; // integer ms as a string (default "900")
+  call_language?: string; // the one language of a call, BCP-47; "" = the app's
+  voice_english?: string; // which of the English voices made on this Mac; "" = the first
   voice_google_config_id?: string; // the Gemini key Google's voice uses in a call; "" = this Mac's own voice
   voice_google_voice?: string;
   tool_timeout_s?: string; // v0.1.66 (7): seconds a tool may run when it declares no limit (default "20"; 10-120)
@@ -1282,7 +1284,8 @@ export interface CallModel {
   state: "absent" | "downloading" | "stopped" | "ready" | "unfit";
   done: number;
   total: number;
-  why: "network" | "space" | "failed" | null;
+  /** "wrong": what came was not the pinned file, and it was deleted. */
+  why: "network" | "space" | "wrong" | "failed" | null;
 }
 export interface EarModel extends CallModel { offered: boolean }
 

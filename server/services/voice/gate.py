@@ -92,6 +92,7 @@ class Gate:
         self.checks = 0                # how many pieces of this stretch were checked
         self.over = False              # as many as there may be: the rest of it is held, and read only for where it ends
         self.more = False              # it stopped after `most` checks, see `feed`
+        self.met = 0                   # in how many stretches that was so
         self.said = self.shown = self.told = False     # something was spoken; something was left out; and he was told so
 
     def feed(self, piece: str, most: int | None = None) -> list:
@@ -188,6 +189,7 @@ class Gate:
             if not self.held and not piece.isspace():              # what is left of a line behind its last sentence is no piece
                 self.checks += 1
                 self.over = self.checks > _MOST
+                self.met += self.over
                 come, *more = re.split(r"\n[^\S\n]*\n", text[at:at + 2 * _LOOK], maxsplit=1)
                 come += "\n" if more or last else ""
                 # As it came, with what is there of the rest; and all that would be spoken now.

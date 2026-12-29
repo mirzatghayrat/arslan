@@ -204,6 +204,8 @@ export const api = {
   getVoiceModel: () => request<CallModel>("/voice/mouth"),
   downloadVoiceModel: () => request<CallModel>("/voice/mouth", { method: "POST" }),
   removeVoiceModel: () => request<CallModel>("/voice/mouth", { method: "DELETE" }),
+  /** A sentence of one of its voices: 24 kHz mono, 16-bit little-endian, as base64. */
+  sampleVoice: (voice: string) => request<{ pcm: string }>("/voice/mouth/sample", { method: "POST", body: JSON.stringify({ voice }) }),
   earModelOffered: () => request<EarModel>("/voice/ear/offered", { method: "POST" }),
   /** Arslan's SSH public key. Unlike the MCP token this is NOT show-once — a
    * public key exists to be read again every time another machine is set up. */

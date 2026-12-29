@@ -435,7 +435,7 @@ describe("the conversation's own page", () => {
   const props = { setChatHistory: vi.fn(), spawns: [], currentStyle: "quartz" as const, setCurrentStyle: vi.fn(), onSendMessage: vi.fn() };
   const mount = (activeThread: object | null = null) => render(
     <CardHostsProvider><OrchestratorChat {...props} chatHistory={[]} conversationId="c1" activeThread={activeThread as never} /></CardHostsProvider>);
-  beforeEach(() => useSettingsStore.setState({ settings: { voice_input_locale: "zh-CN", voice_endpoint_silence_ms: 900, voice_mode: "push_to_talk" } as never }));
+  beforeEach(() => useSettingsStore.setState({ settings: { language: "en", voice_input_locale: "en-US", call_language: "zh-CN", voice_endpoint_silence_ms: 900, voice_mode: "push_to_talk" } as never }));
   afterEach(() => useSettingsStore.setState({ settings: null as never }));
 
   it("a click on its sound button starts the call, and the strip stands where the composer was", async () => {
@@ -451,6 +451,12 @@ describe("the conversation's own page", () => {
     line({ t: "hangup", why: "locked" });
     expect(document.getElementById("landing-message-input")).toHaveValue("half a thought");
     expect(screen.getByTestId("call-ended")).toHaveTextContent("call.ended.locked");
+  });
+  it("starts it in the app's language when the stored one is none of ours", async () => {
+    useSettingsStore.setState({ settings: { language: "de", voice_input_locale: "en-US", call_language: "xx-XX", voice_mode: "push_to_talk" } as never });
+    mount();
+    fireEvent.click(screen.getByTestId("push-to-talk"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("voice_conversation_start", expect.objectContaining({ locale: "de-DE" })));
   });
   it("a temporary conversation has no calls, and no button when he turned it off", () => {
     mount({ id: "c1", temporary: true });

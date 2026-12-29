@@ -13,6 +13,8 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 from arslan.aio import within
+from server.db import session as db_session
+from server.services import settings_service
 from server.services.voice.pinned import File, Model
 from server.services.voice.sounds import Sounds
 
@@ -20,8 +22,12 @@ logger = logging.getLogger(__name__)
 
 #: The languages it speaks. A call in another one has the Mac's own voice.
 LANGUAGES = ("en",)
-#: `am_fenrir`, the first of the four voices the owner kept for English, and how fast it speaks at an even pace.
-SPEAKER, _SPEED = 14, 0.9
+#: The four voices the owner kept for English, the first one unless he picks another: its place in voices.bin, and how fast it
+#: is asked to speak so that all four go at the same pace. The names stand in web/src/lib/callModels.ts too.
+VOICES = {"am_fenrir": (14, 0.9), "am_michael": (16, 1.05), "bm_daniel": (24, 1.1), "bm_george": (26, 1.19)}
+FIRST = next(iter(VOICES))
+#: What a voice says when he picks it in Settings.
+SAMPLE = "Good evening. Everything is quiet here. Shall we have a look at tomorrow?"
 #: How long the program may take: to start, for any sentence, and for each of its sounds. On an M4 Pro at work: under 1 s to
 #: start, 1 s for 60 sounds, 7 s for the 500 of the longest. Beyond that he would only wait in silence.
 _START_S, _SENTENCE_S, _SOUND_S = 8.0, 4.0, 0.04
@@ -66,6 +72,13 @@ MODEL = Model("the voice", "voice",
                   File("model.onnx", 325_560_556, "b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11")), 8 << 30, lowest_macos)
 
 
+async def chosen() -> str:
+    """The voice he picked in Settings. A call asks once, when it begins."""
+    async with db_session.AsyncSessionLocal() as db:
+        name = await settings_service.voice_english(db)
+    return name if name in VOICES else FIRST
+
+
 def usable(lang: str) -> bool:
     return lang[:2] in LANGUAGES and MODEL.ready() and MODEL.fits()
 
@@ -73,7 +86,8 @@ def usable(lang: str) -> bool:
 class Mouth:
     """One call's. The program runs as long as the call; when it falls or hangs, the next sentence starts another."""
 
-    def __init__(self) -> None:
+    def __init__(self, voice: str = FIRST) -> None:
+        self.speaker, self.speed = VOICES[voice]
         self.sounds = Sounds(MODEL.folder)
         self.process: asyncio.subprocess.Process | None = None
         self.made: asyncio.Queue = asyncio.Queue()      # (id, sound) as the program makes them; None: it is gone
@@ -94,7 +108,7 @@ class Mouth:
             raise Failed("not there")
         self.process = await asyncio.create_subprocess_exec(
             "/usr/bin/sandbox-exec", "-D", f"MOUTH={folder}", "-D", f"PACK={pack}", "-f", str(folder / "mouth.sb"),
-            str(folder / "arslan-mouth"), str(pack / "model.onnx"), str(pack / "voices.bin"), str(SPEAKER),
+            str(folder / "arslan-mouth"), str(pack / "model.onnx"), str(pack / "voices.bin"), str(self.speaker),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env={}, cwd="/")
         self.made, self.asked = asyncio.Queue(), {}
         self.reader = asyncio.create_task(self._read(self.process, self.made, self.asked))
@@ -152,7 +166,7 @@ class Mouth:
             process = await self._started()
             self.id += 1
             self.asked[self.id] = len(ids)
-            process.stdin.write(struct.pack(f"<IIf{len(ids)}i", self.id, len(ids), _SPEED, *ids))
+            process.stdin.write(struct.pack(f"<IIf{len(ids)}i", self.id, len(ids), self.speed, *ids))
             return await within(self._answer(), _SENTENCE_S + _SOUND_S * sum(self.asked.values()) + (_START_S if new else 0))
         except (OSError, TimeoutError) as exc:
             self._kill()
@@ -178,3 +192,27 @@ class Mouth:
     def close(self) -> None:
         self.closed = True
         self._kill()
+
+
+_sample: Mouth | None = None             # one at a time
+
+
+async def sample(voice: str) -> bytes:
+    """What `voice` sounds like. A newer one, or a call that begins, ends this one: it raises `Failed` then."""
+    global _sample
+    stop_sample()
+    try:
+        mouth = _sample = Mouth(voice)
+    except (OSError, ValueError, IndexError):
+        raise Failed("its lists cannot be read") from None
+    try:
+        return b"".join([base64.b64decode(piece) async for piece in mouth.speak(SAMPLE)])
+    finally:
+        mouth.close()
+        if _sample is mouth:
+            _sample = None
+
+
+def stop_sample() -> None:
+    if _sample is not None:
+        _sample.close()

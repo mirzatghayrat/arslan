@@ -98,8 +98,9 @@ def reply_language(text: str | None, ui_locale: str | None = None) -> str:
                                "the language of the user's latest message")
 
 
-def language_line(text: str | None, ui_locale: str | None = None) -> str:
-    lang = reply_language(text, ui_locale)
+def language_line(text: str | None, ui_locale: str | None = None, call: str | None = None) -> str:
+    """`call`: the language of the call the turn is spoken in, which holds whatever this message is written in."""
+    lang = call or reply_language(text, ui_locale)
     # L11-1 (the user's memory-plan item 15, D5): a file and a message to someone else have their own rule.
     return (f"\n\nReply language for this turn: {lang}. Write everything meant for the user in it — "
             "the reply, a background job's goal and its checks, titles and notes — whatever language the "
@@ -116,8 +117,8 @@ async def _ui_locale() -> str | None:
         return None
 
 
-async def _turn_language_line(text: str | None) -> str:
-    return language_line(text, await _ui_locale())
+async def _turn_language_line(text: str | None, conversation_id: str | None = None) -> str:
+    return language_line(text, await _ui_locale(), voice.language(conversation_id))
 
 
 def _now_line() -> str:
@@ -1086,7 +1087,7 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
     system = _build_answer_system()
     rules, rule_files = await folder_rules.for_turn(conversation_id)
     context = _turn_context(addendum=extra_system.strip(), facts=facts, summary=ctx["summary"], kb_block=kb_block,
-                            language=await _turn_language_line(user_message), mcp_line=await _mcp_status_line(),
+                            language=await _turn_language_line(user_message, conversation_id), mcp_line=await _mcp_status_line(),
                             environment=await env_snapshot.for_turn(conversation_id), rules=rules)
     run_trace.record_prompt(system_prompt=f"{system}\n\n{context}", injected_kb=kb_block or None)
 

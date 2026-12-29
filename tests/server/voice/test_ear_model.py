@@ -138,7 +138,7 @@ async def test_a_host_that_always_begins_again_and_breaks_is_given_up(host):
 async def test_only_the_pinned_file_gets_the_name(host):
     host.file = FILE[:-1] + b"!"
     MODEL.start()
-    assert await _over() == {"state": "stopped", "done": 0, "total": len(FILE), "why": "failed"} and _there(host) == []
+    assert await _over() == {"state": "stopped", "done": 0, "total": len(FILE), "why": "wrong"} and _there(host) == []
 
 
 async def test_it_has_its_name_only_after_the_check(host, monkeypatch):
@@ -200,7 +200,7 @@ async def test_a_link_in_the_place_of_the_part_is_not_written_through(host, monk
 async def test_one_that_is_longer_than_it_says_does_not_fill_his_disk(host):
     host.file, host.says = FILE * 50, {"content-length": str(len(FILE))}
     MODEL.start()
-    assert (await _over())["why"] == "failed" and _there(host) == [] and host.sent <= len(FILE) + 1000
+    assert (await _over())["why"] == "wrong" and _there(host) == [] and host.sent <= len(FILE) + 1000
 
 
 @pytest.mark.parametrize("page", [b"<html>Sign in to this network</html>", FILE[:-1], FILE * 50], ids=["a page", "shorter", "longer"])
@@ -342,3 +342,15 @@ async def test_of_several_files_only_what_is_missing_is_fetched(host, monkeypatc
     MODEL.start()
     assert (await _over())["state"] == "ready" and MODEL.ready() and _there(host) == [NAME, "second"]
     assert [a for a in asked if a[0] == NAME] == [(NAME, None)] and asked[-1] == ("second", "bytes=1000-")
+
+
+async def test_when_the_second_of_two_files_is_wrong_he_is_told_so_and_the_first_stays(host, monkeypatch):
+    def both(request):
+        host.file = FILE[:2500] if str(request.url).endswith("/second") else FILE
+        return host(request)
+    monkeypatch.setattr(pinned, "_transport", httpx.MockTransport(both))
+    monkeypatch.setattr(MODEL, "files", (*MODEL.files, File("second", 2500, "0" * 64)))
+    monkeypatch.setattr(MODEL, "total", len(FILE) + 2500)
+    MODEL.start()
+    assert await _over() == {"state": "stopped", "done": len(FILE), "total": len(FILE) + 2500, "why": "wrong"}
+    assert not MODEL.ready() and _there(host) == [NAME]
