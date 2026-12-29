@@ -30,13 +30,12 @@ from arslan.companion.content_policy import contains_secret_data
 from server.api.runs import run_origins
 from server.api.usage import item_usd
 from server.db.companion_models import ConversationContext, MemoryEntry, MemoryRevision, MemorySource
-from server.db.models import ApprovalEvent, ArslanMessage, Run, RunStep, UsageLedger
+from server.db.models import ApprovalEvent, Run, RunStep, UsageLedger
 from server.db.task_models import CompanionTask, TaskAttempt, TaskEvent
 from server.orchestrator.answer_salvage import _blocked_kind
-from server.orchestrator.memory import OPENING
 from server.orchestrator.run_trace import COMMAND_TOOLS
 from server.run_kinds import USER_RUN_KINDS
-from server.services import (approvals, artifact_store, background_jobs, checkpoints, move_to_trash, phone_ids, run_process,
+from server.services import (approvals, artifact_store, background_jobs, checkpoints, conversation_titles, move_to_trash, phone_ids, run_process,
                              sub_sessions)
 from server.services.card_purpose import shown_words
 from server.services.phone_reads import one_line
@@ -437,14 +436,6 @@ def _ms(start: datetime, moment: datetime) -> int:
 _STATES = ("done", "stopped", "failed", "ended", "running", "waiting")
 
 
-async def _first_words(db, conversations: set[str]) -> dict[str, str]:
-    """What each conversation opens with, as the sidebar names it."""
-    first = select(func.min(ArslanMessage.id)).where(ArslanMessage.role == "user", ArslanMessage.conversation_id.in_(
-        conversations)).group_by(ArslanMessage.conversation_id)
-    return {cid: _title(text) for cid, text in (await db.execute(select(
-        ArslanMessage.conversation_id, OPENING).where(ArslanMessage.id.in_(first)))).all()} if conversations else {}
-
-
 def _waiting(card: dict, *, run_id: int | None, title: str | None, more: int, day: str | None) -> dict:
     frame = card.get("frame") or {}
     ask, _ = _shown(frame.get("title"))
@@ -470,7 +461,8 @@ async def listing(db, days: int, now: datetime | None = None) -> dict:
     origins = await _origins(db, [run for run in runs if run.id not in links], summaries)
     attempts = await _attempts(db, since)
     held, loose = _cards(runs)
-    names = await _first_words(db, {card.get("conversation_id") for cards in (loose, *held.values()) for card in cards})
+    names = {cid: _title(name) for cid, (name, _) in (await conversation_titles.shown(db, {
+        card["conversation_id"] for card in loose if card.get("conversation_id")})).items()}
     return await asyncio.to_thread(_list, today, first, since, runs, links, summaries, calls, origins, attempts, held, loose, names)
 
 

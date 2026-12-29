@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Collection
 from datetime import datetime
 
 from sqlalchemy import case, delete, exists, func, literal, or_, select
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.db import session as db_session
 from server.db.companion_models import ConversationContext
-from server.db.models import ArslanMessage, ConversationTitle
+from server.db.models import ArslanMessage, ConversationTitle, ScheduledTask
 from server.orchestrator.memory import OPENING, not_taken_back
 from server.services import phone_ids, side_chats, sub_sessions
 
@@ -48,24 +49,41 @@ def _typed(text: str) -> str:
     return "\n".join(line for line in text.split("\n") if not line.startswith(pasted_images.PICTURE_LINE))
 
 
-async def openings(db: AsyncSession, ids: list[str] | None = None) -> dict[str, tuple[int, str]]:
-    """Each conversation's first message from the user (its id and its words as a window shows them; of these
-    conversations, or of all). Not simply the first message, which is often Arslan's greeting. A sub-session's is its
+async def openings(db: AsyncSession, ids: Collection[str]) -> dict[str, tuple[int, str]]:
+    """Each conversation's first message from the user (its id and its words as a window shows them). Not simply the first message, which is often Arslan's greeting. A sub-session's is its
     brief, without the frame a model gets it in."""
-    first = select(func.min(ArslanMessage.id)).where(ArslanMessage.role == "user").group_by(ArslanMessage.conversation_id)
-    if ids is not None:
-        first = first.where(ArslanMessage.conversation_id.in_(ids))
+    first = select(func.min(ArslanMessage.id)).where(ArslanMessage.role == "user", ArslanMessage.conversation_id.in_(
+        ids)).group_by(ArslanMessage.conversation_id)
     words = case((ArslanMessage.source == sub_sessions.BRIEF_SOURCE,
                   func.coalesce(ArslanMessage.display_content, ArslanMessage.content)), else_=OPENING)
     return {cid: (message, text or "") for cid, message, text in (await db.execute(
         select(ArslanMessage.conversation_id, ArslanMessage.id, words).where(ArslanMessage.id.in_(first)))).all()}
 
 
-async def stored(db: AsyncSession, ids: list[str]) -> dict[str, tuple[str, str]]:
+async def stored(db: AsyncSession, ids: Collection[str]) -> dict[str, tuple[str, str]]:
     """The names given to these conversations, and by whom."""
     return {row.conversation_id: (row.title, row.by) for row in (await db.execute(select(
         ConversationTitle.conversation_id, ConversationTitle.title, ConversationTitle.by).where(
         ConversationTitle.conversation_id.in_(ids)))).all()}
+
+
+async def shown(db: AsyncSession, ids: Collection[str]) -> dict[str, tuple[str, str | None]]:
+    """What every list and page calls these conversations, and who named them (None: nobody yet, it is the first
+    message's beginning). One with neither isn't in it."""
+    if not ids:
+        return {}
+    names: dict[str, tuple[str, str | None]] = {
+        cid: (beginning(text), None) for cid, (_, text) in (await openings(db, ids)).items()}
+    names.update(await stored(db, ids))
+    # A scheduled task's own conversation is named after the task: its runs put no message of the user's there, and one
+    # typed there later isn't what it is about. One the user chose for a task keeps its own name, and so does one he named.
+    if any(cid.startswith("scheduled-") for cid in ids):
+        for task_id, cid, name in (await db.execute(
+                select(ScheduledTask.id, ScheduledTask.conversation_id, ScheduledTask.name))).all():
+            cid = cid or f"scheduled-{task_id}"
+            if cid.startswith("scheduled-") and cid in ids and names.get(cid, ("", None))[1] != USER:
+                names[cid] = (beginning(name), None)
+    return names
 
 
 async def _store(db: AsyncSession, conversation_id: str, title: str, by: str, *, over: tuple[str, ...]) -> bool:

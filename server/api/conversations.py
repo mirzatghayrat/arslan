@@ -72,25 +72,12 @@ async def conversation_list(db: AsyncSession, *, quick: bool = False, sub: bool 
     )).all()
     if not agg:
         return []
-    ids = [cid for cid, _, _ in agg]
-    given = await conversation_titles.stored(db, ids)
-    titles = {cid: conversation_titles.beginning(text) for cid, (_, text) in (
-        await conversation_titles.openings(db)).items()} | {cid: title for cid, (title, _) in given.items()}
-    # A scheduled task's own conversation is named after the task: its runs put no message of the user's there, and one
-    # typed there later isn't what it is about. One the user chose for a task keeps its own name, and so does one he named.
-    if any(cid.startswith("scheduled-") for cid in ids):
-        from server.db.models import ScheduledTask
-        for task_id, cid, name in (await db.execute(
-                select(ScheduledTask.id, ScheduledTask.conversation_id, ScheduledTask.name))).all():
-            cid = cid or f"scheduled-{task_id}"
-            if cid.startswith("scheduled-") and given.get(cid, ("", ""))[1] != conversation_titles.USER:
-                titles[cid] = conversation_titles.beginning(name)
-
+    names = await conversation_titles.shown(db, [cid for cid, _, _ in agg])
     out = [
         ConversationListItem(
             conversation_id=cid,
-            title=titles.get(cid, ""),
-            title_by=given.get(cid, (None, None))[1],
+            title=names.get(cid, ("", None))[0],
+            title_by=names.get(cid, ("", None))[1],
             message_count=int(n),
             last_at=last.isoformat() if last else None,
         )

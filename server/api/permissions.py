@@ -23,16 +23,15 @@ from pathlib import PurePath
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.auth import require_auth
 from server.db.companion_models import ConversationContext
-from server.db.models import ApprovalEvent, ArslanMessage, MCPServer, PermissionGrant, PermissionRule, Tool
+from server.db.models import ApprovalEvent, MCPServer, PermissionGrant, PermissionRule, Tool
 from server.db.session import get_session
 from server.mcp.discovery import mcp_server_key
-from server.orchestrator.memory import OPENING
-from server.services import hands_service, net_policy, permission_store, permissions, sub_sessions
+from server.services import conversation_titles, hands_service, net_policy, permission_store, permissions, sub_sessions
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -220,15 +219,8 @@ async def _app_names(db: AsyncSession, grants: list[PermissionGrant]) -> dict[st
 
 
 async def _titles(db: AsyncSession, conversation_ids: set[str]) -> dict[str, str]:
-    """Each conversation's first message from the user, on one line, cut to 60 characters."""
-    if not conversation_ids:
-        return {}
-    first = select(ArslanMessage.conversation_id, func.min(ArslanMessage.id).label("mid")).where(
-        ArslanMessage.role == "user", ArslanMessage.conversation_id.in_(conversation_ids)
-    ).group_by(ArslanMessage.conversation_id).subquery()
-    rows = (await db.execute(select(first.c.conversation_id, OPENING).join(
-        ArslanMessage, ArslanMessage.id == first.c.mid))).all()
-    return {cid: " ".join((content or "").split())[:60] for cid, content in rows}
+    """What each conversation is called."""
+    return {cid: name for cid, (name, _) in (await conversation_titles.shown(db, conversation_ids)).items()}
 
 
 def _out(row: PermissionRule) -> dict:

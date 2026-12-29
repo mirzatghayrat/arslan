@@ -353,10 +353,10 @@ async def stuck(db: AsyncSession, now: datetime | None = None, *, hide_private: 
 
 
 async def _titles(db: AsyncSession, units: list[Waiting], *, for_model: bool = False) -> dict[tuple[str, object], str]:
-    """What the user sees each unit called: a conversation's opening line as the sidebar shows it, a project's or a task's name.
+    """What the user sees each unit called: a conversation's, a project's or a task's name.
     `for_model` (progress_report, v0.1.66 privacy fix B): the opening line is the first user message a model may still be
     shown (`memory_history.eligible_messages`), never a deleted memory's suppressed source, nor one that a call misheard; the user's own Progress page
-    keeps the sidebar's line."""
+    has the sidebar's name."""
     cids = set().union(*(u.conversations for u in units))
     pids = set().union(*(u.projects for u in units))
     tids = set().union(*(u.scheduled for u in units))
@@ -373,13 +373,9 @@ async def _titles(db: AsyncSession, units: list[Waiting], *, for_model: bool = F
             if content is not None:
                 out[("conversation", cid)] = " ".join((await later_texts([content], await pasted_images.conversation_folders(cid)))[0].split())[:TITLE_CHARS]
     elif cids:
-        from server.orchestrator.memory import OPENING
-        first = (select(func.min(ArslanMessage.id)).where(ArslanMessage.conversation_id.in_(list(cids)),
-                                                          ArslanMessage.role == "user")
-                 .group_by(ArslanMessage.conversation_id))
-        for cid, content in (await db.execute(select(ArslanMessage.conversation_id, OPENING)
-                                              .where(ArslanMessage.id.in_(first)))).all():
-            out[("conversation", cid)] = " ".join((content or "").split())[:TITLE_CHARS]
+        from server.services import conversation_titles
+        for cid, (name, _) in (await conversation_titles.shown(db, cids)).items():
+            out[("conversation", cid)] = name[:TITLE_CHARS]
     if pids:
         for pid, name in (await db.execute(select(Project.id, Project.name).where(Project.id.in_(list(pids))))).all():
             out[("project", pid)] = name

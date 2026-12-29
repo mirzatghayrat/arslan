@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy import select
 
 from arslan.models import LLMResponse
-from server.db.companion_models import ConversationContext
+from server.db.companion_models import ConversationContext, Project
 from server.db.migrations.versions import _0119_conversation_titles as m0119
 from server.db.models import ArslanMessage, ConversationTitle, ScheduledTask
 from server.orchestrator import memory, tool_loop
@@ -349,6 +349,42 @@ def test_a_sub_session_is_called_the_same_on_both(app):  # noqa: F811
 
 
 # ------------------------------------------------------------------ it goes with the conversation
+
+def test_every_other_place_that_names_a_conversation_shows_the_same_name(app):  # noqa: F811
+    """The island, the permission page, a project's list, and both lists of the Progress page."""
+    from server.api import desktop, permissions, projects
+    from server.services import desktop_status, progress, progress_page
+    _add(app, _said(), _said("thread-2", "What is a sluice"))
+    _rename(app, "Boats & bakeries")
+
+    async def read(db):
+        async def project(*_a):
+            return SimpleNamespace(id="p")
+        with pytest.MonkeyPatch.context() as patch:
+            db.add(Project(id="p", name="Trips"))
+            await db.flush()
+            for cid in (CID, "thread-2"):
+                await db.merge(ConversationContext(id=cid, project_id="p"))
+            await db.flush()
+            patch.setattr(projects, "_project", project)
+            in_project = {row["conversation_id"]: row["opening"]
+                          for row in await projects.conversations("p", SimpleNamespace(db=db))}
+
+            async def commanders(_db, _ids):
+                return {"sub-1": CID, "sub-2": "thread-2"}
+            patch.setattr(sub_sessions, "commanders", commanders)
+            patch.setattr(desktop_status, "under_commanders", lambda _feed, _tops, names: names)
+            island = await desktop._under_commanders(db, {}, named=True)
+
+            patch.setattr(progress_page, "_cards", lambda _runs: ({}, [{"conversation_id": CID}, {"conversation_id": "thread-2"}]))
+            patch.setattr(progress_page, "_list", lambda *args: args[-1])
+            page = await progress_page.listing(db, 7)
+        waiting = await progress._titles(db, [SimpleNamespace(conversations={CID, "thread-2"}, projects=set(), scheduled=set())])
+        rules = await permissions._titles(db, {CID, "thread-2"})
+        return in_project, island, page, {cid: name for (_, cid), name in waiting.items()}, rules
+    for names in _db(app, read):
+        assert names == {CID: "Boats & bakeries", "thread-2": "What is a sluice"}
+
 
 def test_a_deleted_conversation_takes_its_name_along_and_its_tree_s(app):  # noqa: F811
     _add(app, _said(), _said("other"), ConversationContext(id=CID),

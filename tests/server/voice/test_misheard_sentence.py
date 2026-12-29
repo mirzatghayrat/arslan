@@ -358,13 +358,14 @@ async def test_a_mark_that_takes_long_does_not_hold_up_the_stop(runs, api, monke
 async def test_a_conversation_is_named_by_what_its_window_shows(execution_db, monkeypatch):
     from server.api import conversations, permissions, projects
     from server.db.companion_models import ConversationContext
-    from server.services import progress_page
+    from server.services import conversation_titles
     first = await history.add_message(ROOT, "user", WRONG)
     await history.unsaid(ROOT, first)
     async with execution_db() as db:
         [item] = await conversations.list_conversations(db=db)
         assert item.title == WRONG
-        assert await permissions._titles(db, {ROOT}) == await progress_page._first_words(db, {ROOT}) == {ROOT: WRONG}
+        assert await permissions._titles(db, {ROOT}) == {ROOT: WRONG}
+        assert await conversation_titles.shown(db, {ROOT}) == {ROOT: (WRONG, None)}
         if await db.get(ConversationContext, ROOT) is None:
             db.add(ConversationContext(id=ROOT))
         (await db.get(ConversationContext, ROOT)).project_id = None

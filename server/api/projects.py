@@ -19,8 +19,7 @@ from server.api.companion import USER, _repository
 from server.api.permissions import _titles
 from server.auth import require_auth
 from server.db.models import ArslanMessage, ConversationContext, Project, ProjectEvent
-from server.orchestrator.memory import OPENING
-from server.services import materials, project_plan, project_templates, sub_sessions
+from server.services import conversation_titles, materials, project_plan, project_templates, sub_sessions
 from server.services.project_plan import PlanError
 
 router = APIRouter(dependencies=[Depends(require_auth)])
@@ -273,18 +272,12 @@ async def conversations(project_id: str, repo=Depends(_repository, scope="functi
     agg = {cid: (count, last) for cid, count, last in (await repo.db.execute(
         select(ArslanMessage.conversation_id, func.count(ArslanMessage.id), func.max(ArslanMessage.timestamp))
         .where(ArslanMessage.conversation_id.in_(ids)).group_by(ArslanMessage.conversation_id))).all()}
-    first = dict((await repo.db.execute(
-        select(ArslanMessage.conversation_id, func.min(ArslanMessage.id))
-        .where(ArslanMessage.conversation_id.in_(ids), ArslanMessage.role == "user")
-        .group_by(ArslanMessage.conversation_id))).all())
-    openings = dict((await repo.db.execute(select(ArslanMessage.id, OPENING).where(
-        ArslanMessage.id.in_(list(first.values()))))).all()) if first else {}
+    names = await conversation_titles.shown(repo.db, ids)
     out = []
     for cid in ids:
         count, last = agg.get(cid, (0, None))
-        text = " ".join(str(openings.get(first.get(cid), "") or "").split())
         out.append({"conversation_id": cid, "messages": count,
-                    "last_at": last.isoformat() + "Z" if last else None, "opening": text[:60] or None,
+                    "last_at": last.isoformat() + "Z" if last else None, "opening": names.get(cid, ("", None))[0] or None,
                     "parent_id": parents.get(cid)})
     return sorted(out, key=lambda r: r["last_at"] or "", reverse=True)
 

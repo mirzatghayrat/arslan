@@ -16,10 +16,7 @@ GIVES = "gives it to a model as the message it is"
 SAME = "looks for the same words again, whoever wrote them"
 FILES = "takes its files' lines, not its words"
 ELSEWHERE = {
-    "api/desktop.py _under_commanders": SHOWS,
-    "api/permissions.py _titles": SHOWS,
     "api/phone.py _phone_message": SHOWS,
-    "api/projects.py conversations": SHOWS,
     "orchestrator/arslan.py typed_text": "the cut itself, which the function reads",
     "orchestrator/arslan.py background_body": "a job's goal: its title, and its files' lines",
     "orchestrator/memory.py _natives": FILES,
@@ -28,11 +25,10 @@ ELSEWHERE = {
     "orchestrator/memory.py assemble_working_context": GIVES,
     "orchestrator/memory.py maybe_compact": GIVES,
     "services/conversation_search.py search": GIVES,
-    "services/conversation_titles.py openings": "shows its beginning in the lists, and gives it to the titler as the message it is",
+    "services/conversation_titles.py openings": "shows its beginning wherever the conversation is named, and gives it to the titler as the message it is",
     "services/opened_pages.py links": "only whether the phone is shown links under the reply",
     "services/phone_reads.py describe": SHOWS,
     "services/progress.py _titles": GIVES,
-    "services/progress_page.py _first_words": SHOWS,
     "services/run_redact.py _erase_told": SAME,
     "services/skill_forge.py conversation_read_outside": "looks for the marks Arslan put in it",
     "services/task_service.py _asked_in": FILES,
