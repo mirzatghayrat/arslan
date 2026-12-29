@@ -18,7 +18,7 @@ from server.orchestrator.command_gate import _scheduled_command_refused, refuses
 from server.orchestrator.model_step import (
     _SENT_IS_FINAL, _SchemaDrops, _context_parts, _hiding, _model_call, _rendered_size, _rendered_tokens,
     _server_trims)
-from server.orchestrator.turn_stream import TextShown, _StepStream, _TurnText, _streams_answer
+from server.orchestrator.turn_stream import SPOKEN, TextShown, _StepStream, _TurnText, _streams_answer
 from server.orchestrator.turn_state import (  # noqa: F401
     TOOL_TIMEOUT_S, ResolveTools, StepMode, StepReply, ToolTurn, TurnRequest, TurnState)
 from server.orchestrator.untrusted import GUARD_NOTE, wrap_external
@@ -1581,6 +1581,10 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
         await voice.caught_up(conversation_id)
         call_lines = voice.turn_lines(conversation_id)
     turn_lines = [*(turn_notes or ()), *call_lines]
+    # A card with choices is not heard: on a call the choices are said, and he answers by speaking (one cache miss).
+    shown = [t for t in schemas or [] if t["function"]["name"] != "ask_user_choice"] if call_lines else schemas
+    step_tools = None if forced else shown
+    least, state.think = bool(call_lines) and not state.think, False
     reported_files, changed_files = agent_status.split_outputs(tool_trace, ws_root, turn_started)
     status = "" if not (tool_trace or notes or plan.items or lesson_notes or turn_lines) else agent_status.render(
         workspace=agent_status.home_relative(ws_root) if ws_root is not None else None,
@@ -1601,13 +1605,13 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
         # provider checks as it sends; a stop here hands them back).
         budget.check_request()
         await _commit_steers(state.steers, conversation_id)
-    stream = _StepStream(turn_text) if turn_text is not None else None
+    stream = _StepStream(turn_text, *(SPOKEN if call_lines else ())) if turn_text is not None else None
     try:
         resp = await _model_call(a, system, convo, current_request, tools=step_tools,
-                                 schemas=schemas, forced=forced, state=turn_state, status=status,
+                                 schemas=shown, forced=forced, state=turn_state, status=status,
                                  drops=drops, conversation_id=conversation_id, step=stream,
                                  after_trim=lambda: finished_actions.note(state), trimmed=history_compacted,
-                                 spoken=bool(call_lines))
+                                 spoken=least)
     except TextShown:
         # K8a (⓪Plan Q2): part of the answer is out; resending would show it twice. The turn ends with
         # what was shown and says so, and the run records a failure (no `error` frame: the window
@@ -1650,7 +1654,30 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     tool_calls = list(getattr(resp, "tool_calls", None) or [])
     state.wired, state.wired_keys, state.schemas, state.params_by_key = wired, wired_keys, schemas, params_by_key
     state.history_compacted = history_compacted
-    return StepReply(resp=resp, stream=stream, tool_calls=tool_calls)
+    return StepReply(resp=resp, stream=stream, tool_calls=tool_calls,
+                     least=least and bool(getattr(a, "least_effort", lambda: None)()))
+
+
+async def _again(request: TurnRequest, state: TurnState, reply: StepReply) -> bool:
+    """On a call the model thinks as little as it can. When it then asks for something that changes something, that reply is
+    left where it is and the step is asked once more at the usual effort: only what this one asks for runs. What he already
+    heard of the first stays with the steps, as the text of a tool step does."""
+    from server.orchestrator import tool_batch
+    if not reply.least:
+        return False
+    for call in reply.tool_calls:
+        fn = call.get("function") or {}
+        name = str(fn.get("name") or "")
+        if name in ("update_plan", "find_tools"):
+            continue
+        if await _can_change(name, tool_batch.arguments_of(fn)):
+            break
+    else:
+        return False
+    if reply.stream is not None and reply.stream.released and (heard := await tool_batch.fold(state)):
+        request.emit({"type": "note", "text": heard})
+    state.think = True
+    return True
 
 
 async def read_tools_again(request: TurnRequest, state: TurnState) -> None:
@@ -1714,6 +1741,8 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
 
         # A reply that filled the model's context window is not run, whatever calls it holds: its answer is the end.
         if not mode.forced and reply.tool_calls and getattr(reply.resp, "finish_reason", None) != "context_length":
+            if await _again(request, state, reply):
+                continue
             # Each call through its stages: arguments, host tools, the unwrap, the gates, execute and after.
             ended = await tool_batch.run_batch(request, state, step, mode, reply, wrap_up)
             if ended is not None:

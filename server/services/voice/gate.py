@@ -26,7 +26,7 @@ ON_SCREEN = object()
 CODE_ON_SCREEN = object()
 
 #: A full stop after a word of one or two letters or a list's number ends no sentence ("Dr.", "e.g.", "2.").
-_END = re.compile(r"[。！？!?；;…]+[”’\"'」』）)\]*_]*|(?:(?<=[^\W_]{3})|(?<=[)\]”’\"'*`]))\.[”’\"')\]*_]*(?=\s)")
+_END = re.compile(r"[。！？!?；;…]+[”’\"'」』）)\]*_]*|(?:(?<=[^\W_]{3})|(?<=\d\d)|(?<=[)\]”’\"'*`%]))\.[”’\"')\]*_]*(?=\s)")
 _LONG = 4000                # characters without a sentence's end: nothing to say aloud, and the patterns would take long
 _LOOK = 2000                # characters of the paragraph looked back at with each sentence; one held stays held
 _MOST = 300                 # pieces checked in one stretch, about a quarter of an hour of speech

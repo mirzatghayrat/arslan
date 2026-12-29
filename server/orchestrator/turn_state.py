@@ -102,6 +102,7 @@ class TurnState:
     wired_keys: set[str] = field(default_factory=set)
     schemas: list[dict] = field(default_factory=list)
     params_by_key: dict = field(default_factory=dict)
+    think: bool = False                              # the next request of a call goes at the usual effort (`_again`)
     added: set[str] = field(default_factory=set)     # the capabilities handed back whose end the table has seen
     convo: list[dict] = field(default_factory=list)  # rebound when the history is fitted (`_fit_history`)
     pending_feedback: int = 0                        # the newest batch's records, delivered whole once
@@ -158,6 +159,7 @@ class StepReply:
     resp: Any
     stream: Any
     tool_calls: list
+    least: bool = False     # the model was asked to think as little as it can (a call)
 
 
 @dataclass(frozen=True, slots=True)
