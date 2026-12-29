@@ -42,8 +42,11 @@ final class Mouth {
     var calm: TimeInterval = 1, longest: TimeInterval = 8
     /// When a piece counts as heard. The checks render into memory, where the engine never reports `dataPlayedBack`.
     var heard = AVAudioPlayerNodeCompletionCallbackType.dataPlayedBack
+    /// The player for a new engine. The checks take one that knows what it has played.
+    var newPlayer: () -> AVAudioPlayerNode = { AVAudioPlayerNode() }
 
     private let queue: DispatchQueue, emit: ([String: Any]) -> Void, render: Render
+    private let now: () -> Double, after: (Double, @escaping () -> Void) -> Void
     private var player = AVAudioPlayerNode()
     private var sentences: [Sentence] = []
     private var newest = 0, stopped = 0        // the highest speech seen, and the highest that was dropped by a stop
@@ -59,8 +62,11 @@ final class Mouth {
     private let lock = NSLock()
     private var loudest: Float = 0, sounding = false
 
-    init(queue: DispatchQueue, emit: @escaping ([String: Any]) -> Void, render: @escaping Render = systemVoice) {
-        self.queue = queue; self.emit = emit; self.render = render
+    /// `now` and `after` are the one clock of every wait in here; `after` calls back on `queue`. The checks bring their own.
+    init(queue: DispatchQueue, emit: @escaping ([String: Any]) -> Void, render: @escaping Render = systemVoice,
+         now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }, after: ((Double, @escaping () -> Void) -> Void)? = nil) {
+        self.queue = queue; self.emit = emit; self.render = render; self.now = now
+        self.after = after ?? { queue.asyncAfter(deadline: .now() + $0, execute: $1) }
     }
 
     // MARK: what the shell sends
@@ -89,7 +95,7 @@ final class Mouth {
     /// Gives the sentence up if its next piece does not come.
     private func waitForMore(_ x: Sentence) {
         let have = x.pieces.count
-        queue.asyncAfter(deadline: .now() + patience) { [weak self] in if x.pieces.count == have { self?.made(x, whole: false) } }
+        after(patience) { [weak self] in if x.pieces.count == have { self?.made(x, whole: false) } }
     }
 
     private func made(_ x: Sentence, whole: Bool = true) {
@@ -132,29 +138,27 @@ final class Mouth {
     /// Recognised words: they stop Arslan if it is in the middle of a speech, and keep it from beginning until `wordsOver`.
     func wordsHeard() {
         if begun { stop(by: "voice") }
-        heTalks = true; words += 1; lastWord = uptime
+        heTalks = true; words += 1; lastWord = now()
         waitForHim(words, pause)
     }
 
     /// His voice was loud enough to be one. This cannot be Arslan's own echo keeping it silent: while he talks nothing of
     /// Arslan is played, his words having stopped it; and `longest` ends the wait whatever is heard.
-    func voiceHeard() { lastVoice = uptime }
+    func voiceHeard() { lastVoice = now() }
 
-    private func waitForHim(_ now: Int, _ wait: TimeInterval) {
-        queue.asyncAfter(deadline: .now() + wait) { [weak self] in
-            guard let self = self, self.heTalks, now == self.words else { return }
-            let silent = self.uptime - self.lastVoice
-            if silent >= self.calm || self.uptime - self.lastWord >= self.longest { return self.mayBegin() }
-            self.waitForHim(now, self.calm - silent)
+    private func waitForHim(_ word: Int, _ wait: TimeInterval) {
+        after(wait) { [weak self] in
+            guard let self = self, self.heTalks, word == self.words else { return }
+            let silent = self.now() - self.lastVoice
+            if silent >= self.calm || self.now() - self.lastWord >= self.longest { return self.mayBegin() }
+            self.waitForHim(word, self.calm - silent)
         }
     }
-
-    private var uptime: Double { ProcessInfo.processInfo.systemUptime }
 
     /// His sentence is reported as over. If his voice was there a moment ago he is talking on, and the words of that come
     /// late: Arslan waits as it does after a word, or they would drop what it had just begun to say.
     func wordsOver() {
-        let silent = uptime - lastVoice
+        let silent = now() - lastVoice
         if silent >= calm { mayBegin() } else { waitForHim(words, calm - silent) }
     }
 
@@ -164,7 +168,7 @@ final class Mouth {
 
     func connect(to engine: AVAudioEngine) {
         engineLost()
-        player = AVAudioPlayerNode()
+        player = newPlayer()
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: Mouth.format)
         player.installTap(onBus: 0, bufferSize: 2400, format: nil) { [weak self] b, _ in

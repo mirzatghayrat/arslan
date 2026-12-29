@@ -1,6 +1,9 @@
 // The checks of packaging/listen/voice/Mouth.swift, Hearing.swift and Openings.swift, compiled with them by test_voice_mouth.py. The
 // engine renders into memory (manual rendering), so nothing is played and no device or microphone is opened.
 //
+// Nothing here hopes that a sleep was short or long enough: the mouth's clock moves only in `pass`, and `hear` goes on only when the
+// player has reported all that it played. A slow machine makes the checks slow and changes no answer.
+//
 // A sentence is told apart by its loudness: every sample of sentence 1 is 0.1, of sentence 2 is 0.2, and so on.
 import AVFoundation
 import Foundation
@@ -8,18 +11,44 @@ import Foundation
 let queue = DispatchQueue(label: "checks")
 var failures = 0
 func expect(_ ok: Bool, _ what: String) { print(ok ? "ok   \(what)" : "FAIL \(what)"); if !ok { failures += 1 } }
+/// For what must come sooner or later: without it nothing after it means anything.
+func neverCame(_ what: String) -> Never { print("FAIL \(what), after 20 seconds"); exit(1) }
+
+/// A player that knows what it was given, so that its reports can be waited for.
+final class Player: AVAudioPlayerNode {
+    private var due: [(left: Int, back: DispatchSemaphore)] = []               // on `queue` only
+    override func scheduleBuffer(_ b: AVAudioPCMBuffer, completionCallbackType type: AVAudioPlayerNodeCompletionCallbackType,
+                                 completionHandler: AVAudioPlayerNodeCompletionHandler? = nil) {
+        let back = DispatchSemaphore(value: 0); due.append((Int(b.frameLength), back))
+        super.scheduleBuffer(b, completionCallbackType: type) { completionHandler?($0); back.signal() }
+    }
+    override func stop() { due = []; super.stop() }
+    var hasMore: Bool { !due.isEmpty }
+    /// The pieces that came to their end in the `frames` just heard.
+    func ended(_ frames: Int) -> [DispatchSemaphore] {
+        var room = frames, ends: [DispatchSemaphore] = []
+        while !due.isEmpty, due[0].left <= room { room -= due[0].left; ends.append(due.removeFirst().back) }
+        if !due.isEmpty { due[0].left -= room }
+        return ends
+    }
+}
 
 final class Bench {
+    private var time = 100.0, timers: [(at: Double, run: () -> Void)] = [], player = Player()
     var lines: [[String: Any]] = []
     var engine = AVAudioEngine()
     let mouth: Mouth
     var render: Mouth.Render = { _, _, each in each(nil) }
 
-    init() {
+    init(ownClock: Bool = true) {
         var late: Bench?
-        mouth = Mouth(queue: queue, emit: { late?.lines.append($0) }, render: { late?.render($0, $1, $2) })
+        let emit: ([String: Any]) -> Void = { late?.lines.append($0) }, render: Mouth.Render = { late?.render($0, $1, $2) }
+        mouth = ownClock ? Mouth(queue: queue, emit: emit, render: render, now: { late!.time },
+                                 after: { late!.timers.append((late!.time + max($0, 1e-6), $1)) })
+                         : Mouth(queue: queue, emit: emit, render: render)
         late = self
         mouth.heard = .dataRendered
+        mouth.newPlayer = { late!.player = Player(); return late!.player }
         open()
     }
 
@@ -33,6 +62,17 @@ final class Bench {
         queue.sync { mouth.engineStarted() }
     }
 
+    /// The only thing that moves the clock; what falls due on the way runs at its time.
+    func pass(_ seconds: Double) {
+        queue.sync {
+            let end = time + seconds
+            while let i = timers.indices.filter({ timers[$0].at <= end }).min(by: { timers[$0].at < timers[$1].at }) {
+                let t = timers.remove(at: i); time = max(time, t.at); t.run()
+            }
+            time = end
+        }
+    }
+
     func pcm(_ level: Double, _ seconds: Double) -> Data {
         let v = Int16(level * 32767).littleEndian
         return withUnsafeBytes(of: v) { b in Data((0..<Int(seconds * 24000)).flatMap { _ in b }) }
@@ -43,17 +83,27 @@ final class Bench {
     func end(_ n: Int) { on { $0.end(n: n) } }
     func on(_ f: @escaping (Mouth) -> Void) { queue.sync { f(mouth) } }
 
-    /// What is heard in the next `seconds`, as (sentence, seconds) runs; 0 is silence.
+    /// What is heard in the next `seconds` of sound, as (sentence, seconds) runs; 0 is silence. For the mouth no time passes.
     func hear(_ seconds: Double) -> [(Int, Double)] {
         let out = AVAudioPCMBuffer(pcmFormat: Mouth.format, frameCapacity: 1200)!
         var runs: [(Int, Int)] = []
         for _ in 0..<Int((seconds * 20).rounded()) {
-            guard try! engine.renderOffline(1200, to: out) == .success else { continue }
+            let more = queue.sync { player.hasMore }, limit = Date() + 20
+            var loud = 0
+            repeat {
+                guard try! engine.renderOffline(1200, to: out) == .success else { break }
+                loud = (0..<Int(out.frameLength)).filter { abs(out.floatChannelData![0][$0]) > 0.05 }.count
+                if loud > 0 || !more { break }
+                usleep(1000)                               // the player takes a piece in on a thread of its own, and has not yet
+            } while Date() < limit
+            if more, loud == 0 { neverCame("what the player was given is heard") }
             for i in 0..<Int(out.frameLength) {
                 let k = Int((abs(out.floatChannelData![0][i]) * 10).rounded())
                 if let l = runs.last, l.0 == k { runs[runs.count - 1].1 += 1 } else { runs.append((k, 1)) }
             }
-            usleep(4000); queue.sync {}                    // the played-back callbacks come on a thread of their own
+            let ended = queue.sync { player.ended(loud) }
+            for e in ended where e.wait(timeout: .now() + 20) == .timedOut { neverCame("a piece that was heard is reported") }
+            queue.sync {}                                  // and the mouth has done what it does then
         }
         return runs.map { ($0.0, Double($0.1) / 24000) }.filter { $0.1 > 0.01 }
     }
@@ -142,30 +192,38 @@ func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.03 }
             expect(b.order(b.hear(0.4)) == [1] && b.said("stopped").isEmpty, "it begins when he is done, and nothing was lost")
         }
         do {
-            let b = Bench(); b.on { $0.pause = 0.2; $0.wordsHeard() }; b.sound(1, 1); usleep(120_000)
-            b.on { $0.wordsHeard() }; usleep(120_000)
+            let b = Bench(); b.on { $0.pause = 0.2; $0.wordsHeard() }; b.sound(1, 1); b.pass(0.12)
+            b.on { $0.wordsHeard() }; b.pass(0.19)
             expect(b.order(b.hear(0.1)).isEmpty, "while words keep coming it waits")
-            usleep(250_000)
+            b.pass(0.02)
             expect(b.order(b.hear(0.4)) == [1], "a stray word whose end is never reported does not keep it silent")
         }
         do {
             let b = Bench(); b.on { $0.pause = 0.1; $0.calm = 0.15; $0.longest = 0.8; $0.wordsHeard() }; b.sound(1, 1)
-            for _ in 0..<6 { b.on { $0.voiceHeard() }; usleep(50_000) }
+            for _ in 0..<6 { b.on { $0.voiceHeard() }; b.pass(0.05) }
             expect(b.order(b.hear(0.1)).isEmpty, "while his voice goes on it waits, however late the words come")
-            usleep(300_000)
+            b.pass(0.11)
             expect(b.order(b.hear(0.4)) == [1], "and begins once he is silent")
             b.on { $0.stop(by: "click"); $0.wordsHeard() }; b.sound(2, 2)
-            for _ in 0..<24 { b.on { $0.voiceHeard() }; usleep(50_000) }
+            for _ in 0..<15 { b.on { $0.voiceHeard() }; b.pass(0.05) }
+            expect(b.order(b.hear(0.1)).isEmpty, "a noise that goes on is waited for, for a while")
+            for _ in 0..<5 { b.on { $0.voiceHeard() }; b.pass(0.05) }
             expect(b.order(b.hear(0.4)) == [2], "a noise that never ends and brings no words does not keep it silent")
         }
         do {
-            let b = Bench(); b.on { $0.calm = 0.2; $0.wordsHeard(); $0.voiceHeard(); $0.wordsOver() }; b.sound(1, 1); b.end(1)
+            let b = Bench(ownClock: false); b.on { $0.pause = 0.05; $0.calm = 0.05; $0.wordsHeard(); $0.voiceHeard() }; b.sound(1, 1)
+            var h: [Int] = []
+            for _ in 0..<2000 where h.isEmpty { usleep(10_000); h = b.order(b.hear(0.2)) }
+            expect(h == [1], "the clock of the Mac, which the helper has, ends the wait too")
+        }
+        do {
+            let b = Bench(); b.on { $0.calm = 0.2; $0.wordsHeard(); $0.voiceHeard(); $0.wordsOver() }; b.sound(1, 1); b.end(1); b.pass(0.19)
             expect(b.order(b.hear(0.2)).isEmpty, "his sentence is reported as over and he talks on: Arslan does not begin")
             b.on { $0.wordsHeard(); $0.voiceHeard(); $0.wordsOver() }
             expect(b.said("stopped").isEmpty, "so his next words lose nothing")
-            usleep(100_000); queue.sync {}
+            b.pass(0.19)
             expect(b.order(b.hear(0.2)).isEmpty, "and the wait starts afresh with them")
-            usleep(200_000); queue.sync {}
+            b.pass(0.02)
             expect(b.order(b.hear(0.4)) == [1], "it begins once he is silent")
         }
         do {
@@ -178,7 +236,8 @@ func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.03 }
         }
         do {
             let b = Bench(); for s in 1...4 { b.sound(1, s) }; b.end(1); _ = b.hear(0.1)
-            b.engine.stop(); usleep(100_000); queue.sync {}            // the engine stops itself, long before anyone is told
+            // The engine stops itself, long before anyone is told. If the sleep is too short this sees less, and is not red.
+            b.engine.stop(); usleep(100_000); queue.sync {}
             expect(b.said("speaking").count == 1 && b.said("quiet").isEmpty, "an engine that stopped has played nothing more")
             b.on { $0.engineLost() }; b.open()
             expect(b.order(b.hear(1.2)) == [1, 2, 3, 4] && b.said("quiet").count == 1, "and after it all that was left is heard")
@@ -253,7 +312,8 @@ func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.03 }
         do {
             let b = Bench(); b.render = { _, _, _ in }
             b.on { $0.patience = 0.1; $0.say(n: 1, s: 1, text: "x", language: "en-US") }; b.sound(1, 2)
-            usleep(250_000)
+            b.pass(0.09); expect(b.order(b.hear(0.2)).isEmpty, "a voice that has not answered yet is waited for")
+            b.pass(0.02)
             expect(b.order(b.hear(0.4)) == [2], "a voice that never answers does not silence the rest")
             expect(b.said("error").first?["code"] as? String == "no-voice", "and is reported")
         }
@@ -263,20 +323,22 @@ func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.03 }
             let p = AVAudioPCMBuffer(pcmFormat: Mouth.format, frameCapacity: 2400)!; p.frameLength = 2400
             for i in 0..<2400 { p.floatChannelData![0][i] = 0.1 }
             b.on { $0.patience = 0.2; $0.say(n: 1, s: 1, text: "x", language: "en-US") }; b.sound(2, 2)
-            for _ in 0..<4 { usleep(120_000); later?(p); queue.sync {} }
+            for _ in 0..<4 { b.pass(0.12); later?(p); queue.sync {} }
             queue.sync { later?(nil) }; let h = b.hear(1)
             expect(b.order(h) == [1, 2] && near(h.first?.1 ?? 0, 0.4) && b.said("error").isEmpty, "a voice at work is cut off neither by the clock nor by the next speech")
             b.on { $0.say(n: 3, s: 1, text: "x", language: "en-US") }; b.sound(3, 3); b.end(3)
-            queue.sync { later?(p) }; usleep(350_000)
+            queue.sync { later?(p) }; b.pass(0.21)
             expect(b.order(b.hear(0.6)) == [1, 3], "a voice that stops half way does not silence the rest")
             expect(b.said("error").count == 1 && b.said("quiet").count == 1, "and is reported")
         }
         do {
             let b = Bench(); b.sound(1, 5); _ = b.hear(0.1)
-            let loud = queue.sync { b.mouth.takeLoudness() }
+            var loud: Float = 0                                      // the tap reports in its own time
+            for _ in 0..<2000 where loud < 0.45 { loud = max(loud, b.mouth.takeLoudness()); usleep(10_000) }
             expect(abs(loud - 0.5) < 0.05, "how loud Arslan is can be read (\(loud))")
-            _ = b.hear(0.4); _ = queue.sync { b.mouth.takeLoudness() }; _ = b.hear(0.3)
-            expect(queue.sync { b.mouth.takeLoudness() } < 0.01, "and falls back to nothing")
+            _ = b.hear(0.4); _ = b.mouth.takeLoudness()
+            for _ in 0..<200 where loud > 0.01 { _ = b.hear(0.1); usleep(10_000); loud = b.mouth.takeLoudness() }
+            expect(loud < 0.01, "and falls back to nothing")
         }
         do {
             let b = Bench(); b.sound(3, 1); b.sound(3, 2); _ = b.hear(0.6); b.on { $0.stop(by: "click") }
@@ -310,7 +372,7 @@ func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.03 }
             let b = Bench(); var later: ((AVAudioPCMBuffer?) -> Void)?
             b.render = { _, _, each in later = each }
             b.on { $0.patience = 0.1; $0.say(n: 1, s: 1, text: "x", language: "en-US"); $0.takeBack(n: 1) }
-            usleep(200_000); queue.sync { later?(nil) }
+            b.pass(0.2); queue.sync { later?(nil) }
             expect(b.said("error").isEmpty, "what was still being made of it is no fault of the voice")
         }
         earChecks()
