@@ -44,12 +44,14 @@ async def numbers(phone, wdb) -> dict:  # noqa: F811
 @pytest.mark.parametrize("broken", [GONE, RESET, httpx.WriteError("")])
 async def test_a_connection_that_was_gone_costs_nothing(phone, wdb, at_google, broken):  # noqa: F811
     await choose(wdb)
-    answers(at_google, broken, WHOLE)
+    answers(at_google, broken, WHOLE, WHOLE)
     phone.turn()
     phone.text("一。")
+    assert await phone.got() == [(1, 1, "♪")]
+    phone.text("二。")                                               # at the first try, so it is not counted
     phone.frame("stream_end")
-    assert await phone.got() == [(1, 1, "♪"), ("end", 1)]
-    first, second = at_google.asked
+    assert await phone.got() == [(1, 2, "♪"), ("end", 1)]
+    first, second, _ = at_google.asked
     assert (first.url, first.content) == (second.url, second.content)
     assert first.headers["x-goog-api-key"] == second.headers["x-goog-api-key"] == "test-key"
     assert not phone.call.notice and await numbers(phone, wdb) == {"google_retried": 1}
