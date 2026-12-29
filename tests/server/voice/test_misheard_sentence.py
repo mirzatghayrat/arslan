@@ -285,15 +285,15 @@ async def test_one_that_is_dropped_does_not_cut_the_work_short():
     steering.close_box(ROOT)
 
 
-async def test_one_that_a_turn_took_and_handed_back_waits_again():
+async def test_one_that_a_turn_took_and_handed_back_waits_again(monkeypatch):
+    monkeypatch.setattr(voice, "_KNOWN_S", 600)                      # nothing is waited for
     frame, inbox = _frame(WRONG), asyncio.Queue()
     voice.waits(ROOT, frame)
     steering.open_box(ROOT)
     steering.put(ROOT, steering.Steer(WRONG, None, frame, None, inbox))
     [steer] = steering.take(ROOT)
     steer.hand_back()
-    started = time.monotonic()
-    assert not (await voice.misheard(1)).runs and time.monotonic() - started < 1
+    assert not (await asyncio.wait_for(voice.misheard(1), 30)).runs
     assert not voice.begins(inbox.get_nowait())
     steering.close_box(ROOT)
 
@@ -342,15 +342,16 @@ async def test_it_is_no_longer_his_before_anything_is_stopped(runs, api, monkeyp
 
 async def test_a_mark_that_takes_long_does_not_hold_up_the_stop(runs, api, monkeypatch, turn):  # noqa: F811
     await _stored(_begins(), turn[0])
-    marked = asyncio.Event()
+    marked, stopped = asyncio.Event(), asyncio.Event()
 
     async def slow(*_a):
-        await asyncio.sleep(1.5)
+        await stopped.wait()
         marked.set()
     monkeypatch.setattr(history, "unsaid", slow)
     asked = asyncio.create_task(api.post(f"/api/v1/runs/{turn[0]}/cancel?only_own=1", json={"said": 1}))
-    await asyncio.wait({turn[1]}, timeout=1.2)
+    await asyncio.wait({turn[1]}, timeout=30)
     assert turn[1].cancelled() and not marked.is_set()
+    stopped.set()
     assert (await asked).status_code == 202 and marked.is_set()
 
 
@@ -665,12 +666,13 @@ async def test_sent_again_when_the_first_is_over_both_are_looked_at(runs, api, t
     assert turn[1].cancelling() + turn[1].cancelled() and (still is None or still.stopped_by == "user")
 
 
-async def test_the_second_begins_its_work_after_the_click(runs, api, turn, first):  # noqa: F811
+async def test_the_second_begins_its_work_after_the_click(runs, api, turn, first, monkeypatch):  # noqa: F811
     """It was being stored as he clicked. The click has its answer from the first; the second stops as soon as it is known."""
     second = _begins()
-    started = time.monotonic()
-    assert (await api.post(f"/api/v1/runs/{first.run}/cancel?only_own=1", json={"said": 1})).status_code == 202
-    assert time.monotonic() - started < 1 and first.task.cancelling() + first.task.cancelled() and not turn[1].cancelling()
+    monkeypatch.setattr(voice, "_KNOWN_S", 600)                      # the answer waits for nothing
+    asked = api.post(f"/api/v1/runs/{first.run}/cancel?only_own=1", json={"said": 1})
+    assert (await asyncio.wait_for(asked, 30)).status_code == 202
+    assert first.task.cancelling() + first.task.cancelled() and not turn[1].cancelling()
     its = await _stored(second)
     voice.began(second, turn[0])
     await asyncio.wait({turn[1]}, timeout=5)

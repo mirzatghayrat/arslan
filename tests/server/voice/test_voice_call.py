@@ -42,13 +42,16 @@ class Phone:
     def frame(self, kind: str, **more) -> None:
         self.emit({"type": kind, "run_id": self.run, **more})
 
-    async def got(self) -> list:
+    async def got(self, many: int = 0) -> list:
         """What has come down since the last time: (n, s, text) for `say`, (n, s, "♪") for sound, ("end", n), "stop", or ("stop", n)
-        when only speech n goes."""
-        out = []
-        for _ in range(60):
+        when only speech n goes. It has all when nothing came for a third of a second. `many`: so many must come before that,
+        however slow the machine."""
+        out, looks = [], 0
+        while looks < 60 or len(out) < many and looks < 6000:
+            looks += 1
             await asyncio.sleep(0.005)
             while not self.call.out.empty():
+                looks = 0
                 c = self.call.out.get_nowait()
                 if c["c"] == "say":
                     out.append((c["n"], c["s"], c["text"]))
@@ -346,12 +349,12 @@ async def test_a_corrected_draft_takes_nothing_with_it_that_was_said_before_the_
     phone.frame("tool_call")
     phone.step()
     phone.text("".join(draft))
-    assert await phone.got() == [(1, s, "♪") for s in range(1, 5)]
+    assert await phone.got(4) == [(1, s, "♪") for s in range(1, 5)]
     phone.frame("stream_restart", label=label("stream_correction"), keep="")
     phone.text("对的。")
     for s in range(1, 7):
         phone.call.heard({"t": "speaking", "n": 1, "s": s})
-    assert await phone.got() == [(1, 5, "♪"), (1, 6, "♪"), ("end", 1), (3, 1, "♪")]
+    assert await phone.got(4) == [(1, 5, "♪"), (1, 6, "♪"), ("end", 1), (3, 1, "♪")]
     asked = [json.loads(r.content)["input"][0]["content"][0]["text"] for r in at_google.asked]
     assert sorted(asked) == sorted([*before, "对的。"])           # nothing of the draft went there
 
@@ -785,10 +788,10 @@ async def test_a_card_that_is_answered_before_its_line_was_heard_takes_the_line_
     phone.text("一。")
     phone.frame("tool_call")
     with desktop_status.awaiting_approval(CHAT):
-        assert (await phone.got())[2:] == [(2, 1, WAITING), ("end", 2)]
-    assert await phone.got() == [("stop", 2)]                   # it was with the helper already
+        assert (await phone.got(4))[2:] == [(2, 1, WAITING), ("end", 2)]
+    assert await phone.got(1) == [("stop", 2)]                  # it was with the helper already
     with desktop_status.awaiting_approval(CHAT):
-        await phone.got()
+        await phone.got(2)
         phone.call.heard({"t": "speaking", "n": 3, "s": 1})
     assert await phone.got() == []                              # what he is hearing is said to its end
     await choose(wdb)
@@ -796,12 +799,12 @@ async def test_a_card_that_is_answered_before_its_line_was_heard_takes_the_line_
     phone.text("".join(f"第{i}句。" for i in range(1, 8)))
     phone.frame("tool_call")
     with desktop_status.awaiting_approval(CHAT):
-        await phone.got()
+        await phone.got(calls.AHEAD)
     for s in range(1, 8):
         phone.call.heard({"t": "speaking", "n": 4, "s": s})
     phone.step()
     phone.text("好了。")
-    assert await phone.got() == [(4, 5, "♪"), (4, 6, "♪"), (4, 7, "♪"), ("end", 4), (6, 1, "♪")]
+    assert await phone.got(5) == [(4, 5, "♪"), (4, 6, "♪"), (4, 7, "♪"), ("end", 4), (6, 1, "♪")]
     assert WAITING not in str([json.loads(r.content)["input"] for r in at_google.asked])
 
 
@@ -1169,8 +1172,8 @@ async def test_after_google_failed_the_rest_of_the_call_is_the_macs_voice_also_w
     phone.frame("stream_end")
     begun = [(1, 2, "♪")] if breaks == "behind" else []
     at = 2 + len(begun)
-    assert await phone.got() == [(1, 1, "♪"), *begun, (1, at, label("voice_changed")), (1, at + 1, "第二。"), (1, at + 2, "第三。"),
-                                 (1, at + 3, "第四。"), ("end", 1)]
+    assert await phone.got(at + 4) == [(1, 1, "♪"), *begun, (1, at, label("voice_changed")), (1, at + 1, "第二。"),
+                                       (1, at + 2, "第三。"), (1, at + 3, "第四。"), ("end", 1)]
     at_google.answer = whole                                         # it would answer again
     for run, words in ((2, "第五。"), (3, "第六。")):
         phone.call.heard({"t": "speaking", "n": run - 1, "s": 1})
@@ -1349,10 +1352,10 @@ async def test_a_stop_ends_the_requests_and_no_later_sentence_is_asked_for(phone
     await choose(wdb)
     phone.turn()
     phone.text("".join(f"第{i}句。" for i in range(1, 10)))
-    await phone.got()
+    await phone.got(calls.AHEAD)
     assert len(at_google.asked) == calls.AHEAD                  # not the whole reply before he has heard any of it
     phone.call.heard({"t": "speaking", "n": 1, "s": 2})
-    await phone.got()
+    await phone.got(2)
     assert len(at_google.asked) == calls.AHEAD + 2
     phone.stopped(1, 2, 1)
     phone.text("第十句。")
@@ -1403,15 +1406,20 @@ async def test_no_gap_in_the_numbers_silences_the_call(phone, monkeypatch, gap):
 
 async def test_without_word_of_what_is_heard_one_more_sentence_is_made_each_time(phone, wdb, at_google, monkeypatch):
     await choose(wdb)
-    monkeypatch.setattr(calls, "_PATIENCE_S", 0.4)
+    loop, later = asyncio.get_running_loop(), 0
+    real = loop.time
+    monkeypatch.setattr(loop, "time", lambda: real() + later)        # the test moves the clock; no real time is waited
+    monkeypatch.setattr(calls, "_PATIENCE_S", 1000)
     phone.turn()
     phone.text("".join(f"第{i}句。" for i in range(1, 30)))
     phone.call.heard({"t": "speaking", "n": 1, "s": 1})
     await phone.got()
     assert len(at_google.asked) in (calls.AHEAD, calls.AHEAD + 1)
     first = len(at_google.asked)
-    await asyncio.sleep(1.0)
-    assert first + 1 <= len(at_google.asked) <= first + 4
+    for more in (1, 2, 3):
+        later += 1000
+        await phone.got(1)
+        assert len(at_google.asked) == first + more
 
 
 SOUND = f'data: {json.dumps({"event_type": "step.delta", "delta": {"type": "audio", "data": PCM}})}'

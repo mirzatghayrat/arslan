@@ -28,7 +28,7 @@ while head := sys.stdin.buffer.read(12):
     if 1 in ids: os._exit(3)
     if 2 in ids: time.sleep(60)
     if 3 in ids: ids = ()
-    if 4 in ids: time.sleep(0.3)
+    while 4 in ids and not os.path.exists(log.name + ".go"): time.sleep(0.01)
     if 5 in ids: sys.stdout.buffer.write(struct.pack("<II", number, 2**32 - 1)); sys.stdout.buffer.flush(); time.sleep(60)
     if 6 in ids: sys.stdout.buffer.write(struct.pack("<IIh", number + 7, 1, 0))
     if 11 in ids: sys.stdout.buffer.write(struct.pack("<II", number + 7, 1) + bytes(4000000))
@@ -38,7 +38,7 @@ while head := sys.stdin.buffer.read(12):
 
 @pytest.fixture
 async def mouth(monkeypatch, tmp_path):
-    """Its pack knows some words by one sound each: 1 falls, 2 hangs, 3 cannot be made, 4 is slow, 5 says that more is to come
+    """Its pack knows some words by one sound each: 1 falls, 2 hangs, 3 cannot be made, 4 waits for `go`, 5 says that more is to come
     than speech can be, 6 answers something else first, 11 the same and goes on without end."""
     pack, program = tmp_path / "voice", tmp_path / "program"
     pack.mkdir()
@@ -55,12 +55,29 @@ async def mouth(monkeypatch, tmp_path):
     monkeypatch.setattr(kokoro.MODEL, "files", ())
     if sys.platform != "darwin":
         pytest.skip("sandbox-exec is macOS only")
+    monkeypatch.setattr(kokoro, "_SENTENCE_S", 60)                   # no limit is met on a slow machine: a test that means one says so
+    monkeypatch.setattr(kokoro, "_START_S", 60)
     made = kokoro.Mouth()
     made.log = lambda: (tmp_path / "log").read_text().splitlines() if (tmp_path / "log").exists() else []
+    made.go = (tmp_path / "log.go").touch
     yield made
     made.close()
     if made.reader:
         await asyncio.wait({made.reader}, timeout=5)
+
+
+async def reached(mouth, sentences: int) -> None:
+    """Until the program has read that many."""
+    while sum(line.startswith("said") for line in mouth.log()) < sentences:
+        await asyncio.sleep(0.01)
+
+
+def clock(monkeypatch) -> list:
+    """What is put into it is added to the loop's time: a limit is met without waiting for it."""
+    loop, later = asyncio.get_running_loop(), []
+    real = loop.time
+    monkeypatch.setattr(loop, "time", lambda: real() + sum(later))
+    return later
 
 
 async def heard(mouth, text: str) -> tuple:
@@ -174,10 +191,13 @@ async def test_a_word_without_a_sound_is_never_passed_on(mouth, text):
 
 @pytest.mark.parametrize("bad", ["falls", "hangs", "fails", "floods", "strays", "pours"])
 async def test_after_a_fault_the_next_sentence_is_spoken_all_the_same(mouth, monkeypatch, bad):
-    monkeypatch.setattr(kokoro, "_SENTENCE_S", 1.0)
-    monkeypatch.setattr(kokoro, "_START_S", 1.0)
+    later = clock(monkeypatch)
+    sentence = asyncio.create_task(heard(mouth, bad))
+    if bad == "hangs":
+        await reached(mouth, 1)
+        later.append(1000)
     with pytest.raises(kokoro.Failed) as failed:
-        await heard(mouth, bad)
+        await sentence
     assert failed.value.slow == (bad == "hangs")                     # only then he has waited its time already
     assert await heard(mouth, "good") == (7,)
     assert sum(line.startswith("start") for line in mouth.log()) == (1 if bad == "fails" else 2)
@@ -198,17 +218,18 @@ async def test_a_long_sentence_he_stopped_does_not_make_him_wait_for_a_program_t
     monkeypatch.setattr(kokoro, "_OWED", 3)
     await heard(mouth, "good")
     stopped = asyncio.create_task(heard(mouth, "hangs word word"))
-    await asyncio.sleep(0.1)
+    await reached(mouth, 2)
     stopped.cancel()
-    assert await asyncio.wait_for(heard(mouth, "good"), 3) == (7,)
+    assert await asyncio.wait_for(heard(mouth, "good"), 30) == (7,)  # well before its limit
     assert sum(line.startswith("start") for line in mouth.log()) == 2
 
 
 async def test_one_he_stopped_while_it_was_made_leaves_nothing_in_the_next(mouth):
     await heard(mouth, "good")
     stopped = asyncio.create_task(heard(mouth, "slow slow slow"))
-    await asyncio.sleep(0.1)
+    await reached(mouth, 2)
     stopped.cancel()
+    mouth.go()
     assert await heard(mouth, "good word") == (7, 10, 8)
 
 
@@ -253,14 +274,20 @@ while head""", 1))
 
 async def test_the_time_for_a_sentence_counts_what_is_still_made_of_the_one_he_stopped(mouth, monkeypatch):
     """The program finishes what it began. Else one long sentence he stops costs him the voice for the rest of the call."""
-    monkeypatch.setattr(kokoro, "_SENTENCE_S", 0.2)
-    monkeypatch.setattr(kokoro, "_SOUND_S", 0.1)
+    later = clock(monkeypatch)
+    monkeypatch.setattr(kokoro, "_SOUND_S", 100)
     await heard(mouth, "good")
-    stopped = asyncio.create_task(heard(mouth, "slow good word good word"))          # 0.3 s of work
-    await asyncio.sleep(0.05)
+    stopped = asyncio.create_task(heard(mouth, "slow good word good word"))
+    await reached(mouth, 2)
     stopped.cancel()
-    monkeypatch.setattr(kokoro, "_SENTENCE_S", 0.0)
-    assert await heard(mouth, "good") == (7,) and sum(line.startswith("start") for line in mouth.log()) == 1
+    monkeypatch.setattr(kokoro, "_SENTENCE_S", 0)
+    behind = asyncio.create_task(heard(mouth, "good"))               # 100 s of its own, and more for what is still made
+    while len(mouth.asked) < 2:
+        await asyncio.sleep(0)
+    later.append(300)
+    await asyncio.sleep(0.01)
+    mouth.go()
+    assert await behind == (7,) and sum(line.startswith("start") for line in mouth.log()) == 1
 
 
 def test_it_is_used_only_when_it_is_here_and_for_its_language(monkeypatch, tmp_path):

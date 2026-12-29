@@ -1,7 +1,6 @@
 """Google's voice: one more try of a sentence whose connection closed before anything of the answer came, and what is counted."""
 import asyncio
 import json
-import time
 
 import httpx
 import pytest
@@ -77,23 +76,26 @@ async def test_every_other_fault_is_the_failure_and_counted_as_what_it_was(phone
 
 @pytest.mark.parametrize("second", ["never begins", "hangs"])
 async def test_the_second_try_has_only_what_is_left_of_the_first_ones_time(phone, wdb, at_google, monkeypatch, second):  # noqa: F811
-    monkeypatch.setattr(calls, "_SILENT_S", 0.3)
+    monkeypatch.setattr(calls, "_SILENT_S", 300)
+    monkeypatch.setattr(calls, "_LONGEST_S", 3000)
+    loop, later = asyncio.get_running_loop(), 0
+    real = loop.time
+    monkeypatch.setattr(loop, "time", lambda: real() + later)        # the test moves the clock; no real time is waited
     await choose(wdb)
 
     async def answer(_request):
-        if len(at_google.asked) == 1:
-            await asyncio.sleep(0.2 if second == "hangs" else 5)
+        nonlocal later
+        if len(at_google.asked) == 1 and second == "hangs":
+            later += 200                                             # within its time
             raise RESET
-        await asyncio.sleep(5)
+        later += 200 if second == "hangs" else 400                   # more than is left, less than a time of its own
+        await asyncio.sleep(1)
+        return WHOLE                                                 # nobody waits for it any more
     at_google.answer = answer
-    began, over = time.monotonic(), []
-    real = phone.call._never_back
-    monkeypatch.setattr(phone.call, "_never_back", lambda: (over.append(time.monotonic() - began), real()))
     phone.turn()
     phone.text("一。")
-    for _ in range(3):
-        await phone.got()
-    assert len(at_google.asked) == (2 if second == "hangs" else 1) and 0.25 < over[0] < 0.45
+    assert await phone.got(2) == [(1, 1, label("voice_changed")), (1, 2, "一。")]
+    assert len(at_google.asked) == (2 if second == "hangs" else 1)
     assert await numbers(phone, wdb) == {"google_slow": 1, "voice_changed": 1}
 
 
