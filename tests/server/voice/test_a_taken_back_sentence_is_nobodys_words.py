@@ -139,6 +139,7 @@ DOES_NOT_ASK = {
     "orchestrator/memory.py add_message": "stores it",
     "services/memory_repository.py _his": GIVEN,
     "services/net_policy.py _read": GIVEN,
+    "services/opened_pages.py links": "only whether the phone is shown links under the reply",
     "services/phone_reads.py describe": SHOWS,
     "services/run_redact.py _erase_told": SAME,
     "services/skill_forge.py conversation_read_outside": "looks for the marks Arslan put in it",

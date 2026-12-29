@@ -1,5 +1,5 @@
-"""The web pages Arslan opened for a reply (`opened_pages`): `[{"url", "title"}, …]`, for the window alone. `"partial":
-true` on one says that the model was given only the beginning of its text.
+"""The web pages Arslan opened for a reply (`opened_pages`): `[{"url", "title"}, …]`, for the window; the phone is given
+the links as text (`links`). `"partial": true` on one says that the model was given only the beginning of its text.
 
 `web_extract` and `browser_open` note the page they got text from (`run_trace.note_page`), beside the call's result and
 never in it, so no model reads it. It is kept on the call's step (`RunStep.ref["page"]`) and nowhere else: compaction
@@ -15,15 +15,15 @@ from urllib.parse import unquote
 import httpx
 from sqlalchemy import func, select, update
 
-from arslan.companion.source_links import _SECRET
-from server.db.models import RunStep
+from arslan.companion.source_links import _SECRET, source_link_footer
+from server.db.models import Run, RunStep
 
 #: A reply's list holds the first so many. An address past the length is left out: cut, it would lead somewhere else.
 MOST, LONGEST_URL, LONGEST_TITLE = 50, 2048, 200
 
-#: A field of a query, also of an address inside it, and the names that keep an address off the list: the footer's, these as
-#: a whole name or a word of one (`user_pass`, `sessionId`), and some written as one word. Stricter than the footer, since
-#: the list is kept longer than a run's details.
+#: A field of a query, also of an address inside it, and the names that keep an address off the list: `source_links`' own,
+#: these as a whole name or a word of one (`user_pass`, `sessionId`), and some written as one word. Stricter than those
+#: alone, since the list is kept longer than a run's details.
 _FIELD = re.compile(r"(?:^|[?&;#])([^?&;#=]*)=")
 _NAMES = re.compile(rf"{_SECRET.pattern}|(?<![a-z0-9])(?:pass|passwd|pwd|passcode|pin|otp|sig|sign|auth|key|code|session|sid|jwt"
                     r"|ticket|nonce|state)(?![a-z0-9])|sess(?:ion)?id|passphrase|(?:auth|access|private)(?:key|code)", re.I)
@@ -100,6 +100,19 @@ async def of_runs(db, run_ids: list[int]) -> dict[int, list[dict]]:
             RunStep.run_id.in_(run_ids), _HAS_PAGE).order_by(RunStep.run_id, RunStep.seq)):
         found.setdefault(run_id, []).append(one)
     return {run_id: once(pages) for run_id, pages in found.items()}
+
+
+async def links(db, pages: dict[int, list[dict]]) -> dict[int, str]:
+    """What stands under the replies of these runs on the phone, given each run's pages: the same text as a turn ends and
+    from then on. What the user gave is the run's `user_message`: their message whole, or a schedule's prompt."""
+    if not pages:
+        return {}
+    from server.orchestrator.arslan import typed_text
+    from server.services.ocr_fallback import current_ui_language
+    from server.services.task_context import precise_text_request
+    language = await current_ui_language()
+    return {run_id: source_link_footer(asked, pages[run_id], language=language) for run_id, asked in await db.execute(
+        select(Run.id, Run.user_message).where(Run.id.in_(list(pages)))) if not precise_text_request(typed_text(asked))}
 
 
 async def forget(db, run_ids) -> None:

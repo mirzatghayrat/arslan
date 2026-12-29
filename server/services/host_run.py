@@ -113,7 +113,9 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
         if event.get("type") == "stream_end":
             summary_id = event.get("message_id")
             # As a reload has it (`reply_extras`): a stored reply alone, and none once its run's details were erased.
-            if type(summary_id) is int and not run_redact.erased_going(recorder.run_id) and (pages := opened_pages.live()):
+            if run_redact.erased_going(recorder.run_id):
+                event.pop("links_text", None)
+            elif type(summary_id) is int and (pages := opened_pages.live()):
                 event["opened_pages"] = pages
         if event.get("type") == "error":
             error = event.get("message") or "host execution failed"

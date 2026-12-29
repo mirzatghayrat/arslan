@@ -290,6 +290,10 @@ Settled here (open in the proposal):
   several apps (`decide_many`) joins their ids; several apps in one card arrive in `target` separated by ", ".
 - History ids are the Mac's stored message ids, and the final `chat.event` of a turn uses the same id,
   so the phone can merge the two. Arslan's replies list their run's files as `attachments`.
+- The `text` of a turn's reply ends with links to the web pages read for it that the user didn't give, at most 12,
+  under a line in the app's language. The Mac's window has them apart from the text, so its backend adds them for the
+  phone alone: to a stored reply as the history is read, to a live one in `stream_end`'s `links_text`, which the
+  Bridge puts after the reply it streamed. Both give the same `text`.
 - Files are a run's artifacts (immutable snapshots, so a reference never goes stale; id =
   the artifact's filename). When a turn ends, the Mac offers its files as `file.offer` without an
   asset; `file.get` answers with a new `file.offer` carrying the encrypted asset (§4.6), sent only

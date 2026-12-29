@@ -475,17 +475,24 @@ async def test_over_the_budget_a_native_turn_goes_as_text_first(execution_db, mo
     assert "pier nine" in json.dumps(tight["history"])                 # the results still go, as text
 
 
-async def test_a_reply_with_the_host_footer_goes_as_text(execution_db, monkeypatch):
-    """The source footer (or the promise correction) is the host's, not in the model's reply: the turn is replayed as
-    text, so the next turns see the reply the user saw."""
-    from arslan.companion import source_links
-    monkeypatch.setattr(source_links, "source_link_footer", lambda *a, **k: "\n\nSources: ferry.test")
-    sent: list[dict] = []
-    await _claude_turn_one(monkeypatch, "t1b-footer", sent)
+@pytest.mark.parametrize("correction", [None, "Nothing is running."])
+async def test_a_reply_the_host_corrected_goes_as_text(execution_db, monkeypatch, correction):
+    """The promise correction is the host's, not in the model's reply: the turn is replayed as text, so the next turns
+    see the reply the user saw."""
+    from arslan.llm import param_heal
+    from server.orchestrator import promise_guard
+
+    async def correct(full, *, conversation_id):
+        return correction and {"correction": correction, "pattern": "made up", "corrected": False}
+    monkeypatch.setattr(promise_guard, "correct", correct)
+    param_heal.forget()
+    _claude(monkeypatch, [], [_end("I'll look it up.")])
+    await arslan.handle_user_message("t1b-corrected", "when is the first ferry?", lambda event: None)
     async with execution_db() as db:
-        row = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "t1b-footer",
+        row = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "t1b-corrected",
                                                             ArslanMessage.role == "arslan"))).scalars().one()
-    assert "Sources: ferry.test" in row.display_content and row.native_turn is None
+    assert (row.native_turn is None) == bool(correction)
+    assert row.content == "I'll look it up." + (f"\n\n{correction}" if correction else "")
 
 
 # ── max review of #1302: the receipt, outside content, erase at rest, credentials ──────────────────────────────────

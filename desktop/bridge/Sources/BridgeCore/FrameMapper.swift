@@ -97,7 +97,8 @@ public final class FrameMapper {
             let partialID = messageID
             if let stored = frame["message_id"] as? Int { messageID = String(stored); see(stored) }
             var event: [String: Any] = ["conversation_id": conversationID, "kind": "message", "message_id": messageID,
-                                        "text": reply, "final": true, "partial_id": partialID]
+                                        "text": reply + (frame["links_text"] as? String ?? ""),   // as the history has it
+                                        "final": true, "partial_id": partialID]
             if let run = frame["run_id"] as? Int { event["run_id"] = run }    // what the reply did, for review
             if let origin = turnOrigin { event["origin"] = origin }           // who asked (§5.7: who it rings)
             return [("chat.event", event)]
