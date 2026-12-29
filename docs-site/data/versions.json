@@ -2597,5 +2597,30 @@
       }
     ],
     "commit_count_no_merges_since_previous_tag": 68
+  },
+  {
+    "version": "v0.1.69",
+    "title": "慢活在后台继续、只运行一次的任务、项目里的文件、访问没人点名的网站前先问",
+    "date": "2026-12-29",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-12-29T05:39:51Z",
+    "published_at_shanghai": "2026-12-29T13:39:51+08:00",
+    "summary": "运行 30 秒仍未结束的命令转到后台继续，停止一个回合也会停掉它在后台启动的命令；任务可以只运行一次，单纯的提醒放进「提醒事项」；项目存放单个文件，Arslan 自己读取 PDF、Word、Excel 和 PowerPoint 文件；没人点名过的网站每个对话问一次；你让 Arslan 记住的内容立即生效；图标栏、每个对话自己的标签页，设置合为一页。数据库打开后旧版本无法再打开。",
+    "status": "published_stable",
+    "tagged_commit": "9f291cae1d06139cf90c81aa8ffe18df7e3e9fd1",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.69",
+        "published_at": "2026-12-29T05:39:51Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.68...v0.1.69"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 112
   }
 ]

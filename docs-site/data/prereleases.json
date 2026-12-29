@@ -229,5 +229,49 @@
     "draft_file": "docs/releases/v0.1.68-beta.2.md",
     "title": "A test release: deletes go to the Trash, an undo that says what it can't bring back, memory that keeps your words",
     "summary": "Public beta before 0.1.68, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.69-beta.1",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-25T11:19:45Z",
+    "published_at_shanghai": "2026-12-25T19:19:45+08:00",
+    "tagged_commit": "3750b120c7dab71af1bfacf1c360495b68ef334c",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.69-beta.1",
+    "draft_file": "docs/releases/v0.1.69-beta.1.md",
+    "title": "A test release: slow commands go to the background, \"network off\" holds more, a rail of icons",
+    "summary": "Public beta before 0.1.69, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.69-beta.2",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-26T16:10:28Z",
+    "published_at_shanghai": "2026-12-27T00:10:28+08:00",
+    "tagged_commit": "a5f9f4091452b864ac2a0caf2620777e692be62a",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.69-beta.2",
+    "draft_file": "docs/releases/v0.1.69-beta.2.md",
+    "title": "A test release: notes that listen, files in projects, and a question before an unknown site",
+    "summary": "Public beta before 0.1.69, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.69-beta.3",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-27T08:51:13Z",
+    "published_at_shanghai": "2026-12-27T16:51:13+08:00",
+    "tagged_commit": "5751ac98c57266a34258585f995e374569bdc501",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.69-beta.3",
+    "draft_file": "docs/releases/v0.1.69-beta.3.md",
+    "title": "A test release: tasks for one time, tidier Settings, and fewer cards for a push",
+    "summary": "Public beta before 0.1.69, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.69-beta.4",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-28T08:02:14Z",
+    "published_at_shanghai": "2026-12-28T16:02:14+08:00",
+    "tagged_commit": "372ad0c0da300f304746b179f495e8c182b4e6a3",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.69-beta.4",
+    "draft_file": "docs/releases/v0.1.69-beta.4.md",
+    "title": "A test release: a quieter window, reminders in the Reminders app, and what beta.3's test found",
+    "summary": "Public beta before 0.1.69, not marked as a prerelease on GitHub."
   }
 ]
