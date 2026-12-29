@@ -131,7 +131,6 @@ SAME = "looks for the same words again, whoever wrote them"
 DOES_NOT_ASK = {
     "api/desktop.py _under_commanders": SHOWS,
     "api/phone.py _phone_message": SHOWS,
-    "api/phone.py sub_trees": SHOWS,
     "orchestrator/arslan.py background_body": GIVEN,
     "orchestrator/arslan.py typed_text": GIVEN,
     "orchestrator/memory.py _natives": GIVEN,

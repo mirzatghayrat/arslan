@@ -1,8 +1,8 @@
 /**
  * FMT1 PR 3 (0.1.64): what only the real App shows, on a fake socket and a stubbed fetch. The live text reaches the chat once
  * per frame, and nothing renders the chat in between. A finished reply's footer keeps its props across those frames. A chat
- * following the bottom follows a model-error notice, or the way out of a failed model lands below the fold. A first reply gets
- * one title.
+ * following the bottom follows a model-error notice, or the way out of a failed model lands below the fold. The window
+ * asks no model for a title.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,8 +35,8 @@ let titles: string[];
 const realSocket = globalThis.WebSocket;
 
 const LISTS = /brain\/notes|brain\/proposals|collections|conversations|facts|runs|scheduled-tasks|spawns|settings\/(providers|search-providers)/;
-function reply(url: string, init?: RequestInit): unknown {
-  if (url.includes('/orchestrator/title')) { titles.push(JSON.parse(String(init?.body)).first_message); return { title: 'A title' }; }
+function reply(url: string): unknown {
+  if (/title/.test(url)) titles.push(url);
   if (/provider-configs\/\d+\/models/.test(url)) return { models: [] };
   if (url.endsWith('/extract')) return { text: '', chars: 0, truncated: false };
   if (url.includes('provider-configs')) return [{ id: 1, provider: 'a', model: 'one', label: 'A', is_primary: true }, { id: 2, provider: 'b', model: 'two', label: 'B', is_primary: false }];
@@ -75,8 +75,8 @@ beforeEach(async () => {
   sessionStorage.clear();
   useArslanStore.setState(initialArslanState(), true);
   globalThis.WebSocket = FakeSocket as never;
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
-    new Response(JSON.stringify(reply(String(input), init)), { status: 200, headers: { 'content-type': 'application/json' } }));
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+    new Response(JSON.stringify(reply(String(input))), { status: 200, headers: { 'content-type': 'application/json' } }));
   render(<App />);
   await waitFor(() => expect(sockets.some((s) => s.url.includes('/ws/arslan/'))).toBe(true));
   await settled();
@@ -215,19 +215,12 @@ describe('a model error', () => {
 });
 
 describe('the title', () => {
-  it('one once the first reply is in, from the first message only, and no more after it', async () => {
+  it('is the server\'s to give: the window sends no message out for one', async () => {
     ask('the first question');
-    await settled();
-    expect(titles).toEqual([]);
     await answer('The first reply.', 1);
-    await waitFor(() => expect(titles).toEqual(['the first question']));
-    // Still one exchange: a job's result, say, arrives before the user writes again.
-    act(() => useArslanStore.setState((s) => ({ items: [...s.items, { id: 3, kind: 'message', role: 'arslan', content: 'A job finished.' }] })));
-    await settled();
-    expect(titles).toEqual(['the first question']);
     ask('another question');
     await answer('The second reply.', 2);
     await settled();
-    expect(titles).toEqual(['the first question']);
+    expect(titles).toEqual([]);
   });
 });
