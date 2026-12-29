@@ -25,6 +25,8 @@ import type { RunProcessOut, RunCheckpoint, TurnUndone, PhoneCode, PhoneStatus,
   ScheduledTaskUpdateBody,
   SshAuditEntry,
   SshNode,
+  EarModel,
+  VoiceOptions,
 } from "./client.types";
 
 export type { CollectionOut };
@@ -192,6 +194,13 @@ export const api = {
   /** Generate/rotate the dedicated MCP-server token (localhost-gated). Returns it once. */
   generateMcpToken: () =>
     request<{ token: string }>("/settings/mcp-token/generate", { method: "POST" }),
+  /** The voices of a call that can be chosen (Settings). */
+  getVoiceOptions: () => request<VoiceOptions>("/voice/options"),
+  /** The second ear of a call: how it stands, his press, no longer wanted, and that a call has offered it. */
+  getEarModel: () => request<EarModel>("/voice/ear"),
+  downloadEarModel: () => request<EarModel>("/voice/ear", { method: "POST" }),
+  removeEarModel: () => request<EarModel>("/voice/ear", { method: "DELETE" }),
+  earModelOffered: () => request<EarModel>("/voice/ear/offered", { method: "POST" }),
   /** Arslan's SSH public key. Unlike the MCP token this is NOT show-once — a
    * public key exists to be read again every time another machine is set up. */
   getSshIdentity: () =>
@@ -328,7 +337,11 @@ export const api = {
   /** Manually redact one run's sensitive/bulky debug detail (system_prompt, injected_kb, ...). */
   redactRun: (id: number) => request<{ redacted: boolean; outputs: EraseOutputs }>(`/runs/${id}/redact`, { method: "POST" }),
   /** Cancel an in-flight run (S3-M1). 202 {ok} on cancel; 404 unknown; 409 already terminal. */
-  cancelRun: (id: number) => request<{ ok: boolean }>(`/runs/${id}/cancel`, { method: "POST" }),
+  /** `misheard` (a call's "Misheard, stop"): the number of the sentence that was never said. It is taken back, and the run it is
+   *  part of stops with what that started, nothing else of its conversation; 409 when none of it works. `dropped`: nothing had read
+   *  it yet, and nothing stops. */
+  cancelRun: (id: number, misheard?: number) => request<{ ok: boolean; dropped?: boolean }>(`/runs/${id}/cancel${misheard === undefined ? "" : "?only_own=1"}`,
+    { method: "POST", ...(misheard !== undefined && { body: JSON.stringify({ said: misheard }) }) }),
   /** Manually redact every run's sensitive/bulky debug detail. Returns the count touched. */
   redactAllRuns: () => request<{ redacted: number; outputs: EraseOutputs }>(`/runs/redact-all`, { method: "POST" }),
   listMcpServers: () =>

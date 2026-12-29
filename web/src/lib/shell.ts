@@ -84,6 +84,18 @@ export async function stopListening(): Promise<void> {
   await tauri()?.invoke("voice_stop");
 }
 
+/** A call (desktop/src-tauri/src/voice.rs): the shell's commands for it. Like hold to talk these reject when the shell refuses. */
+export async function tellCall(command: string, args?: Record<string, unknown>): Promise<void> {
+  const shell = tauri();
+  if (!shell) throw new Error("not in the desktop app");
+  await shell.invoke(command, args);
+}
+
+/** The lines of the call's helper, one JSON object each. */
+export function subscribeCall(cb: (line: string) => void): Promise<() => void> {
+  return listenShell("voice://conv", (payload) => { if (typeof payload === "string") cb(payload); });
+}
+
 /** The helper's lines, one JSON object each. Resolves to the unsubscribe once the shell has the subscription. */
 export function subscribeListening(cb: (line: string) => void): Promise<() => void> {
   return listenShell("voice://line", (payload) => { if (typeof payload === "string") cb(payload); });

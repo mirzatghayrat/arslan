@@ -95,9 +95,10 @@ export function toUiSettings(backend: BackendAppSettings): Omit<AppSettings, "th
     // Empty means "follow the interface language" — resolved at the call site,
     // not stored, so changing the UI language moves it too.
     voiceInputLocale: backend.voice_input_locale ?? "",
-    voiceMode: (["off", "push_to_talk", "conversation"].includes(backend.voice_mode ?? "")
-      ? backend.voice_mode : "push_to_talk") as AppSettings["voiceMode"],
+    voiceMode: backend.voice_mode === "off" ? "off" : "push_to_talk",
     voiceEndpointSilenceMs: clampEndpointSilenceMs(backend.voice_endpoint_silence_ms),
+    voiceGoogleConfigId: backend.voice_google_config_id ?? "",
+    voiceGoogleVoice: backend.voice_google_voice ?? "",
     toolTimeoutS: clampToolTimeoutS(backend.tool_timeout_s),
   routerConfigId: backend.router_config_id ?? "",
   visionConfigId: backend.vision_config_id ?? "",
@@ -152,6 +153,8 @@ const SETTINGS_WIRE: Record<string, { key: keyof BackendAppSettings; to?: (v: un
   voiceInputLocale: { key: "voice_input_locale", to: (v) => String(v) },
   voiceMode: { key: "voice_mode", to: (v) => String(v) },
   voiceEndpointSilenceMs: { key: "voice_endpoint_silence_ms", to: (v) => String(v) },
+  voiceGoogleConfigId: { key: "voice_google_config_id", to: (v) => String(v) },
+  voiceGoogleVoice: { key: "voice_google_voice", to: (v) => String(v) },
   toolTimeoutS: { key: "tool_timeout_s", to: (v) => String(v) },
   routerConfigId: { key: "router_config_id", to: (v) => (v as string) ?? "" },
   visionConfigId: { key: "vision_config_id", to: (v) => (v as string) ?? "" },

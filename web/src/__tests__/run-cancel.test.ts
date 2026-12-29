@@ -168,6 +168,13 @@ describe("api.cancelRun (S3-M1)", () => {
     const [url, opts] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(url).toContain("/runs/42/cancel");
     expect(opts.method).toBe("POST");
-    expect(result).toEqual({ ok: true });
+    expect([result, opts.body]).toEqual([{ ok: true }, undefined]);
+  });
+
+  it("names the sentence that was misheard by its number", async () => {
+    await api.cancelRun(42, 7);
+    const [url, opts] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(url).toMatch(/\/runs\/42\/cancel\?only_own=1$/);
+    expect([opts.method, JSON.parse(opts.body)]).toEqual(["POST", { said: 7 }]);
   });
 });

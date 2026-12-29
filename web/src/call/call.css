@@ -1,0 +1,72 @@
+/* A call (docs/specs/2026-12-23-voice.md, 6a). Always dark, in either theme: the element carries `dark` and a palette of
+   its own, so the cards that wait on it take the dark colours too. The selector is as strong as the theme's, or the theme
+   wins; `--color-…` are named again, since the theme works them out once, at the top of the page, in its own colours. */
+.dark[data-palette].call-window, .dark[data-palette].call-strip {
+  --background: #040506; --surface: #0a0b0e; --surface-raised: #14161a; --foreground: #f3f5f8; --muted-foreground: #949aa5;
+  --border: rgba(255, 255, 255, .14); --border-strong: rgba(255, 255, 255, .26);
+  --color-background: var(--background); --color-foreground: var(--foreground); --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground); --color-border: var(--border); --color-border-strong: var(--border-strong);
+  --color-primary: var(--primary); --color-info: var(--info); --color-danger: var(--danger); --color-fill: var(--fill);
+  background: var(--background); color: var(--foreground); color-scheme: dark; font-family: var(--font-sans); font-size: 14px;
+}
+.call-window { position: fixed; inset: 0; z-index: 120; display: flex; flex-direction: column; outline: none; animation: call-in 340ms ease-in both; }
+@keyframes call-in { from { opacity: 0 } }
+.call-drag { position: absolute; inset: 0 0 auto; height: 44px; z-index: 2; }
+.call-field { position: absolute; inset: 0; pointer-events: none; }
+.call-middle { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding: 56px 28px 20px; }
+.call-middle:has(.call-card, [data-waiting-card]) { justify-content: center; padding-bottom: 0; }
+.call-show { width: 100%; max-width: 680px; min-height: 0; overflow: auto; border-radius: 16px; }
+.call-middle:has(.call-card, [data-waiting-card]) .call-show { margin-bottom: 30px; }
+.call-cards { display: flex; flex-direction: column; gap: 8px; }
+.call-caption { width: 100%; max-width: 860px; min-height: 126px; flex: none; text-align: center; overflow-wrap: anywhere; }
+.call-his { min-height: 22px; line-height: 22px; color: var(--muted-foreground); }
+.call-big { font-size: 27px; line-height: 40px; letter-spacing: .01em; text-shadow: 0 0 28px rgba(4, 5, 6, .9); }
+.call-caption[data-mode="hear"] .call-big { font-size: 24px; line-height: 36px; }
+.call-caption[data-mode="work"] .call-big { font-size: 19px; line-height: 30px; }
+.call-middle:has(.call-card, [data-waiting-card]) .call-big { font-size: 20px; line-height: 31px; }
+.call-note { min-height: 20px; margin-top: 6px; line-height: 20px; font-size: 13px; color: var(--muted-foreground); }
+.call-dim { color: var(--muted-foreground); font-weight: 400; }
+.call-sentence, .call-step { display: inline-block; max-width: 100%; animation: call-words 700ms cubic-bezier(.2, .7, .2, 1); }
+@keyframes call-words { from { opacity: 0; filter: blur(6px) } }
+.call-foot { position: relative; z-index: 1; flex: none; width: 100%; max-width: 736px; margin: 0 auto; padding: 0 28px 22px; display: flex; align-items: center; gap: 10px; }
+.call-offer { position: relative; z-index: 1; flex: none; width: 100%; max-width: 736px; min-height: 36px; margin: 0 auto 16px; padding: 0 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; line-height: 21px; color: var(--muted-foreground); animation: call-offer 700ms cubic-bezier(.2, .7, .2, 1); }
+.call-offer b { font-weight: 500; }
+.call-offer b, .call-offer .call-button { color: var(--foreground); }
+.call-offer:has(+ .call-strip) { padding: 0 6px; margin-bottom: 10px; font-size: 14px; text-align: left; }
+@keyframes call-offer { from { opacity: 0; transform: translateY(8px); filter: blur(6px) } }
+.call-offer-close { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; }
+.call-offer-close:hover { background: var(--fill); color: var(--foreground); }
+.call-progress { width: 150px; height: 3px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.call-progress i { display: block; position: relative; height: 100%; border-radius: 2px; background: var(--foreground); overflow: hidden; transition: width 1s linear; }
+.call-progress i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--muted-foreground), transparent); animation: call-progress 1500ms linear infinite; }
+@keyframes call-progress { from { transform: translateX(-100%) } to { transform: translateX(100%) } }
+.call-mic { height: 36px; padding: 0 8px; border-radius: 11px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.call-mic:hover:not(:disabled) { background: rgba(255, 255, 255, .09); }
+.call-bars { display: inline-flex; gap: 2.5px; align-items: center; height: 16px; }
+.call-bars i { width: 2.5px; height: 3px; border-radius: 2px; background: currentColor; }
+.call-button { height: 36px; padding: 0 15px; border-radius: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; box-shadow: inset 0 0 0 1px var(--border-strong); }
+.call-button:hover { background: rgba(255, 255, 255, .09); }
+.call-button--main, .call-button--main:hover { background: var(--foreground); color: #040506; box-shadow: none; }
+.call-down { transform: rotate(135deg); }
+.call-link { margin-left: 8px; color: var(--foreground); border-bottom: 1px solid var(--border-strong); }
+.call-link:hover:not(:disabled) { border-color: var(--foreground); }
+.call-link:disabled { opacity: .5; }
+.call-card { padding: 18px; background: rgba(10, 11, 14, .78); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); animation: call-in 500ms; }
+.call-card header { display: flex; gap: 14px; margin-bottom: 13px; }
+.call-card header > div { flex: 1; }
+.call-card header > i { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: rgba(255, 255, 255, .1); }
+.call-card h4 { font-size: 15px; line-height: 21px; font-weight: 600; }
+.call-card .call-link { align-self: flex-start; }
+.call-text { max-height: 40vh; overflow: auto; }
+.call-strip { position: relative; border-radius: 20px; overflow: hidden; box-shadow: 0 24px 60px -28px rgba(0, 0, 0, .55); }
+.call-strip.call-strip--floating { position: fixed; z-index: 110; left: 50%; bottom: 20px; width: min(680px, calc(100vw - 32px)); transform: translateX(-50%); }
+.call-lens { position: relative; display: block; width: 100%; height: 96px; }
+.call-row { display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 0 10px 10px 20px; }
+.call-state { flex: 1; min-width: 0; font-size: 15px; line-height: 20px; height: 40px; display: flex; flex-direction: column; justify-content: center; }
+.call-state b { font-weight: 500; }
+.call-state b, .call-state span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-state span { font-size: 12.5px; }
+.call-ended { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; margin: 0 auto 10px; font-size: 13px; color: var(--foreground); }
+@media (prefers-reduced-motion: reduce) {
+  .call-window, .call-sentence, .call-step, .call-card, .call-offer, .call-progress i::after { animation: none; }
+}

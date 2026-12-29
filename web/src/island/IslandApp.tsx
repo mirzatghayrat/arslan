@@ -4,10 +4,11 @@ import {
   type Activity, type Feed, type PendingCard,
 } from './feed';
 import { allowKey, askKind, askLine, askWhy, heldNoteKey, knowsKind, mmss, secondsLeft } from './islandAsk';
+import { CallControls, CallMore, CallWord, callShape, useCallHere } from './call';
 import IslandMascot from './IslandMascot';
 import {
   applyFeed, bodyTop, countdown, dismiss, focused, handsKey, hitRect, hoverEnter, hoverLeave, initialState, interact, isSearchTool, mood, open,
-  setFocus, setFullscreen, setMainFocused, setPresence, shape, tick, waitingActivity,
+  setFocus, setFullscreen, setInCall, setMainFocused, setPresence, shape, tick, waitingActivity,
   type IslandState, type Mood, type StepLine,
 } from './islandMachine';
 import { initialGeometry, inShell, isGeometry, listenShell, openConversation, reportShape } from './islandShell';
@@ -18,7 +19,7 @@ import { AnswerGuardScope, useAnswerGuard, useAnswerGuardState, useAnswerHeld, u
 type Action =
   | { type: 'feed'; feed: Feed } | { type: 'enter' } | { type: 'leave' } | { type: 'move' } | { type: 'open' }
   | { type: 'dismiss' } | { type: 'presence'; away: boolean } | { type: 'mainFocus'; focused: boolean }
-  | { type: 'focus'; id: number } | { type: 'tick' } | { type: 'fullscreen'; on: boolean };
+  | { type: 'focus'; id: number } | { type: 'tick' } | { type: 'fullscreen'; on: boolean } | { type: 'call'; on: boolean };
 
 function reducer(s: IslandState, a: Action): IslandState {
   const now = Date.now();
@@ -34,6 +35,7 @@ function reducer(s: IslandState, a: Action): IslandState {
     case 'focus': return setFocus(s, a.id, now);
     case 'tick': return tick(s, now);
     case 'fullscreen': return setFullscreen(s, a.on, now);
+    case 'call': return setInCall(s, a.on);
   }
 }
 
@@ -64,6 +66,15 @@ export default function IslandApp() {
   // One gesture answers one card (0.1.61 §A4): what holds an answer for a moment after the card shown changes is kept here, above
   // the card, which is not on screen while nothing waits (kit/guard.ts).
   const guard = useAnswerGuardState();
+
+  // A call, while another app is in front: its own strip, in place of the small ones, and in the panel's head when a card is open.
+  // It does not open under the pointer: his click on "hang up" must find it where it was. The full-screen tab still does.
+  const call = useCallHere();
+  const inCall = !!call;
+  useEffect(() => { dispatch({ type: 'call', on: inCall }); }, [inCall]);
+  const strip = inCall && !s.mainFocused && s.mode !== 'expanded' && s.mode !== 'tab';
+  const stripRef = useRef(strip);
+  stripRef.current = strip;
 
   // Feed polling.
   useEffect(() => {
@@ -104,7 +115,9 @@ export default function IslandApp() {
     dispatch({ type: 'fullscreen', on: initialGeometry().fullscreen === true });
     // In the shell the window is never key, so the page gets no reliable hover
     // of its own: the shell's pointer poll says when the pointer arrives and leaves.
-    const offPointer = listenShell<{ inside: boolean }>('island-pointer', (p) => dispatch({ type: p?.inside ? 'enter' : 'leave' }));
+    const offPointer = listenShell<{ inside: boolean }>('island-pointer', (p) => {
+      if (!p?.inside || !stripRef.current) dispatch({ type: p?.inside ? 'enter' : 'leave' });
+    });
     const offAway = listenShell<{ away: boolean }>('island-presence', (p) => dispatch({ type: 'presence', away: !!p?.away }));
     const offFocus = listenShell<{ focused: boolean }>('island-main-focus', (p) => dispatch({ type: 'mainFocus', focused: !!p?.focused }));
     const onStorage = (e: StorageEvent) => { if (e.key === LANG_KEY) setLang(readLang()); };
@@ -115,12 +128,12 @@ export default function IslandApp() {
   }, []);
 
   // Tell the shell where the island is, so everything else clicks through.
-  const rect = hitRect(s, geo, window.innerWidth);
+  const sh = strip ? callShape(geo, call.onScreen) : shape(s, geo);
+  const rect = hitRect(s, geo, window.innerWidth, sh);
   const rectKey = `${rect.x},${rect.y},${rect.w},${rect.h}`;
   useEffect(() => { reportShape(rect); }, [rectKey]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Shrinking uses the quicker closing curve.
-  const sh = shape(s, geo);
   const prevArea = useRef(sh.w * sh.h);
   const closing = sh.w * sh.h < prevArea.current;
   useEffect(() => { prevArea.current = sh.w * sh.h; });
@@ -129,7 +142,8 @@ export default function IslandApp() {
 
   if (!s.enabled) return null;
   const m = mood(s);
-  const domHover = !inShell();   // a plain browser (dev) has real hover events
+  const domHover = !inShell() && !strip;   // a plain browser (dev) has real hover events
+  const about = { lang, working: s.active.some((a) => a.kind === 'turn'), waiting: s.awaiting > 0 };
   const style = {
     '--w': `${sh.w}px`, '--h': `${sh.h}px`, '--r': `${sh.r}px`, '--cd': cd, '--body-top': `${bodyTop(geo)}px`,
   } as CSSProperties;
@@ -137,11 +151,19 @@ export default function IslandApp() {
   return (
     <AnswerGuardScope value={guard}>
       {!inShell() && <DevBackdrop />}
-      <div className={`island${geo.notch ? '' : ' flat'}${closing ? ' closing' : ''}`} data-mode={s.mode} style={style}
+      <div className={`island${geo.notch ? '' : ' flat'}${closing ? ' closing' : ''}`} data-mode={strip ? 'call' : s.mode} style={style}
         role="region" aria-label={t(lang, 'region')}
         onMouseEnter={domHover ? () => dispatch({ type: 'enter' }) : undefined}
         onMouseLeave={domHover ? () => dispatch({ type: 'leave' }) : undefined}
         onMouseMove={() => dispatch({ type: 'move' })}>
+        {strip && <div className="call-strip" data-testid="island-call">
+          <div className="call-row">
+            <button type="button" className="call-left" onClick={() => openConversation(null)} aria-label={t(lang, 'openArslan')}>
+              <IslandMascot mood={m} size={22} small /><CallWord call={call} {...about} /></button>
+            <CallControls call={call} lang={lang} />
+          </div>
+          {call.onScreen && <CallMore lang={lang} />}
+        </div>}
         <button type="button" className="slot-left" onClick={() => dispatch({ type: 'open' })} aria-label={t(lang, 'openArslan')}>
           <IslandMascot mood={m} size={geo.notch ? 22 : 16} small paused={s.mode === 'hidden' && geo.notch} />
         </button>
@@ -150,9 +172,11 @@ export default function IslandApp() {
         <div className="expanded" aria-hidden={s.mode !== 'expanded'}>
           <div className="ihead">
             <span className="count">
-              {(s.view === 'overview' || s.view === 'empty') && (s.active.length ? t(lang, 'running', { n: s.active.length }) : t(lang, 'idle'))}
+              {call && s.mode === 'expanded' ? <CallWord call={call} {...about} />
+                : (s.view === 'overview' || s.view === 'empty') && (s.active.length ? t(lang, 'running', { n: s.active.length }) : t(lang, 'idle'))}
               {(s.view === 'overview' || s.view === 'empty') && s.learned > 0 && <span className="learned" data-testid="island-learned"> · {t(lang, 'learned', { n: s.learned })}</span>}
             </span>
+            {call && s.mode === 'expanded' && <CallControls call={call} lang={lang} />}
             <button type="button" className="x" onClick={() => dispatch({ type: 'dismiss' })} aria-label={t(lang, 'close')}>
               <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
             </button>

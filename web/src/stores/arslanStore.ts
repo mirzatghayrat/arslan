@@ -3,7 +3,6 @@ import { request } from "../api/client";
 import { announceProactiveChange } from "../api/proactive";
 import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
-import { createSpeaker } from "../lib/speech";
 import { soleRunningStepKey, stepAtKey, turnsIn, useCardRecords, type CardOutcome } from "./cardRecords";
 import type { ActionKind, ArslanServerMessage, BackgroundEnd, UnfinishedCommand, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, PastedPicture, ProcessSummary, SandboxCardItem, ScheduleParts, StoredArtifact, ToolStep, TrashItem } from "../api/client.types";
 import type { AttachedFile, MessageAttachment } from "../types";
@@ -42,7 +41,7 @@ export type CardApply = { busy: boolean; error?: string;
 /** A message this window sent, by the id it went out with (`user_message.client_id`). */
 type Sent = { id: string; text: string };
 
-interface ArslanState {
+export interface ArslanState {
   items: ArslanThreadItem[];
   /** #1266 (audit P2 on #1270): the server said mid-turn that undo is off (or back) for this conversation; `n` is new
    *  each time, so the mode strip shows it before the change it was learnt for (`usePermissionMode`). */
@@ -73,9 +72,6 @@ interface ArslanState {
   // 0.1.42 background jobs in this conversation, keyed by job id. Each has a
   // `kind: "job"` item in `items` marking where its live card sits.
   jobs: Record<string, JobCard>;
-  // The latest job that finished or began waiting on a card — the chat view turns
-  // it into one spoken line while voice conversation is on. `seq` makes repeats distinct.
-  jobNotice: { seq: number; jobId: string; kind: "finished" | "needs_approval"; outcome: JobOutcome | null; goal: string } | null;
   // P3c: Arslan asks to enrol a machine. The card WRITES NOTHING over the socket —
   // its button calls the REST endpoint, which is what makes enrolment a human act.
   // 0.1.55: receivedAt drives the asking card's countdown; 0.1.61: a card waits 30 minutes, and counts down
@@ -127,9 +123,6 @@ interface ArslanState {
   unfinishedCommands: Record<number, UnfinishedCommand[]>;
   taskState: import("../api/tasks").TaskFrame | null;
   taskSequences: Record<string, number>;
-  // The Web Speech speaker owes the engine at least one utterance end. Conversation
-  // mode mutes the microphone while this is true.
-  speaking: boolean;
 
   setThinking: (v: boolean) => void;
   addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) => void;
@@ -141,10 +134,6 @@ interface ArslanState {
   /** SBX settings: how the sandbox card `cardId` stands in this window (trusted, put away). */
   setSandboxCardState: (cardId: string, state: SandboxCardItem["state"]) => void;
   clearPendingCommand: (callId: string) => void;
-  setVoice: (v: { enabled: boolean; lang: string }) => void;
-  /** Say one line aloud (a background job finished, or is waiting on a card).
-   *  Never interrupts a reply being read; the line is dropped instead. */
-  speakLine: (text: string, lang: string) => void;
   clearPendingEnrollNode: (callId: string) => void;
   clearPendingWorkspaceWrite: (callId: string) => void;
   clearPendingSchedule: (callId: string) => void;
@@ -188,24 +177,6 @@ const nextClientId = () => clientSeq--;
 // Data-only initial state. Actions are attached separately and merged in so a
 // `setState(initialArslanState(), true)` full-replace (used by tests) keeps the
 // action methods intact.
-// Voice output (V1). A single module-level speaker: the reply streams, and we
-// speak it sentence by sentence. Module-level rather than store state because a
-// speech synthesizer is a singleton device, not serializable UI state.
-let _speaker: ReturnType<typeof createSpeaker> | null = null;
-let _voiceEnabled = false;
-let _voiceLang = "en-US";
-
-function _voiceStart() {
-  if (_speaker) _speaker.cancel();
-  _speaker = _voiceEnabled
-    ? createSpeaker(_voiceLang, { onActive: (a) => useArslanStore.setState({ speaking: a }) })
-    : null;
-}
-function _voiceFeed(text: string) { _speaker?.feed(text); }
-function _voiceEnd() { _speaker?.end(); }
-function _voiceStop() { _speaker?.cancel(); _speaker = null; }
-
-
 /** 0.1.61 §A4: what a card from the permission layer adds to a pending card. */
 type CardV2 = { options?: string[]; alwaysLabel?: string; title?: string; permKind?: string; why?: string; expiresAt?: number;
                 subSession?: boolean; preselect?: "conversation"; serverName?: string; stillAsks?: string; runsCode?: boolean;
@@ -367,14 +338,6 @@ function _beginReplay(get: GetState, set: SetState) {
   }).catch(fail);
 }
 
-// A background job's card is waiting: which job is not in the frame, so the
-// notice names the running one when there is exactly one.
-function _approvalNotice(state: { jobs: Record<string, JobCard>; jobNotice: { seq: number } | null }) {
-  const running = Object.values(state.jobs).filter((j) => j.phase !== "finished" && j.goalState?.status !== "not_started");
-  return { jobNotice: { seq: (state.jobNotice?.seq ?? 0) + 1, jobId: running.length === 1 ? running[0].jobId : "",
-                        kind: "needs_approval" as const, outcome: null, goal: running.length === 1 ? running[0].goal : "" } };
-}
-
 const JOB_TOOLS = new Set(["start_background_work", "background_status", "stop_background_work"]);
 
 let _undoOffPushes = 0;
@@ -397,7 +360,6 @@ function initialData() {
     activitySteps: [] as ToolStep[],
     pendingCommands: [] as PendingCommand[],
     jobs: {} as Record<string, JobCard>,
-    jobNotice: null as { seq: number; jobId: string; kind: "finished" | "needs_approval"; outcome: JobOutcome | null; goal: string } | null,
     pendingEnrollNodes: [] as PendingEnrollNode[],
     pendingWorkspaceWrites: [] as PendingWorkspaceWrite[],
     pendingCapabilities: [] as PendingCapability[],
@@ -419,7 +381,6 @@ function initialData() {
     unfinishedCommands: {} as Record<number, UnfinishedCommand[]>,
     taskState: null as import("../api/tasks").TaskFrame | null,
     taskSequences: {} as Record<string, number>,
-    speaking: false,
   };
 }
 
@@ -473,16 +434,6 @@ function makeActions(set: SetState, get: GetState) {
           it.sandboxCard?.cardId === cardId ? { ...it, sandboxCard: { ...it.sandboxCard, state } } : it),
       }),
     clearPendingCommand: (callId: string) => set({ pendingCommands: get().pendingCommands.filter((c) => c.callId !== callId) }),
-    setVoice: ({ enabled, lang }) => {
-      _voiceEnabled = enabled;
-      _voiceLang = lang;
-      if (!enabled) _voiceStop();     // turning it off mid-reply stops at once
-    },
-    speakLine: (text, lang) => {
-      if (!text || get().speaking || get().streaming) return;
-      const speaker = createSpeaker(lang, { onActive: (a) => useArslanStore.setState({ speaking: a }) });
-      void speaker.feed(text).then(() => speaker.end());
-    },
     clearPendingEnrollNode: (callId: string) => set({ pendingEnrollNodes: get().pendingEnrollNodes.filter((c) => c.callId !== callId), ..._dropApply(get(), [callId]) }),
     clearPendingWorkspaceWrite: (callId: string) => set({ pendingWorkspaceWrites: get().pendingWorkspaceWrites.filter((c) => c.callId !== callId) }),
     clearPendingSchedule: (callId: string) => set({ pendingSchedules: get().pendingSchedules.filter((c) => c.callId !== callId) }),
@@ -521,7 +472,7 @@ function makeActions(set: SetState, get: GetState) {
     // Clear all conversation state so the incoming `history` frame for the new
     // conversation_id repopulates from scratch with no stale carry-over.
     resetForNewConversation: () => {
-      _voiceStop(); _stopReplay();
+      _stopReplay();
       // The cards on screen leave with the conversation (a replay brings back what still waits): none of them waits at a step now.
       const s = get();
       useCardRecords.getState().gone(CARD_LISTS.flatMap((k) => s[k].map((c) => c.callId)));
@@ -630,7 +581,6 @@ function makeActions(set: SetState, get: GetState) {
           // follows it (run_in_progress + its journal). A live stream left over from before the
           // socket dropped — a replay cut by a second drop — used to survive here as a frozen
           // half copy of the answer plus a "working" row whose timer never stopped.
-          if (state.streaming) _voiceStop();
           set({
             items, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null, unfinishedCommands: {},
             streaming: false, streamingText: "", streamingDrafts: [], thinking: waits, workStartedAt: null,
@@ -662,10 +612,6 @@ function makeActions(set: SetState, get: GetState) {
           });
           break;
         }
-        case "job_spoken":
-          set({ jobNotice: { seq: (state.jobNotice?.seq ?? 0) + 1, jobId: frame.job_id,
-                             kind: "finished", outcome: frame.outcome, goal: frame.goal } });
-          break;
         case "goal_drafting":
           set({ goalDrafting: { runId: frame.run_id ?? null }, thinking: true,
                 workStartedAt: state.workStartedAt ?? at, activeRunId: frame.run_id ?? state.activeRunId });
@@ -686,7 +632,6 @@ function makeActions(set: SetState, get: GetState) {
           });
           break;
         case "stream_start":
-          if (frame.temporary) _voiceStop(); else _voiceStart();
           set({
             pending: false,
             streaming: true,
@@ -703,7 +648,6 @@ function makeActions(set: SetState, get: GetState) {
           if (!state.streaming) break;
           // First real content arrived — clear thinking so the indicator hands
           // off seamlessly to the streaming bubble (no blank gap).
-          _voiceFeed(frame.content);
           set({ thinking: false, streamingText: state.streamingText + frame.content });
           break;
         case "stream_restart": {
@@ -726,7 +670,6 @@ function makeActions(set: SetState, get: GetState) {
         case "stream_end": {
           if (state.inserted) set({ inserted: false });     // K9b: the turn it was added to has ended
           if (!state.streaming) break;
-          _voiceEnd();
           // A stream can end without persisting a message: the server sends
           // message_id: null and no reply text. With nothing to show, just reset
           // the streaming state — appending an item would create a ghost entry
@@ -1003,8 +946,7 @@ function makeActions(set: SetState, get: GetState) {
                                   network: frame.network === true,
                                   unsandboxed: frame.unsandboxed === true,
                                   ..._cardV2(frame),
-                                  ..._arrived(at) }),
-               ...(frame.background ? _approvalNotice(state) : {}) });
+                                  ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
         case "propose_enroll_node":
@@ -1020,8 +962,7 @@ function makeActions(set: SetState, get: GetState) {
         case "propose_schedule":
           set({ pendingSchedules: _added(state.pendingSchedules, { callId: frame.call_id, name: frame.name,
                                    when: frame.when, schedule: frame.schedule, prompt: frame.prompt, background: frame.background === true, ..._cardV2(frame),
-                                   ..._arrived(at) }),
-               ...(frame.background ? _approvalNotice(state) : {}) });
+                                   ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
         case "propose_capability": {
@@ -1040,8 +981,7 @@ function makeActions(set: SetState, get: GetState) {
           break;
         case "propose_action":
           set({ pendingActions: _added(state.pendingActions, { callId: frame.call_id, kind: frame.kind, target: frame.target, detail: frame.detail,
-                                 background: frame.background === true, ..._cardV2(frame), ..._arrived(at) }),
-                ..._approvalNotice(state) });
+                                 background: frame.background === true, ..._cardV2(frame), ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
         case "card_resolved": {
@@ -1061,8 +1001,7 @@ function makeActions(set: SetState, get: GetState) {
             callId: frame.call_id, workspace: frame.workspace,
             action: frame.action, path: frame.path, background: frame.background === true,
             ...(frame.no_undo === true ? { noUndo: true } : {}), ..._cardV2(frame),
-            ..._arrived(at) }),
-               ...(frame.background ? _approvalNotice(state) : {}) });
+            ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
         case "error":
@@ -1091,7 +1030,7 @@ function makeActions(set: SetState, get: GetState) {
         case "dequeued":
           // K9b: added to the turn that is running — that turn goes on, timer and all.
           if (frame.inserted) {
-            set({ queued: false, inserted: true });
+            set({ queued: false, inserted: true, pending: false });     // no `stream_start` of its own will say so
             break;
           }
           set({ queued: false, thinking: true, workStartedAt: Date.now(), lastStepAt: Date.now() });

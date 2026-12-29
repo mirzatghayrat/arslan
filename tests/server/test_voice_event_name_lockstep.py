@@ -1,7 +1,7 @@
 """The two voice event names must survive the language boundary.
 
 `voice.rs` and `listen.rs` each declare the Tauri event their reader emits on;
-`useConversationMode.ts` and `lib/shell.ts` (for `PushToTalk.tsx`) each subscribe
+`lib/shell.ts` (for `call/store.ts` and `PushToTalk.tsx`) subscribes to both
 with a string literal. Nothing in Rust or TypeScript connects those two halves — a rename on
 one side compiles, passes every unit test, and ships a microphone that is armed
 and silent, because the webview is listening to a channel nobody writes to.
@@ -11,7 +11,7 @@ from the other in a test.
 
 Rust is the source here (its `const` is what `emit` actually uses) and the TS
 literals are asserted against it. The two names must also differ: one event for
-both readers would deliver push-to-talk's finals into conversation mode.
+both readers would deliver push-to-talk's finals into a call.
 """
 import re
 from pathlib import Path
@@ -25,7 +25,7 @@ _EVENT = re.compile(r'const EVENT: &str = "(voice://[a-z]+)"')
 
 # (rust module, the TS file that must listen on its event, how that file subscribes)
 PAIRS = [
-    ("voice.rs", "hooks/useConversationMode.ts", "event.listen('{}'"),
+    ("voice.rs", "lib/shell.ts", 'listenShell("{}"'),
     ("listen.rs", "lib/shell.ts", 'listenShell("{}"'),
 ]
 
@@ -44,12 +44,13 @@ def test_each_rust_event_is_the_one_its_webview_half_listens_on():
         assert subscribes.format(name) in ts, (
             f"{rust_file} emits on {name!r} but {ts_file} does not subscribe to it — "
             "the helper would run with nothing on the other end of the pipe")
-    # `lib/shell.ts` only offers the subscription: the button is what takes it.
+    # `lib/shell.ts` only offers the subscriptions: the button and the call are what take them.
     assert "subscribeListening(" in (WEB_SRC / "components/PushToTalk.tsx").read_text()
+    assert "subscribeCall(" in (WEB_SRC / "call/store.ts").read_text()
 
 
 def test_the_two_events_are_not_the_same_channel():
     names = [event_name(rust_file) for rust_file, *_ in PAIRS]
     assert len(set(names)) == len(names), (
         f"both readers emit on {names} — push-to-talk's lines would arrive in "
-        "conversation mode and vice versa")
+        "a call and vice versa")

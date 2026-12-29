@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { PendingAction } from "../../stores/arslanStore";
 import ActionApprovalCard from "../ActionApprovalCard";
-import { EXPIRE_GRACE_MS, expires } from "../AskSlot";
+import { EXPIRE_GRACE_MS, expires } from "../../lib/cardExpiry";
 import { PlacedCards } from "../cards/placement";
 import { useWorkbench, type SideEnd } from "../../stores/workbenchStore";
 import { AnswerGuardScope, Notice, scopeToSend, sentScope, windowGuard } from "../kit";

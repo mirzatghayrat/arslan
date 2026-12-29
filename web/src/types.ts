@@ -189,8 +189,8 @@ export interface UiRun {
   finalOutput?: string | null;
 }
 
-/** How the microphone is used: not at all, held, or always listening. */
-export type VoiceMode = 'off' | 'push_to_talk' | 'conversation';
+/** The sound button at the message box: none, or one that calls on a click and dictates while held. */
+export type VoiceMode = 'off' | 'push_to_talk';
 
 export interface AppSettings {
   searchProvider: string;
@@ -227,10 +227,13 @@ export interface AppSettings {
   /** L7: `/goal` and "Keep going until met"; default off. */
   goalMode?: boolean;
   voiceInputLocale: string;
-  /** How the microphone is used: not at all, held, or always listening. */
+  /** The sound button at the message box: none, or one that calls on a click and dictates while held. */
   voiceMode: VoiceMode;
-  /** Conversation mode: silence (ms) after speech that ends a sentence. */
+  /** A call: silence (ms) after speech that ends a sentence. */
   voiceEndpointSilenceMs: number;
+  /** A call's voice: the provider config whose key Google's voice uses; "" (default) is this Mac's own voice. */
+  voiceGoogleConfigId?: string;
+  voiceGoogleVoice?: string;
   /** v0.1.66 (7): seconds a tool may run when it declares no limit of its own (10-120, default 20). */
   toolTimeoutS?: number;
   /** Per-task model slots. Empty or absent = unset, and that task keeps the exact

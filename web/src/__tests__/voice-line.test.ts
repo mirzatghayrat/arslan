@@ -1,5 +1,5 @@
 /**
- * One parser for both helpers. Conversation mode adds three line kinds the
+ * One parser for both helpers. A call adds three line kinds the
  * hold-to-talk helper never sends; the shape check must still reject JSON
  * that is not ours.
  */

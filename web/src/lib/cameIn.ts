@@ -4,6 +4,7 @@
  * - "mixed": his words around text that came in otherwise, with the places of that text;
  * - "pasted": some was pasted or dropped, and none of his words is left or it isn't clear which are his;
  * - none: not known.
+ * `sentence`: the number of what he said on a call (`call/machine.ts`).
  *
  * Only a way proven to be his keyboard counts as typed (tried in Safari on 2026-12-24: keys, a Chinese input method, an
  * emoji it offers). What may hold words he did not write and wasn't tried counts as not his: a drop, letters that come
@@ -18,7 +19,7 @@
  * (a quote, a path, a suggestion, a draft) fire no input event: the text is then not what the last event left. A
  * composer emptied, or all replaced, starts afresh. RAM only, by the draft key.
  */
-export type CameIn = { came_in: 'typed' | 'spoken' | 'pasted' | 'mixed'; pasted_at?: number[][] };
+export type CameIn = { came_in: 'typed' | 'spoken' | 'pasted' | 'mixed'; pasted_at?: number[][]; sentence?: number };
 
 /** `last`: as it was before the newest piece. */
 type Held = { text: string; spoken: boolean; pieces: { text: string; pasted: boolean }[]; last?: Held };

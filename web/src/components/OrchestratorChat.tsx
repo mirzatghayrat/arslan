@@ -54,8 +54,9 @@ import NoModelHint from './NoModelHint';
 import { readFirstTasks, clearFirstTasks, FIRST_TASKS_EVENT, type FirstTasks } from '../lib/firstRun';
 import RunReplay from './RunReplay';
 import PushToTalk from './PushToTalk';
-import ConversationToggle from './ConversationToggle';
-import { useConversationMode } from '../hooks/useConversationMode';
+import CallEnded from '../call/CallEnded';
+import { CallStrip, CallWindow } from '../call/CallWindow';
+import { useCall } from '../call/store';
 import { useFollowEnd } from '../hooks/useFollowEnd';
 import { preferredVoiceLocale } from '../lib/speech';
 import PastedPictures, { pastedPictures } from './PastedPictures';
@@ -185,6 +186,7 @@ export default function OrchestratorChat({
   const sendMessage: OrchestratorChatProps['onSendMessage'] = onSendMessage
     ? (text, attached, opts) => {
         rememberSend(conversationId ?? 'main', text, attached, opts?.cameIn);
+        useCall.getState().forget();                              // he goes on by typing: the line about the call has done its work
         // SIDE-2 follow-up: a send holding a quote brought back from a side chat names it (PR 952's from_side_chat).
         const fromSideChat = takeBroughtBack(conversationId ?? 'main', text);
         if (fromSideChat) opts = { ...opts, fromSideChat };
@@ -199,59 +201,20 @@ export default function OrchestratorChat({
   // voice Chinese sentences.
   const voiceLocale = preferredVoiceLocale(settings?.voice_input_locale, settings?.language);
   const [voiceError, setVoiceError] = useState<string | null>(null);
-  // Which microphone control the composer shows. The setting is the user's
-  // choice; the toggle below is per session — an app must not start
-  // listening because a setting was flipped last week.
-  const voiceMode = settings?.voice_mode === 'off' || settings?.voice_mode === 'conversation' ? settings.voice_mode : 'push_to_talk';
-  const [conversationOn, setConversationOn] = useState(false);
-  const conversation = useConversationMode({
-    enabled: voiceMode === 'conversation' && conversationOn,
-    locale: voiceLocale,
-    silenceMs: clampEndpointSilenceMs(settings?.voice_endpoint_silence_ms),
-    onFinal: (text) => { setVoiceError(null); sendMessage?.(text, undefined, { cameIn: { came_in: 'spoken' } }); },
-    onError: (msg) => { setVoiceError(msg); setConversationOn(false); },
-    // The helper is gone (it exited, or the shell lost it). The toggle is ours,
-    // so put it back — a lit button over a dead session takes two presses to
-    // restart, and the first one looks like it did nothing.
-    onEnded: () => setConversationOn(false),
-  });
-  // 0.1.48: replies are spoken while a voice conversation is running, and only
-  // then — the separate "read replies aloud" switch is gone. Talking to it is
-  // the request to be talked back to; typing is not.
-  const setVoice = useArslanStore((s) => s.setVoice);
-  React.useEffect(() => {
-    setVoice({ enabled: voiceMode === 'conversation' && conversationOn, lang: voiceLocale });
-  }, [voiceMode, conversationOn, voiceLocale, setVoice]);
-  // 0.1.42: with voice conversation on, a background job that finishes (or
-  // stops to ask for a confirmation) gets ONE spoken line. The confirmation
-  // itself is still a click in the window — speech never approves anything.
-  const jobNotice = useArslanStore((s) => s.jobNotice);
-  const speakLine = useArslanStore((s) => s.speakLine);
-  const spokenSeq = React.useRef(jobNotice?.seq ?? 0);
-  React.useEffect(() => {
-    if (!jobNotice || jobNotice.seq <= spokenSeq.current) return;
-    spokenSeq.current = jobNotice.seq;
-    if (!(voiceMode === 'conversation' && conversationOn)) return;
-    const goal = jobNotice.goal.length > 60 ? `${jobNotice.goal.slice(0, 60)}…` : jobNotice.goal;
-    speakLine(jobNotice.kind === 'needs_approval'
-      ? t('jobs.spokenApproval')
-      : t('jobs.spokenFinished', { goal, outcome: t(`jobs.outcome.${jobNotice.outcome ?? 'partial'}`) }), voiceLocale);
-  }, [jobNotice, voiceMode, conversationOn, speakLine, t, voiceLocale]);
-  const micControl = voiceMode === 'push_to_talk' ? (
+  // A call belongs to a conversation that is kept: a temporary one is not spoken (spec, section 4).
+  const strip = useCall((s) => s.place === 'chat' && s.call?.conversationId === (conversationId ?? 'main'));
+  const startCall = () => void useCall.getState().start({ conversationId: conversationId ?? 'main', locale: voiceLocale,
+    silenceMs: clampEndpointSilenceMs(settings?.voice_endpoint_silence_ms) });
+  const micControl = settings?.voice_mode === 'off' ? null : (
     <PushToTalk
       locale={voiceLocale}
       onPartial={(text) => { setVoiceError(null); noteSpoken(draftKey, text); setInputValue(text); }}
       onFinal={(text) => { noteSpoken(draftKey, text); setInputValue(text); }}
       onError={(msg) => setVoiceError(msg)}
+      {...(activeThread?.temporary ? { noCall: t('call.notTemporary') } : { onCall: startCall })}
     />
-  ) : voiceMode === 'conversation' ? (
-    <ConversationToggle
-      active={conversationOn}
-      phase={conversation.phase}
-      partial={conversation.partial}
-      onToggle={() => setConversationOn((v) => !v)}
-    />
-  ) : null;
+  );
+  const callEnded = <CallEnded conversationId={conversationId ?? 'main'} locale={voiceLocale} onAgain={startCall} />;
   // Real capability display names (key → name) for equipped-capability chips.
   // Client-side user display name for the greeting + own-message sender label.
   const displayName = useProfileStore((s) => s.displayName);
@@ -549,8 +512,10 @@ export default function OrchestratorChat({
               <div className="w-full max-w-xl text-left"><ModeStrip pm={permissionMode} /></div>
             )}
 
+            {callEnded}
+            {strip && <div className="w-full max-w-xl text-left"><CallStrip /></div>}
             {/* Luxurious prompt input box resembling Claude's container design */}
-            <div
+            {!strip && <div
               className={`relative w-full max-w-xl bg-surface border rounded-2xl p-4 flex flex-col space-y-3 shadow-2xl transition-all ${attach.dragActive ? 'border-foreground/45 border-dashed' : 'border-border-strong focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-ring/30'}`}
               {...attach.dndHandlers}
             >
@@ -608,7 +573,7 @@ export default function OrchestratorChat({
               {attach.dragActive && (
                 <div className="composer-drop-hint z-10">{t('attach.drop_hint')}</div>
               )}
-            </div>
+            </div>}
 
             {/* Quick action pill suggestions inspired by Claude suggestions */}
             <div className="w-full max-w-xl text-center space-y-2">
@@ -1026,7 +991,9 @@ export default function OrchestratorChat({
       {chatHistory.length > 0 && (
         <footer className={`py-4 border-t border-border bg-background/80 backdrop-blur shrink-0 z-10 select-none ${COLUMN}`}>
           <ModeStrip pm={permissionMode} />
-          <form onSubmit={handleSendMessage}>
+          {callEnded}
+          {strip && <CallStrip />}
+          {!strip && <form onSubmit={handleSendMessage}>
             <div
               className={`composer-box${attach.dragActive ? ' composer-box--drop' : ''}`}
               {...attach.dndHandlers}
@@ -1087,13 +1054,14 @@ export default function OrchestratorChat({
               {attach.dragActive && <div className="composer-drop-hint">{t('attach.drop_hint')}</div>}
             </div>
             {attach.error && <div className="attach-error mt-1.5" role="alert">{attach.error}</div>}
-          </form>
+          </form>}
         </footer>
       )}
     </div>
 
   </div>
 
+  <CallWindow />
   {replayRunId != null && (
     // 0.1.55: the kit Dialog (role=dialog, aria-modal, esc, focus kept inside).
     <Dialog open bare width={960} title={t('replay.title', { defaultValue: 'Run' })} testId="run-replay-dialog"

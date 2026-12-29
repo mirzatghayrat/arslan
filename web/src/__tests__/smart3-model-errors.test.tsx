@@ -14,11 +14,6 @@ vi.mock('react-i18next', () => ({
 const { conv } = vi.hoisted(() => ({ conv: { get: vi.fn(), set: vi.fn(), clear: vi.fn() } }));
 vi.mock('../api/conversationModel', () => ({ conversationModelApi: conv }));
 vi.mock('../api/client', async (orig) => ({ ...(await orig<object>()), fetchProviderModels: vi.fn(async () => ({ models: [] })) }));
-// The voice conversation's final transcript is a send of its own; holding onFinal lets a test speak one.
-const { voice } = vi.hoisted(() => ({ voice: { onFinal: undefined as undefined | ((text: string) => void) } }));
-vi.mock('../hooks/useConversationMode', () => ({
-  useConversationMode: (o: { onFinal: (text: string) => void }) => { voice.onFinal = o.onFinal; return { phase: 'idle', partial: '' }; },
-}));
 
 import OrchestratorChat from '../components/OrchestratorChat';
 import { useArslanStore } from '../stores/arslanStore';
@@ -122,9 +117,7 @@ describe('the error banner', () => {
     rememberSend('c-spoken', 'Older typed message', undefined);
     const { rerender } = render(<OrchestratorChat {...props} chatHistory={history} onSendMessage={onSendMessage}
       conversationId="c-spoken" providerConfigs={configs} />);
-    act(() => voice.onFinal?.('Newer spoken message'));
-    expect(onSendMessage).toHaveBeenCalledWith('Newer spoken message', undefined, { cameIn: { came_in: 'spoken' } });
-    onSendMessage.mockClear();
+    rememberSend('c-spoken', 'Newer spoken message', undefined, { came_in: 'spoken' });     // as a call does (call-window.test)
     const spoken: Message[] = [{ id: 'u9', sender: 'user', senderName: 'You', senderAvatar: '🙂', text: 'Newer spoken message', timestamp: '10:02' }];
     rerender(<OrchestratorChat {...props} chatHistory={spoken} onSendMessage={onSendMessage} conversationId="c-spoken" providerConfigs={configs} />);
     failed({ role: 'chat', provider: 'deepseek', model: 'deepseek-v4-flash' });

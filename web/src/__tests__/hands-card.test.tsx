@@ -35,11 +35,10 @@ describe("action approval card", () => {
     expect(screen.getByText("hands.title.browser_site:https://github.com")).toBeInTheDocument();
   });
 
-  it("the store holds a job's action card and raises the spoken notice", () => {
+  it("the store holds a job's action card", () => {
     useArslanStore.getState().handleFrame({ type: "propose_action", call_id: "a1", kind: "mac_shortcut",
       target: "Log water", detail: "Run the Shortcut", background: true });
     expect(useArslanStore.getState().pendingActions).toMatchObject([{ callId: "a1", kind: "mac_shortcut" }]);
-    expect(useArslanStore.getState().jobNotice).toMatchObject({ kind: "needs_approval" });
   });
 
   it("every grant line but the script's and the app's is its scope line with one stretch cut out and nothing added, in all six languages", () => {
