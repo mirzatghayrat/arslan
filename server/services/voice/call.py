@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import unicodedata
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
@@ -70,8 +71,8 @@ _LOCALES = {"Chinese": "zh-CN", "English": "en-US", "Japanese": "ja-JP", "Korean
 _NAMES = {locale: name for name, locale in _LOCALES.items()}
 _LANGUAGE_NOTE = ("This call is in {language}, from its beginning to its end: reply in {language}, as people really speak it, also "
                   "when a word or a text before you is in another language. A file or a message to someone else is in the language it needs.")
-#: The scripts, other than the Latin one, that the Mac's own voice of a language reads.
-_READS = {"zh": ("zh",), "ja": ("ja", "zh"), "ko": ("ko",)}
+#: The scripts, by their names in Unicode, that the Mac's own voice of a language reads beside the Latin one.
+_READS = {"zh": ("CJK", "IDEOGRAPHIC"), "ja": ("CJK", "IDEOGRAPHIC", "HIRAGANA", "KATAKANA"), "ko": ("HANGUL",)}
 _FOLDED = frozenset(table["stream_working_notes"] for table in runtime_messages.MESSAGES.values())
 
 
@@ -397,6 +398,8 @@ class Call:
                 words = {} if begun else {"text": said.text, "screen": said.screen}
                 begun = True
                 self.out.put_nowait({"c": "sound", "n": said.n, "s": s, "pcm": piece, "last": False, **words})
+            if begun and piece is None and said.screen:              # another voice than the Mac's has told him
+                self.unread = said.n
             if not begun and piece is None:                          # no sound at all, and no other voice for it
                 del self.numbered[said.n, s]
                 s -= 1
@@ -424,15 +427,14 @@ class Call:
 
     def _for_the_mac(self, said: _Said) -> _Said:
         """The Mac's voice of the call's language reads every sentence but one in a script it does not know, as Japanese in a
-        Chinese call: that one is on the screen, and once in a speech he is told so. No other voice is asked for it."""
-        if said.screen == "held":
-            self.unread = said.n                                     # the gate has told him
-            return said
-        script = _language(said.text)[:2]
-        if script not in ("zh", "ja", "ko") or script in _READS.get(self.lang[:2], ()):
+        Chinese call: that one is on the screen. He is told so once in a speech, whatever kept a sentence from being said and
+        whichever voice told him. No other voice is asked for it."""
+        if not said.screen and _reads(said.text, self.lang[:2]):
             return said
         told, self.unread = self.unread == said.n, said.n
-        return _Said(said.n, said.i, None if told else runtime_messages.render("voice_on_screen", self.lang[:2]), "" if told else "held")
+        if told:
+            return _Said(said.n, said.i)
+        return said if said.screen else _Said(said.n, said.i, runtime_messages.render("voice_on_screen", self.lang[:2]), "held")
 
     def _drop(self) -> None:
         """What is not handed over yet is dropped, and the speech at hand gets no more."""
@@ -563,9 +565,11 @@ def _drain(queue: asyncio.Queue) -> list:
     return [queue.get_nowait() for _ in range(queue.qsize())]
 
 
-def _language(text: str) -> str:
-    from server.orchestrator.arslan import reply_language
-    return _LOCALES.get(reply_language(text[:300]), "")       # it takes long over a long text
+def _reads(text: str, lang: str) -> bool:
+    """Whether the Mac's voice of `lang` reads this sentence: at most a third of its letters are in scripts it does not know.
+    A name stops no sentence. A third and not half: a Japanese sentence is often half Chinese characters."""
+    letters = [unicodedata.name(c, "") for c in unicodedata.normalize("NFKC", text) if c.isalpha()]
+    return 3 * sum(not name.startswith(("LATIN", *_READS.get(lang, ()))) for name in letters) <= len(letters)
 
 
 _call: Call | None = None                # there is one microphone, so there is one call

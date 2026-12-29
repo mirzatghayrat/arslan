@@ -212,6 +212,15 @@ async def test_when_it_fails_for_good_he_hears_so_and_the_rest_from_the_systems_
     assert f"'voice_{'slow' if faults == ['slow'] else 'fell'}': 1" in await kept(wdb)
 
 
+async def test_what_the_voice_that_failed_told_him_is_not_told_again(phone):
+    """It said that something is on the screen, then failed; the next thing for the screen is in the same speech."""
+    phone.call.mouth.faults = [None, None, "slow"]
+    phone.turn()
+    phone.text("Hello there. Zorblax has this. This one fails. 这句是中文。 That is all.")
+    phone.frame("stream_end")
+    assert await phone.got() == [(1, 1, "♪"), (1, 2, "♪"), (1, 3, CHANGED), (1, 4, "This one fails."), (1, 5, "That is all."), ("end", 1)]
+
+
 async def test_it_never_comes_back_after_the_change_not_even_with_a_sentence_it_had_made(phone):
     async def speak(text):
         if text.startswith("Hello"):

@@ -452,6 +452,12 @@ describe("the conversation's own page", () => {
     expect(document.getElementById("landing-message-input")).toHaveValue("half a thought");
     expect(screen.getByTestId("call-ended")).toHaveTextContent("call.ended.locked");
   });
+  it("starts it in the app's language when the stored one is none of ours", async () => {
+    useSettingsStore.setState({ settings: { language: "de", voice_input_locale: "en-US", call_language: "xx-XX", voice_mode: "push_to_talk" } as never });
+    mount();
+    fireEvent.click(screen.getByTestId("push-to-talk"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("voice_conversation_start", expect.objectContaining({ locale: "de-DE" })));
+  });
   it("a temporary conversation has no calls, and no button when he turned it off", () => {
     mount({ id: "c1", temporary: true });
     fireEvent.click(screen.getByTestId("push-to-talk"));

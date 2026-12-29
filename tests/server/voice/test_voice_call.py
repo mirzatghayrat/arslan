@@ -214,6 +214,54 @@ async def test_a_sentence_in_a_script_the_macs_voice_does_not_read_is_on_the_scr
     await hung_up(call)
 
 
+@pytest.mark.parametrize("lang,text", [
+    ("en-US", "I sent it to 王小明."), ("en-US", "The folder called 工作计划 is now in your Documents."), ("de-DE", "Der Ordner 工作计划 ist fertig."),
+    ("zh-CN", "作者是约翰・史密斯，去年写的。"), ("zh-CN", "附近有一家叫すき家的店，评分不错。"), ("fr-FR", "L’œuvre coûte 1 200 euros."), ("en-US", "12:30?"),
+    ("en-US", "ＲＥＡＤＭＥ is new."), ("ja-JP", "人々、色々。")])
+async def test_a_name_in_another_script_stops_no_sentence(wdb, lang, text):
+    call = await calls.begin(CHAT, "call-1", lang)
+    phone = Phone(call)
+    phone.turn()
+    phone.text(text)
+    assert await phone.got() == [(1, 1, text)]
+    await hung_up(call)
+
+
+@pytest.mark.parametrize("lang,text", [("en-US", "Она сказала привет и ушла."), ("zh-CN", "Она сказала привет и ушла."), ("en-US", "مرحبا بك في البيت."),
+                                       ("zh-CN", "中間報告書が完成しました。"), ("ko-KR", "全部完了。"), ("en-US", "工作计划 v23.")])
+async def test_a_sentence_mostly_in_another_script_is_on_the_screen_whatever_the_script(wdb, lang, text):
+    call = await calls.begin(CHAT, "call-1", lang)
+    phone = Phone(call)
+    phone.turn()
+    phone.text(text)
+    assert await phone.got() == [(1, 1, runtime_messages.render("voice_on_screen", lang[:2]))]
+    await hung_up(call)
+
+
+@pytest.mark.parametrize("lang", ["en-US", "zh-CN", "ja-JP", "es-ES", "de-DE", "fr-FR"])
+@pytest.mark.parametrize("outcome", ["done", "failed"])
+async def test_that_a_job_is_over_is_said_also_when_its_goal_is_only_on_the_screen(wdb, lang, outcome):
+    call = await calls.begin(CHAT, "call-1", lang)
+    phone = Phone(call)
+    phone.emit({"type": "job_spoken", "job_id": "j", "outcome": outcome, "goal": "Убрать папку загрузок"})
+    first, second, end = await phone.got()
+    line = runtime_messages.render("voice_job_done" if outcome == "done" else "voice_job_ended", lang[:2], goal="|")
+    assert first[2] == line.split("|")[0].strip() and second[2] == runtime_messages.render("voice_on_screen", lang[:2])
+    assert end == ("end", 1)
+    await hung_up(call)
+
+
+async def test_a_secret_after_a_sentence_he_was_told_of_is_not_told_again(wdb):
+    call = await calls.begin(CHAT, "call-1", "zh-CN")
+    phone = Phone(call)
+    phone.turn()
+    phone.text(f"これは日本語の文です。中间这句。\n\n{KEY}\n\n最后一句。")
+    phone.frame("stream_end")
+    said = [x[2] for x in await phone.got() if len(x) == 3]
+    assert said == [label("voice_on_screen"), "中间这句。", "最后一句。"]
+    await hung_up(call)
+
+
 async def test_after_a_secret_he_is_not_told_a_second_time_in_the_same_speech(wdb):
     call = await calls.begin(CHAT, "call-1", "en-US")
     phone = Phone(call)
@@ -830,7 +878,7 @@ async def test_a_jobs_line_that_waited_for_the_reply_is_said_after_a_stop(phone)
     assert await phone.got() == [(1, 1, "一。")]
     phone.stopped(1, 1, 1)
     phone.text("二。")
-    assert await phone.got() == [(2, 1, runtime_messages.render("voice_job_done", "zh", goal="整理发票")), ("end", 2)]
+    assert await phone.got() == [(2, 1, "后台的活做完了。"), (2, 2, "整理发票。"), ("end", 2)]
 
 
 async def test_a_temporary_turn_is_not_the_calls_turn(phone, monkeypatch):
@@ -854,7 +902,7 @@ async def test_a_finished_job_is_said_between_two_speeches(phone):
     phone.text("二。")
     phone.frame("stream_end")
     assert await phone.got() == [(1, 1, "一。"), (1, 2, "二。"), ("end", 1),
-                                 (2, 1, runtime_messages.render("voice_job_done", "zh", goal="整理发票")), ("end", 2)]
+                                 (2, 1, "后台的活做完了。"), (2, 2, "整理发票。"), ("end", 2)]
 
 
 async def test_a_jobs_goal_with_a_secret_is_not_said(phone):

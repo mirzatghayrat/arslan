@@ -3,7 +3,7 @@
 import { useTranslation } from 'react-i18next';
 
 import { LANGUAGE_OPTIONS, normalizeLanguage } from '../../lib/languages';
-import { VOICE_LOCALE_BY_CODE } from '../../lib/speech';
+import { callLocale, VOICE_LOCALE_BY_CODE } from '../../lib/speech';
 import { SettingRow } from './Row';
 
 export default function CallLanguage({ value, appLanguage, onChange }: { value: string; appLanguage: string; onChange: (locale: string) => void }) {
@@ -11,7 +11,7 @@ export default function CallLanguage({ value, appLanguage, onChange }: { value: 
   const app = LANGUAGE_OPTIONS.find((o) => o.code === normalizeLanguage(appLanguage));
   return (
     <SettingRow testId="call-language-setting" name={t('settings.labelCallLanguage')} short={t('settings.callLanguageDesc')} changed={value !== ''}>
-      <select data-testid="call-language" aria-label={t('settings.labelCallLanguage')} className="set-value" value={value}
+      <select data-testid="call-language" aria-label={t('settings.labelCallLanguage')} className="set-value" value={callLocale(value, appLanguage) === value ? value : ''}
         onChange={(e) => onChange(e.target.value)}>
         <option value="">{t('settings.callLanguageApp', { language: app?.label ?? '' })}</option>
         {LANGUAGE_OPTIONS.map((o) => <option key={o.code} value={VOICE_LOCALE_BY_CODE[o.code] ?? o.code}>{o.label}</option>)}

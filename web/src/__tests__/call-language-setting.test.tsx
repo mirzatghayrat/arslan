@@ -5,7 +5,7 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (k: string, v?: { 
 
 import { toBackendSettingsPatch, toUiSettings } from "../api/adapters";
 import CallLanguage from "../components/settings/CallLanguage";
-import { VOICE_LOCALE_BY_CODE } from "../lib/speech";
+import { callLocale, VOICE_LOCALE_BY_CODE } from "../lib/speech";
 import { LANGUAGE_OPTIONS } from "../lib/languages";
 
 afterEach(cleanup);
@@ -27,6 +27,13 @@ it("offers every language of the app as the locale the ear and the voice are sta
   expect(onChange).toHaveBeenCalledWith("en-US");
   fireEvent.change(select(), { target: { value: "" } });
   expect(onChange).toHaveBeenLastCalledWith("");
+});
+
+it("a call has the app's language when the stored one is none of ours, and the list says so", () => {
+  expect([callLocale("en-US", "zh"), callLocale(" en-US ", "zh"), callLocale("", "zh"), callLocale("xx-XX", "zh"), callLocale("en", "zh"), callLocale(undefined, undefined)])
+    .toEqual(["en-US", "en-US", "zh-CN", "zh-CN", "zh-CN", "en-US"]);
+  render(<CallLanguage value="xx-XX" appLanguage="zh" onChange={vi.fn()} />);
+  expect(select().value).toBe("");
 });
 
 it("is stored under its own name, apart from the language of dictation", () => {
