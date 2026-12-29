@@ -22,6 +22,7 @@ import stat
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 _VERBS = {"rm", "rmdir", "unlink", "trash"}
 _VERB_PATHS = {"/bin/rm": "rm", "/bin/rmdir": "rmdir", "/bin/unlink": "unlink", "/usr/bin/unlink": "unlink",
@@ -142,24 +143,26 @@ def in_a_trash(path: Path) -> bool:
     return ".Trash" in parts or ".Trashes" in parts
 
 
-def touches_protected(path: Path) -> bool:
+def touches_protected(path: Path, own=None) -> bool:
     """Whether `path` is, is inside, or holds a path of `command_sandbox.arslan_protected()` (Arslan's data, keys
-    and Hands' folder), which a command outside the sandbox can't touch either (#686 review F1). Compared without
+    and Hands' folder) or a link one is reached through (`arslan_links()`), or is what a restore keeps
+    (`in_a_restore`), which a command outside the sandbox can't touch either (#686 review F1). Compared without
     case, as the Mac's disk finds `.ARSLAN` too. A file by device and inode (`/.vol`) counts: what it is can't be read
-    from its name."""
+    from its name. `own` (`command_sandbox.OwnPlaces`): from a caller that asks about many paths."""
     from server.services import command_sandbox
-    if path.parts[1:2] == (".vol",):
+    own = command_sandbox.OwnPlaces() if own is None else own
+    if path.parts[1:2] == (".vol",) or command_sandbox.in_a_restore(path, own):
         return True
     mine = str(path).rstrip("/").casefold()
     ancestors = [info for info in map(_identity, (path, *path.parents)) if info]    # the link itself, if it is one
     target = _identity(path)
-    for protected in command_sandbox.arslan_protected():
+    for protected in own.closed:
         theirs = str(protected).rstrip("/").casefold()
         if mine == theirs or theirs.startswith(mine + "/") or mine.startswith(theirs + "/"):
             return True
         # #686 review: the same folder by another name (/System/Volumes/Data…) only its identity gives away.
-        own = _identity(protected)
-        if own and any(os.path.samestat(own, info) for info in ancestors):
+        itself = _identity(protected)
+        if itself and any(os.path.samestat(itself, info) for info in ancestors):
             return True
         if target and any(os.path.samestat(target, info) for info in filter(None, map(_identity, protected.parents))):
             return True
@@ -186,9 +189,10 @@ def numbered(name: str):
 
 
 def held_identity(entry: os.stat_result) -> bool:
-    """Whether `entry` (an lstat) is Arslan's data (`arslan_protected()`) or a folder that holds it, by identity."""
+    """Whether `entry` (an lstat) is Arslan's data (`arslan_protected()`), a link it is reached through
+    (`arslan_links()`), or a folder that holds one, by identity."""
     from server.services import command_sandbox
-    for protected in command_sandbox.arslan_protected():
+    for protected in command_sandbox.OwnPlaces().closed:
         for folder in (protected, *protected.parents):
             mine = _identity(folder)
             if mine is not None and os.path.samestat(mine, entry):
@@ -684,6 +688,7 @@ class _Ctx:
     scratch_ids: set
     protected: list
     protected_ids: set
+    own: Any                                        # `command_sandbox.OwnPlaces`: each place looked up once for the line
     outside: list = field(default_factory=list)
     held: list = field(default_factory=list)
     unsure: bool = False
@@ -760,10 +765,14 @@ def reach(command: str, cwd: Path | None, also: tuple = ()) -> Reach:
     cache, whose deletes keep main's rules)."""
     root = Path(os.path.realpath(cwd)) if cwd is not None else None
     scratch = [Path(os.path.realpath(a)) for a in also if a]
-    protected = _protected()
     import time
+
+    from server.services import command_sandbox
+    own = command_sandbox.OwnPlaces()
+    protected = [Path(os.path.realpath(p)) for p in own.protected]
+    # a link they are reached through goes by its path alone: its identity here would be what it leads to
     ctx = _Ctx(root, _id(root) if root is not None else None, scratch, {i for i in map(_id, scratch) if i},
-               protected, {i for i in map(_id, protected) if i}, deadline=time.monotonic() + _BUDGET_S)
+               [*protected, *own.links], {i for i in map(_id, protected) if i}, own, deadline=time.monotonic() + _BUDGET_S)
     try:
         _read(command, root, ctx, 0)
     except _Budget:
@@ -1037,8 +1046,10 @@ def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=No
         return True
     inner = inner or kind == "glob"
     root, root_id = ctx.root, ctx.root_id
+    from server.services import command_sandbox
     if any(_within(got, p) for p in ctx.protected) or _under(got, ctx.protected_ids) or \
-            not inner and touches_protected(got) or kind == "glob" and _matches_protected(word, got, ctx):
+            command_sandbox.in_a_restore(got, ctx.own) or not inner and touches_protected(got, ctx.own) or \
+            kind == "glob" and _matches_protected(word, got, ctx):
         ctx.held.append(str(got))
     elif any(_within(got, a) for a in ctx.scratch) or _under(got, ctx.scratch_ids):
         return True                                 # the run's temp or cache: main's rules
@@ -1051,12 +1062,20 @@ def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=No
 
 def _matches_protected(word: _Word, got: Path, ctx: _Ctx) -> bool:
     """A glob's last name could match Arslan's own data in the folder it reaches into (`.arsl*`, `.[a-z]*`,
-    `Application Support/*`), compared without case, as the Mac's disk finds them."""
+    `Application Support/*`), compared without case, as the Mac's disk finds them. What a restore keeps is looked for
+    only when that is the folder it works in: no other is listed for it. A folder that can't be told counts as it."""
     import fnmatch
+
+    from server.services.workspace_paths import PathEscape
     pattern = word.text.rstrip("/").rsplit("/", 1)[-1].casefold()
     got_id = _id(got)
+    try:
+        there = got_id is not None and got_id in ctx.own.beside
+    except PathEscape:
+        there = True
     return any((p.parent == got or got_id is not None and _id(p.parent) == got_id)
-               and fnmatch.fnmatchcase(p.name.casefold(), pattern) for p in ctx.protected)
+               and fnmatch.fnmatchcase(p.name.casefold(), pattern)
+               for p in [*ctx.protected, *(ctx.own.kept if there else [])])
 
 
 def _command_words(words: list[_Word]) -> list[_Word] | None:
@@ -1221,11 +1240,6 @@ def _under(path: Path, ids: set) -> bool:
         if (i := _id(p)) is not None and i in ids:
             return True
     return False
-
-
-def _protected() -> list[Path]:
-    from server.services import command_sandbox
-    return [Path(os.path.realpath(p)) for p in command_sandbox.arslan_protected()]
 
 
 def _resolved(word: _Word, cwd: Path | None) -> tuple[Path | None, str]:

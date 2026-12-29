@@ -65,7 +65,7 @@ def _shut() -> list[Path]:
     """The folders the rules reader never reads in, for a workspace or a project: a named exception to the readable
     roots still doesn't cross what the sandbox keeps closed to every command."""
     from server.services import command_sandbox
-    return [Path(os.path.realpath(p)) for p in [*command_sandbox.arslan_protected(), *command_sandbox.user_secrets(),
+    return [Path(os.path.realpath(p)) for p in [*command_sandbox.arslan_data(), *command_sandbox.user_secrets(),
                                                  *command_sandbox.app_data()]]
 
 
@@ -169,10 +169,11 @@ def _found(folder: Path, home: Path, conversation_id: str | None) -> tuple[list[
                 below.append(step)
     found: list[tuple[str, str, Path]] = []
     notes: list[str] = []
-    from server.services import project_folders
+    from server.services import command_sandbox, project_folders
     shut = project_folders.identities(_shut())
     for where in [*folders, *below]:
-        if project_folders.holds(where, shut):     # by identity: ~/.SSH is ~/.ssh (#1205 audit F1)
+        # by identity: ~/.SSH is ~/.ssh (#1205 audit F1); what a restore keeps, also where it can't be listed
+        if command_sandbox.in_a_restore(where) or project_folders.holds(where, shut):
             continue            # #1193: never a rules file from Arslan's data, your keys and secrets, or an app's data
         name, text, why = _read(where)
         if why:

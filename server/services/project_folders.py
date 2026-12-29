@@ -89,7 +89,7 @@ def _protected(real: Path) -> str | None:
     """What Arslan never opens for a project, by where it is (by identity): its own data, keys and secrets, another
     app's data."""
     from server.services import command_sandbox
-    if holds(real, identities(command_sandbox.arslan_protected())):
+    if command_sandbox.in_a_restore(real) or holds(real, identities(command_sandbox.arslan_data())):
         return "it is Arslan's own data"
     if holds(real, identities(command_sandbox.user_secrets())):
         return "it holds your keys and secrets"

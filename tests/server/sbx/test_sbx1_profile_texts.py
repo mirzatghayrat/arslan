@@ -31,6 +31,14 @@ def _closed(root: str) -> str:
 
 
 VERIFY = _closed("runs") + _closed("verify") + _closed("server") + _closed("caches")
+#: What a restore keeps beside the data folder (`restore_filters`), by name: <T>/home/Library/Application Support here,
+#: with "/[^/]+" once for each folder down to it written <down> (how many depends on where <T> is).
+RESTORED = ('(require-all (subpath "<T>/home/Library/Application Support") (regex #"^<down>/('
+            '[.][Aa][Rr][Ss][Ll][Aa][Nn]-[Pp][Rr][Ee][Vv][Ii][Oo][Uu][Ss]-|'
+            '[.][Aa][Rr][Ss][Ll][Aa][Nn]-[Rr][Ee][Ss][Tt][Oo][Rr][Ee][Dd]-|'
+            '[.][Aa][Rr][Ss][Ll][Aa][Nn]-[Rr][Ee][Ss][Tt][Oo][Rr][Ee]-|'
+            '[.][Aa][Rr][Ss][Ll][Aa][Nn]-[Pp][Rr][Oo][Ff][Ii][Ll][Ee]-)"))')
+RESTORES = f"(deny file-read* file-write* file-map-executable {RESTORED})\n(deny network-outbound {RESTORED})\n"
 TRASH = VERIFY + ('(deny file-read* file-read-metadata file-write* file-map-executable (subpath "<T>/home/.Trash") '
          '(regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n'
          '(deny process-exec (subpath "<T>/home/.Trash") (regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n'
@@ -62,6 +70,7 @@ def _fixed_home_and_caches(T, monkeypatch):
     monkeypatch.setattr(run_temp, "verify_root", lambda: Path(os.path.realpath(T)) / "verify")     # #1188
     monkeypatch.setattr(run_temp, "root", lambda: Path(os.path.realpath(T)) / "runs")              # #1190
     monkeypatch.setattr(run_temp, "server_root", lambda: Path(os.path.realpath(T)) / "server")
+    monkeypatch.setenv("ARSLAN_DATA_DIR", os.path.realpath(T) + "/home/Library/Application Support/Arslan")
 
 
 @pytest.fixture
@@ -73,7 +82,8 @@ def A(T):
 
 
 def _shown(text: str, T: Path) -> str:
-    return text.replace(os.path.realpath(T), "<T>")
+    down = len(Path(os.path.realpath(T), "home/Library/Application Support").parts) - 1
+    return text.replace(os.path.realpath(T), "<T>").replace('"^' + "/[^/]+" * down + "/(", '"^<down>/(')
 
 
 def test_outside_floor(T, A, monkeypatch):
@@ -98,8 +108,8 @@ def test_outside_floor(T, A, monkeypatch):
 (global-name "com.apple.sysmond"))
 (deny appleevent-send)
 (deny network*)
-(deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key"))
-(deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key"))
+(deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key") {RESTORED})
+(deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key") {RESTORED})
 (deny file-read* file-write* (subpath "<T>/home/.agents/skills"))
 (deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))
 (deny process-exec (literal "/usr/bin/mdfind") (literal "/usr/bin/mdls") (literal "/usr/bin/mdimport") \
@@ -112,8 +122,8 @@ def test_outside_floor(T, A, monkeypatch):
 (version 1)
 (allow default)
 (deny appleevent-send)
-(deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key"))
-(deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key"))
+(deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key") {RESTORED})
+(deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key") {RESTORED})
 (deny file-read* file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))
 {held}
@@ -279,7 +289,7 @@ def test_installed_mcp_server(T, A, monkeypatch):
 (allow file-read* file-write* file-map-executable (subpath "<T>/mcp"))
 (deny file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-write* (subpath "<T>/home/Library/Caches") (subpath "<T>/home/.cache") (subpath "<T>/home/.npm"))
-""" + RUN_LATER_TEXT + _shown(home_text(), T) + NO_LAUNCHCTL + TRASH
+""" + RUN_LATER_TEXT + _shown(home_text(), T) + NO_LAUNCHCTL + RESTORES + TRASH
     assert _shown(capability_sandbox.profile(root=A / "mcp", folders=[], network=False, read=[]), T) == """\
 (version 1)
 (deny default)
@@ -313,7 +323,7 @@ def test_installed_mcp_server(T, A, monkeypatch):
 (allow file-read* file-write* file-map-executable (subpath "<T>/mcp"))
 (deny file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-write* (subpath "<T>/home/Library/Caches") (subpath "<T>/home/.cache") (subpath "<T>/home/.npm"))
-""" + RUN_LATER_TEXT + _shown(home_text(), T) + NO_LAUNCHCTL + TRASH
+""" + RUN_LATER_TEXT + _shown(home_text(), T) + NO_LAUNCHCTL + RESTORES + TRASH
 
 
 def test_ssh(T):
