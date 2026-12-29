@@ -1284,7 +1284,8 @@ export interface CallModel {
   state: "absent" | "downloading" | "stopped" | "ready" | "unfit";
   done: number;
   total: number;
-  why: "network" | "space" | "failed" | null;
+  /** "wrong": what came was not the pinned file, and it was deleted. */
+  why: "network" | "space" | "wrong" | "failed" | null;
 }
 export interface EarModel extends CallModel { offered: boolean }
 

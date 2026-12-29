@@ -1208,6 +1208,7 @@
     "stoppedNetwork": "Se perdió la conexión. Los {{done}} GB que llegaron siguen aquí.",
     "stoppedRoom": "No hay espacio suficiente en el disco. Necesita {{size}} GB y algo de margen.",
     "stoppedFailed": "La descarga no funcionó y no quedó nada de ella.",
+    "stoppedWrong": "El archivo que llegó no es el que Arslan espera. Se borró y no se usó. Si vuelve a pasar, espera a una actualización de Arslan.",
     "has": "Ocupa {{size}} GB. Escucha en este Mac, sin red.",
     "unfit": "Necesita un Mac con chip de Apple y 16 GB de memoria.",
     "get": "Descargar",

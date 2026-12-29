@@ -1208,6 +1208,7 @@
     "stoppedNetwork": "网断了，已经下好的 {{done}} GB 还在。",
     "stoppedRoom": "磁盘空间不够。它要 {{size}} GB，还得留一点余地。",
     "stoppedFailed": "没下成，什么都没留下。",
+    "stoppedWrong": "下载到的文件和 Arslan 要的不一样，已经删掉，没有使用。再试还是这样，就等 Arslan 更新。",
     "has": "占 {{size}} GB，在这台 Mac 上听，不联网。",
     "unfit": "要 Apple 芯片、16 GB 内存的 Mac 才能用。",
     "get": "下载",

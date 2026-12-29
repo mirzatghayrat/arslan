@@ -14,7 +14,7 @@ export default function CallModelRow({ kind, children }: { kind: keyof typeof ST
   const { download, remove } = STORES[kind]();
   if (!model) return null;
   const size = gigabytes(model.total, i18n.resolvedLanguage ?? 'en'), done = gigabytes(model.done, i18n.resolvedLanguage ?? 'en');
-  const stopped = model.why === 'space' ? 'ear.stoppedRoom' : !(model.done > 0) ? 'ear.stoppedFailed'
+  const stopped = model.why === 'space' ? 'ear.stoppedRoom' : model.why === 'wrong' ? 'ear.stoppedWrong' : !(model.done > 0) ? 'ear.stoppedFailed'
     : model.why === 'network' ? 'ear.stoppedNetwork' : 'ear.stopped';
   const says = { absent: `${kind}.about`, downloading: 'ear.sofar', stopped, ready: `${kind}.has`, unfit: `${kind}.unfit` }[model.state];
   const off = { downloading: 'ear.cancel', ready: 'ear.remove', stopped: model.done > 0 ? 'ear.discard' : '', absent: '', unfit: '' }[model.state];

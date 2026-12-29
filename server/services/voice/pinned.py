@@ -33,6 +33,10 @@ class _Failed(Exception):
     pass
 
 
+class _Wrong(_Failed):
+    """What came is not the pinned file. It is deleted; none of it is ever opened by what uses the model."""
+
+
 @dataclass(frozen=True)
 class File:
     """When a pin moves, a whole file of the old one on his disk is told from the new one by its size only."""
@@ -76,7 +80,7 @@ class Model:
     lowest: Callable[[], str | None] | None = None                   # None: every macOS the app runs on
     task: asyncio.Task | None = None
     done: int = 0                                                    # bytes, while it runs
-    why: str | None = None                                           # it stopped: "network", "space" or "failed"
+    why: str | None = None                                           # it stopped: "network", "space", "wrong" or "failed"
     total: int = field(init=False)
 
     def __post_init__(self) -> None:
@@ -159,12 +163,15 @@ class Model:
                 await self._whole(file)
                 if not await asyncio.to_thread(_right, self.part(file), file.sha256):
                     self.part(file).unlink()
-                    raise _Failed("it is not the file it should be")
+                    raise _Wrong("it is not the file it should be")
                 os.replace(self.part(file), self.folder / file.name)
             logger.info("voice: %s is here", self.what)
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             self.why = "network"
             logger.warning("voice: %s: %s", self.what, type(exc).__name__)
+        except _Wrong as exc:
+            self.why = "wrong"
+            logger.warning("voice: %s: %s", self.what, exc)
         except (OSError, _Failed) as exc:
             self.why = "space" if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT) else "failed"
             logger.warning("voice: %s: %s", self.what, exc)
@@ -214,7 +221,7 @@ class Model:
                     if size > file.bytes:
                         out.close()
                         part.unlink()
-                        raise _Failed("it is longer than it should be")
+                        raise _Wrong("it is longer than it should be")
                     out.write(piece)
         if _size(part) < file.bytes:
             raise httpx.RemoteProtocolError("it ended early")

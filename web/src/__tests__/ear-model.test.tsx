@@ -119,7 +119,7 @@ describe("the offer in a call", () => {
     expect(offer()).toBeNull();
   });
 
-  it.each([["network", "ear.cut"], ["space", "ear.noRoom"], ["failed", "ear.failed"], [null, "ear.cut"]] as const)("says when it stopped: %s", async (why, words) => {
+  it.each([["network", "ear.cut"], ["space", "ear.noRoom"], ["failed", "ear.failed"], ["wrong", "ear.failed"], [null, "ear.cut"]] as const)("says when it stopped: %s", async (why, words) => {
     render(<CallWindow />);
     await call(1);
     fireEvent.click(screen.getByTestId("call-offer-get"));
@@ -224,6 +224,8 @@ describe("Settings", () => {
     [{ done: TOTAL / 2, why: "network" }, "ear.stoppedNetwork:1.18/2.35", ["ear.discard", "ear.goOn"]],
     [{ done: TOTAL / 2, why: null }, "ear.stopped:1.18/2.35", ["ear.discard", "ear.goOn"]],
     [{ done: TOTAL / 2, why: "failed" }, "ear.stopped:1.18/2.35", ["ear.discard", "ear.goOn"]],
+    [{ done: TOTAL / 2, why: "wrong" }, "ear.stoppedWrong:1.18/2.35", ["ear.discard", "ear.goOn"]],
+    [{ done: 0, why: "wrong" }, "ear.stoppedWrong:0.00/2.35", ["ear.get"]],
     [{ done: 0, why: "space" }, "ear.stoppedRoom:0.00/2.35", ["ear.get"]],
     [{ done: 0, why: "failed" }, "ear.stoppedFailed:0.00/2.35", ["ear.get"]],
   ] as const)("says why it stopped and how to go on: %j", async (o, words, buttons) => {

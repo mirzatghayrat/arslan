@@ -29,7 +29,7 @@ export default function EarOffer({ call }: { call: Call }) {
       <span className="tabular-nums">{percent(ear)}%</span>
     </>);
     if (ear.state === 'ready') return line('ready', <b>{t('ear.here')}</b>);
-    if (ear.state === 'stopped') return line('stopped', <span>{t({ space: 'ear.noRoom', failed: 'ear.failed', network: 'ear.cut' }[ear.why ?? 'network'])}</span>);
+    if (ear.state === 'stopped') return line('stopped', <span>{t({ space: 'ear.noRoom', failed: 'ear.failed', wrong: 'ear.failed', network: 'ear.cut' }[ear.why ?? 'network'])}</span>);
   }
   if (offeredIn !== call.id || ear.state !== 'absent') return null;
   return line('offer', <>

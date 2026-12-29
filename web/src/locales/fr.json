@@ -1208,6 +1208,7 @@
     "stoppedNetwork": "La connexion a été perdue. Les {{done}} Go reçus sont gardés.",
     "stoppedRoom": "Il n’y a pas assez de place sur le disque. Il faut {{size}} Go, et un peu de marge.",
     "stoppedFailed": "Le téléchargement n’a pas marché et rien n’en est resté.",
+    "stoppedWrong": "Le fichier reçu n’est pas celui qu’Arslan attend. Il a été supprimé et n’a pas été utilisé. Si cela se reproduit, attendez une mise à jour d’Arslan.",
     "has": "Il occupe {{size}} Go. Il écoute sur ce Mac, sans réseau.",
     "unfit": "Il faut un Mac avec une puce Apple et 16 Go de mémoire.",
     "get": "Télécharger",

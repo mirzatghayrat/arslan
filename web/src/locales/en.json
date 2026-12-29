@@ -1208,6 +1208,7 @@
     "stoppedNetwork": "The connection was lost. The {{done}} GB that came are kept.",
     "stoppedRoom": "There is not enough room on the disk. It needs {{size}} GB, and some more to spare.",
     "stoppedFailed": "The download didn't work, and nothing of it was kept.",
+    "stoppedWrong": "The file that came is not the one Arslan expects. It was deleted and not used. If it happens again, wait for an update of Arslan.",
     "has": "It takes {{size}} GB. It listens on this Mac, without network.",
     "unfit": "It needs a Mac with Apple silicon and 16 GB of memory.",
     "get": "Download",

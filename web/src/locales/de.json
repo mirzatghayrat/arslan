@@ -1208,6 +1208,7 @@
     "stoppedNetwork": "Die Verbindung brach ab. Die geladenen {{done}} GB sind noch da.",
     "stoppedRoom": "Auf der Festplatte ist nicht genug Platz. Es braucht {{size}} GB und etwas Reserve.",
     "stoppedFailed": "Der Download hat nicht geklappt, nichts davon ist geblieben.",
+    "stoppedWrong": "Die geladene Datei ist nicht die, die Arslan erwartet. Sie wurde gelöscht und nicht verwendet. Passiert das wieder, warte auf ein Update von Arslan.",
     "has": "Es belegt {{size}} GB. Es hört auf diesem Mac, ohne Netz.",
     "unfit": "Es braucht einen Mac mit Apple-Chip und 16 GB Speicher.",
     "get": "Laden",
