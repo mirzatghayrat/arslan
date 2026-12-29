@@ -19,15 +19,24 @@ pub struct Line {
     token: Option<String>,
     conversation: String,
     call: String,
+    locale: String,
 }
 
 impl Line {
-    pub fn new(port: u16, token: Option<String>, conversation: &str, call: u128) -> Self {
+    /// `locale` is the one the helper hears in: the server speaks and asks for replies in the same language.
+    pub fn new(
+        port: u16,
+        token: Option<String>,
+        conversation: &str,
+        call: u128,
+        locale: &str,
+    ) -> Self {
         Line {
             port,
             token,
             conversation: escaped(conversation),
             call: call.to_string(),
+            locale: escaped(locale),
         }
     }
 
@@ -44,7 +53,10 @@ impl Line {
     }
 
     fn down_request(&self) -> String {
-        let path = format!("call?conversation={}&call={}", self.conversation, self.call);
+        let path = format!(
+            "call?conversation={}&call={}&lang={}",
+            self.conversation, self.call, self.locale
+        );
         format!("{}\r\n", self.head("GET", &path))
     }
 
@@ -172,7 +184,7 @@ mod tests {
     use std::sync::Arc;
 
     fn line(port: u16) -> Line {
-        Line::new(port, Some("tok".into()), "c 1&x=2", 7)
+        Line::new(port, Some("tok".into()), "c 1&x=2", 7, "zh-CN")
     }
 
     fn carried(answer: &str) -> (bool, String) {
@@ -294,8 +306,9 @@ mod tests {
         drop(tx);
         line(port).report(rx);
         let seen = asked.join().unwrap();
-        assert!(seen[0]
-            .starts_with("GET /api/v1/voice/call?conversation=c%201%26x%3D2&call=7 HTTP/1.1\r\n"));
+        assert!(seen[0].starts_with(
+            "GET /api/v1/voice/call?conversation=c%201%26x%3D2&call=7&lang=zh-CN HTTP/1.1\r\n"
+        ));
         assert!(seen[1].starts_with("POST /api/v1/voice/heard?call=7 HTTP/1.1\r\n"));
         assert!(seen[1].ends_with("Content-Length: 13\r\n\r\n{\"t\":\"quiet\"}"));
         assert!(seen

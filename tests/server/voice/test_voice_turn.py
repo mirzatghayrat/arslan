@@ -63,6 +63,7 @@ def test_the_model_knows_of_the_call_and_of_the_stop_and_only_then_speaks_again(
     after = drained(call)
     app_client.portal.call(call.close)
     assert calls.CALL_NOTE in model.inputs[0] and "Let me look at that." not in model.inputs[0]
+    assert "Reply language for this turn: English. " in model.inputs[0]          # the call's, not what his two words look like
     assert "stopped your spoken reply" in model.inputs[1] and "Let me look at that." in model.inputs[1]
     assert [(c["c"], c["n"], c.get("text")) for c in spoken] == [("say", 1, "Let me look at that."), ("end", 1, None)]
     assert [(c["c"], c["n"], c.get("text")) for c in after] == [("say", 2, "Here is the answer."), ("end", 2, None)]

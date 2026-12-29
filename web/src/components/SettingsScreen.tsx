@@ -25,6 +25,7 @@ import type { AdvancedBlock } from './settings/AdvancedSection';
 import type { MemoryBlock } from './settings/MemoryDataSection';
 import { useDebouncedSettingsSave } from '../hooks/useDebouncedSettingsSave';
 import AutomationSection from './settings/AutomationSection';
+import CallLanguage from './settings/CallLanguage';
 import CallVoice from './settings/CallVoice';
 import CallModelRow from './settings/CallModelRow';
 import DesktopSection from './settings/DesktopSection';
@@ -225,6 +226,8 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
       <SectionGuard><DesktopCat /></SectionGuard>
       {desktop(['keepAwake'])}
       {advanced(['voice'])}
+      <SectionGuard><CallLanguage value={localSettings.callLanguage ?? ''} appLanguage={localSettings.language}
+        onChange={(callLanguage) => saveField({ callLanguage })} /></SectionGuard>
       <SectionGuard><CallVoice configs={providerConfigs} configId={localSettings.voiceGoogleConfigId ?? ''}
         voice={localSettings.voiceGoogleVoice ?? ''} onChange={saveField} /></SectionGuard>
       <SectionGuard><CallModelRow kind="mouth" /></SectionGuard>

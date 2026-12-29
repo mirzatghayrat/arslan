@@ -17,9 +17,11 @@ router = APIRouter(dependencies=[Depends(require_auth)])
 
 
 @router.get("/voice/call")
-async def call(conversation: str = Query(min_length=1, max_length=50), call: str = Query(min_length=1, max_length=40)):
-    """A call, for as long as the connection is open: commands for the helper, one JSON object a line."""
-    begun = await calls.begin(conversation, call)
+async def call(conversation: str = Query(min_length=1, max_length=50), call: str = Query(min_length=1, max_length=40),
+               lang: str = Query("", max_length=20)):
+    """A call, for as long as the connection is open: commands for the helper, one JSON object a line. `lang` is the locale
+    the helper hears in, so that the ear and the voice cannot be in two languages."""
+    begun = await calls.begin(conversation, call, lang)
     begun.app_line("voice_hello")
     return StreamingResponse(begun.commands(), media_type="application/x-ndjson", headers={"cache-control": "no-store"})
 

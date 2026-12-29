@@ -56,6 +56,8 @@ _PLAIN_KEYS = (
                # checked and kept in one spelling when PUT /settings saves it (SettingsIn). NET-b: Settings › Permissions › Sites commands may always reach edits it (SandboxNetworkPanel).
                "sandbox_allowed_sites",
                "voice_input_locale", "voice_mode", "voice_endpoint_silence_ms",
+               # The one language of a call, for the ear and the voice: a locale (empty: the app's language).
+               "call_language",
                # A call's voice: the id of the Gemini key Google's voice uses (empty: the Mac's own voice, and nothing
                # Arslan says goes to Google), and the name of that voice.
                "voice_google_config_id", "voice_google_voice",

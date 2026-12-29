@@ -435,7 +435,7 @@ describe("the conversation's own page", () => {
   const props = { setChatHistory: vi.fn(), spawns: [], currentStyle: "quartz" as const, setCurrentStyle: vi.fn(), onSendMessage: vi.fn() };
   const mount = (activeThread: object | null = null) => render(
     <CardHostsProvider><OrchestratorChat {...props} chatHistory={[]} conversationId="c1" activeThread={activeThread as never} /></CardHostsProvider>);
-  beforeEach(() => useSettingsStore.setState({ settings: { voice_input_locale: "zh-CN", voice_endpoint_silence_ms: 900, voice_mode: "push_to_talk" } as never }));
+  beforeEach(() => useSettingsStore.setState({ settings: { language: "en", voice_input_locale: "en-US", call_language: "zh-CN", voice_endpoint_silence_ms: 900, voice_mode: "push_to_talk" } as never }));
   afterEach(() => useSettingsStore.setState({ settings: null as never }));
 
   it("a click on its sound button starts the call, and the strip stands where the composer was", async () => {

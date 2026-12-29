@@ -39,6 +39,11 @@ def turn_lines(conversation_id: str | None, run_id: int | None = None) -> list[s
         run_id if run_id is not None else execution_context.current_run_id())) or []
 
 
+def language(conversation_id: str | None) -> str | None:
+    """The one language of the call this conversation is in, by its English name; None: there is no call."""
+    return _with_call(conversation_id, lambda call: call.language)
+
+
 async def caught_up(conversation_id: str | None) -> None:
     """Before a step is asked: a long text that came at once may still be on its way through the gate."""
     if waits := _with_call(conversation_id, lambda call: call.caught_up()):

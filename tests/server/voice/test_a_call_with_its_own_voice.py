@@ -178,6 +178,18 @@ async def sent(phone) -> list[dict]:
     return [phone.call.out.get_nowait() for _ in range(phone.call.out.qsize())]
 
 
+async def test_after_it_failed_the_call_is_still_in_its_one_language(phone):
+    phone.call.mouth.faults = ["slow"]
+    phone.turn()
+    phone.text("Hello there. 这句是中文。 That is all.")
+    phone.frame("stream_end")
+    said = []
+    while not said or said[-1]["c"] != "end":
+        said.append(await asyncio.wait_for(phone.call.out.get(), 10))
+    assert [c["text"] for c in said if c["c"] == "say"] == [CHANGED, "Hello there.", SCREEN["en"], "That is all."]
+    assert {c["lang"] for c in said if c["c"] == "say"} == {"en-US"}
+
+
 @pytest.mark.parametrize(("faults", "asked"), [(["before", "before"], 2), (["slow"], 1), (["behind", "behind"], 2), (["odd", "odd"], 2)])
 async def test_when_it_fails_for_good_he_hears_so_and_the_rest_from_the_systems_voice(phone, wdb, faults, asked):
     phone.call.mouth.faults = [None, *faults]
