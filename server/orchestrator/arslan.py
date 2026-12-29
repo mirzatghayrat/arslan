@@ -1025,7 +1025,7 @@ async def _handle_answer_body(
     compact = await _answer_clarify(conversation_id, emit, result)
     if compact is not None:
         return compact
-    return await _answer_reply(conversation_id, user_message, emit, result, attached_context)
+    return await _answer_reply(conversation_id, emit, result)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1308,11 +1308,9 @@ async def _answer_clarify(conversation_id: str, emit: EventSink, result: dict) -
     return None
 
 
-async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink, result: dict,
-                        attached_context: str | None) -> str:
-    """The reply, with the promise check's correction and the sources' footer when they apply, stored with the turn's
-    tool summary, and the stream closed with the turn's usage. `attached_context` is read for the footer only: it
-    never goes to the model from here, so no images go with it."""
+async def _answer_reply(conversation_id: str, emit: EventSink, result: dict) -> str:
+    """The reply, with the promise check's correction when it applies, stored with the turn's tool summary, and the
+    stream closed with the turn's usage and the links the phone shows under the reply."""
     full = result.get("final") or ""
     # HX-1 A2 空头支票拦截: PROMISE_RE on a turn that called no tool (a turn that really searched may
     # honestly narrate in-progress work, HX acceptance #1). 0.1.63 K5: the spawn tier is gone (nothing set
@@ -1343,17 +1341,13 @@ async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink
                     f"{'重合成更正' if outcome['corrected'] else '模板更正'}")
     except Exception as exc:  # noqa: BLE001 — interception is never fatal
         logger.warning("promise interception failed (fail-open, answer kept): %s", exc)
-    from arslan.companion.source_links import source_link_footer
-    from server.services.task_context import precise_text_request
-    footer = ""
-    if not precise_text_request(user_message):
-        footer = source_link_footer(user_message + "\n" + (attached_context or ""), result.get("tool_trace") or [],
-                                    language=await ocr_fallback.current_ui_language())
-    if full and footer:
-        full += footer
-        emit({"type": "stream_chunk", "content": footer})
+    from server.services import execution_context, opened_pages
+    links = {}
+    if full and (pages := opened_pages.live()):     # for the phone alone: the Bridge puts them under the reply it streamed
+        async with db_session.AsyncSessionLocal() as db:
+            links = await opened_pages.links(db, {execution_context.current_run_id(): pages})
     # T1b: the turn's native messages replay only the reply the model wrote; a reply the host added to here (the
-    # promise correction, the source footer) goes as text, so the next turns see what the user saw.
+    # promise correction) goes as text, so the next turns see what the user saw.
     if full != (result.get("final") or ""):
         result["native_turn"] = None
     msg_id = await _store_end(conversation_id, result, full)
@@ -1362,8 +1356,8 @@ async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink
     # _handle_answer_body runs inside the host Run's usage_sink.collecting()
     # wrapper, so the collecting contextvars are still open here and detail()/total()
     # read exactly what the Run will persist on exit (no duplicate ledger entry).
-    emit({"type": "stream_end", "message_id": msg_id,
-          "usage": _usage_frame(usage_sink.detail())})
+    emit({"type": "stream_end", "message_id": msg_id, "usage": _usage_frame(usage_sink.detail()),
+          **{"links_text": text for text in links.values() if text}})
     return full
 
 

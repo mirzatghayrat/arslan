@@ -29,12 +29,14 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from arslan.companion import source_links
 from server.auth import require_auth
 from server.db.companion_models import ConversationContext
 from server.db.models import ArslanMessage, Run
 from server.db.session import get_session
-from server.services import (artifact_store, background_jobs, desktop_status, phone_details, phone_ids, phone_reads,
-                             phone_stats, settings_service)
+from server.orchestrator import turn_tools
+from server.services import (artifact_store, background_jobs, desktop_status, opened_pages, phone_details, phone_ids,
+                             phone_reads, phone_stats, settings_service)
 from server.services import sub_sessions
 from server.services.phone_bridge import BridgeUnavailable, hub
 from server.services.phone_reads import PHONE_FILE_MAX, file_reference, iso as _iso, run_files  # noqa: F401
@@ -251,7 +253,8 @@ async def phone_history(conversation_id: str, limit: int = Query(50, ge=1, le=20
     rows = (await db.execute(
         select(ArslanMessage).where(ArslanMessage.conversation_id == conversation_id)
         .order_by(ArslanMessage.id.desc()).limit(limit))).scalars().all()
-    messages = [_phone_message(m) for m in reversed(rows)]
+    under = await _links(db, rows)
+    messages = [_phone_message(m, under.get(m.id, "")) for m in reversed(rows)]
     # §5.7: one envelope holds it all; the oldest go first, and the phone is told. §5.10: `details` first.
     details = await phone_details.details(db, conversation_id)
     if tree := (await sub_trees(db, [conversation_id])).get(conversation_id):
@@ -261,12 +264,22 @@ async def phone_history(conversation_id: str, limit: int = Query(50, ge=1, le=20
             **({"truncated": True} if truncated else {})}
 
 
-def _phone_message(m: ArslanMessage, *, view_only: bool = False) -> dict:
-    """One message as `chat.history.result` has it. `view_only` (SUB5f, a sub-session's transcript): text only, with
-    no files and no run (a sub-session's runs and files stay `not_found` on the phone, SUB3), and its brief, the
-    commander's words in the user's role, says so (`source: "commander"`)."""
+async def _links(db: AsyncSession, rows: list[ArslanMessage]) -> dict[int, str]:
+    """By message, the links that stand under a reply on the phone, as its `stream_end` gave them (`links_text`). For a
+    turn's reply alone: not a job's result, a command's end or a choice card, and not one that holds them in its text."""
+    replies = {m.id: m.run_id for m in rows if m.role == "arslan" and m.run_id and not (m.job_outcome or m.background_end)
+               and m.content and not m.content.endswith(turn_tools.MARK_ALONE)
+               and not source_links.has_footer(m.display_content or m.content)}
+    found = await opened_pages.links(db, await opened_pages.of_runs(db, list(replies.values())))
+    return {message: found.get(run, "") for message, run in replies.items()}
+
+
+def _phone_message(m: ArslanMessage, links: str = "", *, view_only: bool = False) -> dict:
+    """One message as `chat.history.result` has it, `links` (`_links`) after its text. `view_only` (SUB5f, a sub-session's
+    transcript): text only, with no files and no run (a sub-session's runs and files stay `not_found` on the phone, SUB3),
+    and its brief, the commander's words in the user's role, says so (`source: "commander"`)."""
     out = {"id": str(m.id), "role": "user" if m.role == "user" else "assistant",
-           "text": m.display_content or m.content, "ts": _iso(m.timestamp),
+           "text": (m.display_content or m.content) + links, "ts": _iso(m.timestamp),
            "attachments": [] if view_only else run_files(m.run_id),
            **({"run_id": m.run_id} if m.run_id and not view_only else {})}
     if m.role == "user":
@@ -295,7 +308,8 @@ async def phone_sub_session_history(conversation_id: str, sub_session_id: str, l
     rows = (await db.execute(
         select(ArslanMessage).where(ArslanMessage.conversation_id == sub_session_id)
         .order_by(ArslanMessage.id.desc()).limit(limit))).scalars().all()
-    messages = [_phone_message(m, view_only=True) for m in reversed(rows)]
+    under = await _links(db, rows)
+    messages = [_phone_message(m, under.get(m.id, ""), view_only=True) for m in reversed(rows)]
     named = {"sub_session_id": sub_session_id, "view_only": True}
     messages, truncated = phone_reads.fit_history(conversation_id, messages, extra=named)
     return {"conversation_id": conversation_id, **named, "messages": messages,

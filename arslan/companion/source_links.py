@@ -2,7 +2,7 @@
 import re
 from urllib.parse import parse_qsl, quote, urlsplit
 
-from arslan.companion.research import admitted_sources
+import httpx
 
 LABELS = {
     "en": ("Source links (not claim verification)", "Read this turn", "Supplied link; not independently read", "Partially read; content truncated"),
@@ -31,35 +31,50 @@ def _safe(url):
         return None
 
 
-def _supplied(provided: str) -> set[str]:
-    """The links the user gave (their message and attached context, bounded), as _safe writes them."""
+def _place(url: str) -> tuple | None:
+    """What two spellings of one address share: a page is listed where it ended, not as the user wrote it."""
+    try:
+        at = httpx.URL(url)
+    except httpx.InvalidURL:
+        return None
+    return at.host.removeprefix("www."), at.port, at.path.rstrip("/"), at.query
+
+
+def _supplied(provided: str) -> set[tuple]:
+    """The places of the links the user gave (bounded)."""
     out = set()
     for match in _URL.finditer(provided[:200_000]):
         candidate = match.group().rstrip(".,;:!?，。；：！？")
         pairs = {")": "(", "]": "[", "}": "{"}
         while candidate and candidate[-1] in pairs and candidate.count(candidate[-1]) > candidate.count(pairs[candidate[-1]]):
             candidate = candidate[:-1]
-        safe = _safe(candidate)
-        if safe:
-            out.add(safe)
+        if _safe(candidate):
+            out.add(_place(candidate))
     return out
 
 
-def source_link_footer(provided: str, trace: list[dict], *, language="en") -> str:
-    """v0.1.66 (restriction inventory item 6): the footer only where it adds something, i.e. web content this turn read
-    that the user didn't give. A link in the user's own message is never repeated back to them (it was added
-    whenever their message held any URL); a page read this turn from such a link isn't either. Only admitted
-    receipts count (research.admitted_sources), never a model-written link."""
+def source_link_footer(provided: str, pages: list[dict], *, language="en") -> str:
+    """The links under a reply on the phone: the pages its turn opened (`opened_pages`), never a link the model wrote,
+    and none that the user gave (`provided`): theirs is never repeated back to them. "" when there are none."""
     labels = LABELS.get((language or "en").split("-")[0], LABELS["en"])
     given = _supplied(provided)
     links = {}
-    for source, _ in admitted_sources(trace).values():
-        safe = _safe(source.url)
-        if safe and safe not in given:
-            links[safe] = labels[3] if source.truncated else labels[1]
+    for page in pages:
+        safe = _safe(page["url"])
+        if safe and _place(page["url"]) not in given:
+            links[safe] = labels[3] if page.get("partial") else labels[1]
         if len(links) >= 12:
             break
     if not links:
         return ""
-    entries = [f"- [{index}]({url}) — {label}" for index, (url, label) in enumerate(list(links.items())[:12], 1)]
-    return "\n\n---\n\n" + labels[0] + "\n\n" + "\n".join(entries)
+    entries = [f"- [{index}]({url}) — {label}" for index, (url, label) in enumerate(links.items(), 1)]
+    return _opening(labels) + "\n".join(entries)
+
+
+def _opening(labels) -> str:
+    return f"\n\n---\n\n{labels[0]}\n\n"
+
+
+def has_footer(text: str) -> bool:
+    """Whether a stored reply holds one in its own text, as replies once did."""
+    return any(_opening(labels) in text for labels in LABELS.values())
