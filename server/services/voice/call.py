@@ -440,7 +440,7 @@ class Call:
         """What the voice that failed, or that he switched off, has made already or is making is thrown away: he would hear it
         again between the sentences of the Mac's voice. Those whose turn has not come see for themselves that it is over."""
         for said in _drain(self.todo):
-            if said.task and said not in self.waiting:
+            if said.task and said.i <= self.free:
                 said.task.cancel()
                 said.sound = asyncio.Queue()
                 said.sound.put_nowait(False)

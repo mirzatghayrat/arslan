@@ -1195,6 +1195,22 @@ async def test_after_google_failed_no_more_is_handed_over_ahead_of_him_than_befo
     assert len(await phone.got()) == calls.AHEAD + 1                 # with the line that the voice changed
 
 
+async def test_what_is_written_just_as_google_fails_waits_for_its_turn_too(phone, wdb, at_google, monkeypatch):
+    await choose(wdb)
+    at_google.answer = lambda _request: httpx.Response(500)
+    call = phone.call
+    real = call._never_back
+
+    def at_that_moment():
+        for i in range(2, 10):
+            call._sentence(f"第{i}句。")                             # its task has not begun, so it does not wait yet
+        real()
+    monkeypatch.setattr(call, "_never_back", at_that_moment)
+    phone.turn()
+    phone.text("第1句。")
+    assert len(await phone.got()) == calls.AHEAD + 1
+
+
 async def test_once_google_failed_no_step_of_the_call_opens_a_connection(phone, wdb, at_google, monkeypatch):
     await choose(wdb)
     at_google.answer = lambda request: httpx.Response(500)
