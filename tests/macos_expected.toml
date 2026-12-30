@@ -19,6 +19,17 @@ markers = 3
 cases = 114
 xfail = 0
 
+# Under every profile (12 kinds), a link one of Arslan's own places is reached through stays as it is, by five
+# layouts of links (60 cases), and what a restore keeps beside the data folder is closed, made before the profile or
+# after it (24 cases); what a profile opens there is still read through the link (3 cases). The same places spelled
+# another way, four ways (48 cases), and what opens in them then (20 cases); a data folder that bears such a name (15
+# cases); the folder a restore works in with no data folder there (24 cases); what git runs later behind a link (9 cases).
+# Counted locally.
+["server/sbx/test_arslan_places_as_spelled.py"]
+markers = 8
+cases = 203
+xfail = 0
+
 # v0.1.68: an atomic save (a temporary file put in place of the old one) from a sandboxed command, online, offline, in a
 # sub-session and for git's own config (4 cases), in plan mode's temp folder, with the save folder out of sight, and with
 # only the saved file in the turn's changes. Counted by the macOS job of PR 1461 (run 51049517241).
@@ -405,6 +416,12 @@ xfail = 0
 ["server/test_a_sign_in_in_the_folder_0169.py"]
 markers = 1
 cases = 2
+xfail = 0
+
+# A rule names a place as the kernel does, on macOS's own disk layout. Counted locally.
+["server/test_arslan_places_as_spelled.py"]
+markers = 3
+cases = 3
 xfail = 0
 
 ["server/test_artifact_store.py"]
@@ -988,6 +1005,20 @@ xfail = 0
 ["server/voice/test_kokoro.py"]
 markers = 1
 cases = 1
+xfail = 0
+
+# Voice: the file with what he said to a speech server of his own, 15 ways to change it, each from a command in the
+# sandbox and from one outside it on a card, under Full access and under a stored grant (60 cases). Counted on a Mac.
+["server/voice/test_own_server_file.py"]
+markers = 1
+cases = 60
+xfail = 0
+
+# Voice: the socket of that speech server and its folder, 17 ways to put another there from a command, with one there, with none
+# and without the folder, in the sandbox in five ways and outside it in three. Counted on a Mac.
+["server/voice/test_own_server_place.py"]
+markers = 1
+cases = 24
 xfail = 0
 
 # Voice: the second ear, the real program in the real macOS sandbox with a stand-in for its library, and the call's side of it

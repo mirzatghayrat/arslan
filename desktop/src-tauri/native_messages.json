@@ -54,7 +54,11 @@
     "notify_scheduled_paused_title": "Scheduled task paused",
     "notify_scheduled_paused_body": "“{name}” failed several times in a row and was paused.",
     "notify_scheduled_paused_deleted_title": "Scheduled task paused",
-    "notify_scheduled_paused_deleted_body": "“{name}” paused: the conversation it writes into was deleted. Delete this task, or make it again."
+    "notify_scheduled_paused_deleted_body": "“{name}” paused: the conversation it writes into was deleted. Delete this task, or make it again.",
+    "speech_server_title": "Use {name}’s voice for calls from now on?",
+    "speech_server_body": "Every sentence Arslan speaks in a call is handed to it. “{name}” is what this program calls itself; Arslan can’t check who it is.",
+    "speech_server_use": "Use",
+    "speech_server_cancel": "Cancel"
   },
   "zh": {
     "cat_note": "连着 {m} 分钟了",
@@ -111,7 +115,11 @@
     "notify_scheduled_paused_title": "定时任务已暂停",
     "notify_scheduled_paused_body": "「{name}」连续失败多次，已自动暂停。",
     "notify_scheduled_paused_deleted_title": "定时任务已暂停",
-    "notify_scheduled_paused_deleted_body": "「{name}」已暂停：它写入的对话已被删除。请删除这个任务，或重新创建。"
+    "notify_scheduled_paused_deleted_body": "「{name}」已暂停：它写入的对话已被删除。请删除这个任务，或重新创建。",
+    "speech_server_title": "以后通话都用 {name} 的声音？",
+    "speech_server_body": "通话里 Arslan 念的每句话都会交给它。“{name}”是这个程序自己报的名字，Arslan 没法核实它是谁。",
+    "speech_server_use": "使用",
+    "speech_server_cancel": "取消"
   },
   "ja": {
     "cat_note": "もう {m} 分続けています",
@@ -168,7 +176,11 @@
     "notify_scheduled_paused_title": "スケジュールタスクを一時停止",
     "notify_scheduled_paused_body": "「{name}」が続けて失敗したため一時停止しました。",
     "notify_scheduled_paused_deleted_title": "スケジュールタスクを一時停止",
-    "notify_scheduled_paused_deleted_body": "「{name}」は一時停止中：書き込み先の会話が削除されました。このタスクを削除するか、作り直してください。"
+    "notify_scheduled_paused_deleted_body": "「{name}」は一時停止中：書き込み先の会話が削除されました。このタスクを削除するか、作り直してください。",
+    "speech_server_title": "これからの通話で {name} の声を使いますか？",
+    "speech_server_body": "通話で Arslan が話す文はすべてこのプログラムに渡されます。「{name}」はプログラムが自分で名乗っている名前で、Arslan には確かめられません。",
+    "speech_server_use": "使う",
+    "speech_server_cancel": "キャンセル"
   },
   "es": {
     "cat_note": "Llevas {m} min seguidos",
@@ -225,7 +237,11 @@
     "notify_scheduled_paused_title": "Tarea programada en pausa",
     "notify_scheduled_paused_body": "«{name}» falló varias veces seguidas y se pausó.",
     "notify_scheduled_paused_deleted_title": "Tarea programada en pausa",
-    "notify_scheduled_paused_deleted_body": "«{name}» en pausa: se eliminó la conversación en la que escribe. Elimina esta tarea o créala de nuevo."
+    "notify_scheduled_paused_deleted_body": "«{name}» en pausa: se eliminó la conversación en la que escribe. Elimina esta tarea o créala de nuevo.",
+    "speech_server_title": "¿Usar la voz de {name} en las llamadas a partir de ahora?",
+    "speech_server_body": "Cada frase que Arslan diga en una llamada se le entrega. «{name}» es el nombre que se da este programa; Arslan no puede comprobar quién es.",
+    "speech_server_use": "Usar",
+    "speech_server_cancel": "Cancelar"
   },
   "de": {
     "cat_note": "Schon {m} Min. am Stück",
@@ -282,7 +298,11 @@
     "notify_scheduled_paused_title": "Geplante Aufgabe pausiert",
     "notify_scheduled_paused_body": "„{name}“ ist mehrmals hintereinander fehlgeschlagen und wurde pausiert.",
     "notify_scheduled_paused_deleted_title": "Geplante Aufgabe pausiert",
-    "notify_scheduled_paused_deleted_body": "„{name}“ pausiert: Die Unterhaltung, in die sie schreibt, wurde gelöscht. Lösche diese Aufgabe oder lege sie neu an."
+    "notify_scheduled_paused_deleted_body": "„{name}“ pausiert: Die Unterhaltung, in die sie schreibt, wurde gelöscht. Lösche diese Aufgabe oder lege sie neu an.",
+    "speech_server_title": "Ab jetzt die Stimme von {name} für Anrufe verwenden?",
+    "speech_server_body": "Jeder Satz, den Arslan in einem Anruf spricht, wird ihm übergeben. „{name}“ nennt sich dieses Programm selbst; Arslan kann nicht prüfen, wer es ist.",
+    "speech_server_use": "Verwenden",
+    "speech_server_cancel": "Abbrechen"
   },
   "fr": {
     "cat_note": "Déjà {m} min d’affilée",
@@ -339,6 +359,10 @@
     "notify_scheduled_paused_title": "Tâche planifiée en pause",
     "notify_scheduled_paused_body": "« {name} » a échoué plusieurs fois de suite et a été mise en pause.",
     "notify_scheduled_paused_deleted_title": "Tâche planifiée en pause",
-    "notify_scheduled_paused_deleted_body": "« {name} » en pause : la conversation dans laquelle elle écrit a été supprimée. Supprimez cette tâche ou recréez-la."
+    "notify_scheduled_paused_deleted_body": "« {name} » en pause : la conversation dans laquelle elle écrit a été supprimée. Supprimez cette tâche ou recréez-la.",
+    "speech_server_title": "Utiliser désormais la voix de {name} pour les appels ?",
+    "speech_server_body": "Chaque phrase qu’Arslan prononce pendant un appel lui est transmise. « {name} » est le nom que ce programme se donne ; Arslan ne peut pas vérifier qui il est.",
+    "speech_server_use": "Utiliser",
+    "speech_server_cancel": "Annuler"
   }
 }

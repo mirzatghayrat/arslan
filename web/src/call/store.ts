@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import { api, request } from '../api/client';
 import { EXPIRE_GRACE_MS, expires } from '../lib/cardExpiry';
-import { shellAvailable, subscribeCall, tellCall } from '../lib/shell';
+import { shellAvailable, speechServer, subscribeCall, tellCall } from '../lib/shell';
 import { parseLine } from '../lib/voiceLine';
 import { useArslanStore, type ArslanState } from '../stores/arslanStore';
 import { begun, onLine, onTick, type Call, type Sentence, type Why } from './machine';
@@ -155,6 +155,10 @@ export const useCall = create<CallState>((set, get) => {
         await last;
         if (!shellAvailable()) throw new Error('not in the app');
         await (listening ??= subscribeCall(hear).catch((e) => { listening = null; throw e; }));
+        // Before the call has its voice macOS may ask him about a speech server of his own, if that could speak in this call.
+        // Without an answer the call has another.
+        await api.defaultVoiceSpeaks(locale).then((could) => (could ? speechServer('call') : null))
+          .catch(() => { /* the server doesn't say, or his answer was not kept */ });
         if (!mine()) return;                                       // he hung up meanwhile
         keep(MARK, conversationId, () => sessionStorage);
         clock = setInterval(tick, 1000);

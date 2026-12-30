@@ -72,11 +72,11 @@ MODEL = Model("the voice", "voice",
                   File("model.onnx", 325_560_556, "b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11")), 8 << 30, lowest_macos)
 
 
-async def chosen() -> str:
-    """The voice he picked in Settings. A call asks once, when it begins."""
+async def picked() -> str | None:
+    """The one of its voices he picked in Settings, or none. A call asks once, when it begins."""
     async with db_session.AsyncSessionLocal() as db:
         name = await settings_service.voice_english(db)
-    return name if name in VOICES else FIRST
+    return name if name in VOICES else None
 
 
 def usable(lang: str) -> bool:

@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import time
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 import httpx
 from sqlalchemy import delete, select
@@ -20,10 +23,15 @@ from arslan.llm.providers.gemini_provider import GeminiProvider
 from server.db import session as db_session
 from server.db.models import ProviderConfig, Setting
 from server.services import provider_config_service, settings_service
+from server.services.voice.asked import Failed, failed
+
+logger = logging.getLogger(__name__)
 
 MODEL = "gemini-3.8-flash-tts"
 #: Google's names; the first is used until he picks another.
 VOICES = ("Kore", "Puck", "Charon", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
+#: Not a setting he makes, so neither GET nor PUT /settings knows it.
+_CHANGED = "voice_google_changed"
 _URL = f"{GeminiProvider.DEFAULT_BASE_URL}/interactions"
 #: Between two pieces of an answer, the first included: past it the system voice takes over.
 _TIMEOUT = httpx.Timeout(6.0, connect=4.0)
@@ -35,23 +43,22 @@ _used: float | None = None
 FRESH_S = http_pool.KEEPALIVE_S / 2
 
 
-#: httpcore's words for a connection that closed before an answer began. A nonsensical answer is the same class of fault.
-_CLOSED = "Server disconnected without sending a response"
-
-
-class Failed(Exception):
-    """Google gave no sound, or not all of it. Says why without the text or the key. `how`, for the count: "slow", "refused" (it
-    answered, and not with sound) or "fell" (the connection). `unanswered`: it closed before an answer began."""
-    def __init__(self, why: str, how: str = "refused", unanswered: bool = False) -> None:
-        super().__init__(why)
-        self.how, self.unanswered = how, unanswered
-
-
 @dataclass(frozen=True)
 class Choice:
     key: str = field(repr=False)
     voice: str
     config: int
+    name: ClassVar[str] = "google"
+    turn: ClassVar = nullcontext()                                   # it makes several sentences at once
+
+    async def holds(self) -> bool:
+        return await holds(self)
+
+    async def open_early(self) -> None:
+        await open_early(self)
+
+    def speak(self, text: str, fresh: bool = False) -> AsyncIterator[str]:
+        return speak(self, text, fresh)
 
 
 def usable(row: ProviderConfig) -> bool:
@@ -82,6 +89,27 @@ async def picked_id(db) -> int | None:
     """The key that holds, for Settings; None is the Mac's own voice."""
     row = await _picked(db)
     return row.id if row else None
+
+
+async def last_change(db) -> str | None:
+    """Why the last call changed from Google's voice to the Mac's: "limit" or "failed"; None: it did not."""
+    row = await db.get(Setting, _CHANGED)
+    return row.value if row is not None else None
+
+
+async def note_change(why: str | None) -> None:
+    """A call is over. Its one word replaces that of the call before; a fault here costs nothing but the line in Settings."""
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            if await last_change(db) == why:
+                return
+            if why is None:
+                await db.execute(delete(Setting).where(Setting.key == _CHANGED))
+            else:
+                await db.merge(Setting(key=_CHANGED, value=why))
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("voice: why the voice changed was not kept: %s", type(exc).__name__)
 
 
 async def chosen() -> Choice | None:
@@ -129,7 +157,7 @@ async def speak(choice: Choice, text: str, fresh: bool = False) -> AsyncIterator
                 http.stream("POST", _URL, headers={"x-goog-api-key": choice.key}, json=body, timeout=_TIMEOUT) as reply:
             answered = True
             if reply.status_code != 200:
-                raise Failed(f"HTTP {reply.status_code}")
+                raise Failed(f"HTTP {reply.status_code}", "limit" if reply.status_code == 429 else "refused")
             async for line in reply.aiter_lines():
                 if not line.startswith("data:") or line[5:].strip() in ("", "[DONE]"):
                     continue
@@ -143,11 +171,8 @@ async def speak(choice: Choice, text: str, fresh: bool = False) -> AsyncIterator
         whole = True
         if not size:
             raise Failed("no sound")
-    except httpx.TimeoutException as exc:
-        raise Failed(type(exc).__name__, "slow") from None
     except httpx.HTTPError as exc:
-        closed = isinstance(exc, (httpx.ReadError, httpx.WriteError)) or str(exc).startswith(_CLOSED)
-        raise Failed(type(exc).__name__, "fell", closed and not answered) from None
+        raise failed(exc, answered) from None
     except (ValueError, AttributeError) as exc:
         raise Failed(type(exc).__name__) from None
     finally:

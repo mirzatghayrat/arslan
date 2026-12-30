@@ -161,7 +161,7 @@ class _Places:
         self.kept: dict[Ident, str] = {}         # a folder or file that never moves -> what it is
         self.holds: dict[Ident, str] = {}        # each folder above one -> the same
         for label, paths in (
-                ("Arslan's own data", [*command_sandbox.arslan_protected(), *command_sandbox.cap6b_folders()]),
+                ("Arslan's own data", [*command_sandbox.arslan_data(), *command_sandbox.cap6b_folders()]),
                 ("a place credentials are kept", [*command_sandbox.user_secrets(), *command_sandbox.unread_secrets()]),
                 *((f"{app}'s own data", [folder]) for app, folder in command_sandbox.app_data_folders())):
             for path in paths:
@@ -169,6 +169,10 @@ class _Places:
                     self.kept.setdefault(found, label)
                     for above in _idents(path.parents):
                         self.holds.setdefault(above, label)
+        links = command_sandbox.arslan_links()                  # each by its own entry: never what it leads to
+        self.ways = _idents(links, _entry_ident)
+        for above in _idents(folder for link in links for folder in link.parents):
+            self.holds.setdefault(above, "Arslan's own data")
         # A disk goes along with the folder it is mounted in. Only the folders above it are looked at, never the disk
         # itself, and none on a network share, which may not answer.
         mounts = _mounts()
@@ -180,6 +184,8 @@ class _Places:
     def refusal(self, path: Path, ident: Ident, is_folder: bool, above: list[Ident | None], inside: bool) -> str | None:
         """Why the entry `path` never moves, with no card either; None when it may. `above`: its folders, from its own
         up. `inside`: it is in a work folder where no card is needed."""
+        from server.services import command_sandbox
+
         def own(folder: Ident) -> bool:
             """The work folder is in `folder`, and `path` in the work folder: in a project below ~/Library or a system
             folder, the project's own files are the project's."""
@@ -194,6 +200,10 @@ class _Places:
         for one in chain:
             if one in self.kept:
                 return f"it is {self.kept[one]}, or in it"
+        if command_sandbox.in_a_restore(path):                  # also where its folder can't be listed
+            return "it is Arslan's own data, or in it"
+        if ident in self.ways:
+            return "it is the way to Arslan's own data"         # also in the work folder, where a link is an item
         if ident in self.holds:
             return f"it holds {self.holds[ident]}"
         if not inside and (leads_to := self.kept.get(_ident(path))):

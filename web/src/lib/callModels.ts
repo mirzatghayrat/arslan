@@ -80,6 +80,14 @@ export const ENGLISH_VOICES = [
   { id: 'bm_george', accent: 'british' },
 ] as const;
 
+/** Who speaks in a call in `locale` when neither Google nor a speech server of his own does: the English voice he picked, else the
+ *  first of them; null is the Mac's own voice, in every other language and without the download. */
+export function speaksOnThisMac(locale: string, picked: string, model: CallModel | null): { id: string; his: boolean } | null {
+  if (!locale.startsWith('en') || model?.state !== 'ready') return null;
+  const his = ENGLISH_VOICES.some((v) => v.id === picked);
+  return { id: his ? picked : ENGLISH_VOICES[0].id, his };
+}
+
 /** Plays a sentence of `voice`; the answer stops it. `says`: it began, it couldn't be played, or (null) it is over. */
 export function playSample(voice: string, says: (how: 'playing' | 'failed' | null) => void): () => void {
   const context = new AudioContext();         // within his click, or it stays silent
