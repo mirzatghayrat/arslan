@@ -527,7 +527,8 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
                 copies=copies, proxy_port=proxy_port, trust_service=trust, git_config_ok=git_config_ok,
                 walk_root=walk_root, open_once=open_once, read_only=read_only,
                 unread=UNREAD.get(), decided=decided, private=private, closed_again=closed_again,
-                opens=() if read_only else OPENS.get(), also=() if read_only else WRITE_ALSO.get()) or []
+                opens=() if read_only else OPENS.get(), also=() if read_only else WRITE_ALSO.get(),
+                account_lookup=private is None) or []           # verify's run keeps the base list
         except run_later.TooManyLinks:
             return _not_started(cwd, "workspace", command_sandbox.links_note(cwd))
         except ValueError as exc:                       # SBX-5b: the profile refused the folder to reopen

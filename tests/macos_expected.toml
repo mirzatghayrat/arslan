@@ -19,6 +19,13 @@ markers = 3
 cases = 114
 xfail = 0
 
+# The account lookup: a command in the sandbox can ask who the user is, offline and online, and no host name gets an
+# address; run_python keeps it closed; the process table stays closed. Counted locally.
+["server/sbx/test_account_lookup_kernel.py"]
+markers = 3
+cases = 4
+xfail = 0
+
 # Under every profile (12 kinds), a link one of Arslan's own places is reached through stays as it is, by five
 # layouts of links (60 cases), and what a restore keeps beside the data folder is closed, made before the profile or
 # after it (24 cases); what a profile opens there is still read through the link (3 cases). The same places spelled

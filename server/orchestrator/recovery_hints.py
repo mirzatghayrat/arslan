@@ -140,17 +140,16 @@ _SANDBOX_SWIFT = ((_SANDBOX_SWIFT_PACKAGE, SANDBOX_SWIFT_PACKAGE_HINT),
                   (_SANDBOX_SWIFT_KEYCHAIN, f"{SANDBOX_SWIFT_KEYCHAIN_HINT} {SANDBOX_SWIFT_KEYCHAIN_OUTSIDE}"))
 
 
-# v0.1.69: asking macOS who the user is fails in the command sandbox (`sandbox_profile`: the account lookup is closed), in
-# words that name neither a refusal nor the sandbox: node's `os.userInfo()` and Python's `pwd.getpwuid()`, as printed
-# under the real sandbox on macOS 27.2. Only these lines, on either stream and at any exit code (`… 2>&1 | tail` exits
-# 0). Python's `getpwnam` isn't one: a name can really be missing.
+# v0.1.69: asking macOS who the user is fails in run_python's sandbox (`sandbox_profile`: the account lookup is closed), in
+# words that name neither a refusal nor the sandbox: Python's `pwd.getpwuid()`, and node's `os.userInfo()` in a program it
+# starts, as printed under the real sandbox on macOS 27.2. Only these lines, on either stream. Python's `getpwnam` isn't
+# one: a name can really be missing. A command in the sandbox has the lookup (`command_sandbox._ACCOUNT_LOOKUP`).
 _SANDBOX_ACCOUNT_LOOKUP = re.compile(r"\buv_os_get_passwd returned ENOENT\b|^\s*syscall: 'uv_os_get_passwd'"
                                      r"|^KeyError: ['\"]getpwuid\(\): uid not found: \d+['\"]", re.M)
 ACCOUNT_LOOKUP_HINT = (
-    "The sandbox closes macOS's account lookup, so asking it who the user is fails here (node's `os.userInfo()`, "
-    "Python's `pwd.getpwuid()`); the project isn't at fault. Stay in the sandbox if there is a way: HOME, USER and "
-    "LOGNAME are set, and many tools take the user or their own folder from a variable or an option. In your own code "
-    "use `os.homedir()` and `process.env.USER`, or `Path.home()` and `getpass.getuser()`.")
+    "run_python's sandbox closes macOS's account lookup, so asking it who the user is fails here (Python's "
+    "`pwd.getpwuid()`, node's `os.userInfo()`); the code isn't at fault. A command run with run_command can ask it.")
+#: Said no more; here until the tests that pin it change (tests/server/test_everyday_install_hints_0169.py).
 ACCOUNT_LOOKUP_OUTSIDE = ("Only if the tool can't do without the lookup itself, run it again with outside_sandbox: true "
                           "and a short why, which the user reads before deciding.")
 
@@ -181,9 +180,9 @@ def hint_for(tool_key: str, result: dict) -> str | None:
                  if any(pattern.search(str(result.get(stream) or "")) for stream in ("stderr", "stdout"))]
         if swift:
             return " ".join(swift)
-    if result.get("sandbox") == "workspace" and any(
+    if tool_key == "run_python" and result.get("sandboxed") and any(
             _SANDBOX_ACCOUNT_LOOKUP.search(str(result.get(stream) or "")) for stream in ("stderr", "stdout")):
-        return ACCOUNT_LOOKUP_HINT if result.get("read_only") else f"{ACCOUNT_LOOKUP_HINT} {ACCOUNT_LOOKUP_OUTSIDE}"
+        return ACCOUNT_LOOKUP_HINT
     if result.get("ok"):
         return None
     if tool_key.startswith("mcp_") and _MCP_OUTSIDE_ROOTS.search(str(result.get("error") or "")):

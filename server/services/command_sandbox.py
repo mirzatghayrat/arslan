@@ -73,15 +73,20 @@ _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's
 #: only, where the need is measured; run_python, the artifact checks and MCP servers keep the base list. Anthropic's
 #: sandbox-runtime (Claude Code's sandbox) grants it in its base list.
 _MEMBERSHIP_SERVICE = '(global-name "com.apple.system.opendirectoryd.membership")'
-#: v0.1.69, for the outside floor with the network off only (measured on macOS 27.2). libinfo tells who an account is:
-#: without it a signed `git commit`, ssh-keygen, getpwuid and node's os.userInfo() fail. With it no host name gets an
-#: address (tested); that no question leaves the Mac rests on which services are closed and wasn't captured. sysmond
+#: v0.1.69: who an account is (its names, home, shell and groups). Without it getpwuid, node's os.userInfo(), a signed
+#: `git commit` and ssh-keygen fail, and the tools that ask as they start. For run_command's commands in the sandbox
+#: (`commands_profile(account_lookup=...)`) and the outside floor with the network off; run_python, the artifact checks,
+#: MCP servers and verify's runs keep it closed. With it no host name gets an address and no question goes out (measured on
+#: macOS 27.2, from the resolver's log: Python's two calls). That holds because a host lookup goes to the resolver's
+#: own socket, which the commands profile refuses in every mode: this service opens only beside that (a test holds it). On
+#: a Mac bound to a directory server an account lookup may be answered by that server (not measured).
+_ACCOUNT_LOOKUP = '(global-name "com.apple.system.opendirectoryd.libinfo")'
+#: v0.1.69, for the outside floor with the network off only (measured on macOS 27.2). sysmond
 #: tells which processes run: without it pgrep and pkill fail. So a command here sees every process's command line,
 #: other users' included, and one can hold a key; with the network off, what it reads can only go into a file or
 #: into its output, which the model reads. A request to it is a kind, flags and the columns wanted, the answer a table,
-#: and it serves only programs with Apple's own entitlement for it. Neither is there to fetch or start anything.
-_ACCOUNT_AND_PROCESS_LOOKUPS = ('(global-name "com.apple.system.opendirectoryd.libinfo")',
-                                '(global-name "com.apple.sysmond")')
+#: and it serves only programs with Apple's own entitlement for it. It isn't there to fetch or start anything.
+_PROCESS_LOOKUP = '(global-name "com.apple.sysmond")'
 #: What the start test said last: None while it has given no answer.
 _available: bool | None = None
 _CARRIED: ContextVar[bool | None] = ContextVar("sandbox_answer", default=None)       # `one_answer`
@@ -1115,7 +1120,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False,
                      unread: bool = False, decided: dict | None = None, private: Path | None = None,
                      closed_again: Sequence[Path] = (), shared_tmp: bool = False, opens: Sequence[Path] = (),
-                     also: Sequence[Path] = ()) -> str:
+                     also: Sequence[Path] = (), account_lookup: bool = False) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
     devices and IPC names, listening only online (#1266), and writes only to the writable roots.
@@ -1175,6 +1180,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     OPENED, before every deny, so what is closed or held inside one stays so, and each is walked for run-later files as an
     allowed folder is. The folder itself isn't moved, replaced or linked. One that never opens (`write_also.refusal`), and
     any in plan mode's profile or in verify's, raises ValueError: no profile is built.
+
+    `account_lookup`: for run_command's commands, `_ACCOUNT_LOOKUP` too.
 
     v0.1.66, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or set; a pty
     the command opens itself is its own.
@@ -1324,6 +1331,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if hold.by_name:
         after.deny("file-write*", *hold.by_name)
     after.allow("mach-lookup", _MEMBERSHIP_SERVICE)    # v0.1.67: swiftc and xcrun (`_MEMBERSHIP_SERVICE`)
+    if account_lookup:
+        after.allow("mach-lookup", _ACCOUNT_LOOKUP)
     if trust_service and network == NetworkMode.PROXY:
         after.allow("mach-lookup", _TRUST_SERVICE)
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
@@ -1468,7 +1477,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             allowed: Sequence[Path] = (), read_only: bool = False, unread: bool = False,
             decided: dict | None = None, private: Path | None = None,
             closed_again: Sequence[Path] = (), opens: Sequence[Path] = (),
-            also: Sequence[write_also.Folder] = ()) -> list[str] | None:
+            also: Sequence[write_also.Folder] = (), account_lookup: bool = False) -> list[str] | None:
     """The sandbox-exec prefix for a command in `workspace`, or None where seatbelt
     is missing or cannot start (then the caller runs as before and says so). #813 review 11: `-f` and a profile file
     (`write_profile`) the caller removes (`remove_profile(profile_path(prefix))`) once the process has exited.
@@ -1519,7 +1528,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
                                     open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
                                     unread=unread, decided=decided, private=private, closed_again=closed_again,
-                                    opens=opens, also=[p.path for p in opened],
+                                    opens=opens, also=[p.path for p in opened], account_lookup=account_lookup,
                                     shared_tmp=private is None,          # D3: run_command's commands only
                                     cache=pins[2 if temp is not None else 1].path
                                     if private is not None and cache.exists() else None)
@@ -1560,7 +1569,7 @@ def _network_off(rules: Profile) -> None:
     """v0.1.69: the start of the outside floor with the network off, an allow list on `(deny default)`. Refusing the
     command's own sockets wasn't enough: work it handed to something outside its profile kept the network. So it also
     can't look up a macOS service but the ones a command in the sandbox may (`mach_services`, `_MEMBERSHIP_SERVICE`)
-    and `_ACCOUNT_AND_PROCESS_LOOKUPS` (none of them fetches or starts anything), open an app or a file in one, run
+    and `_ACCOUNT_LOOKUP` and `_PROCESS_LOOKUP` (none of them fetches or starts anything), open an app or a file in one, run
     `launchctl`, mount a disk or a network share, drive hardware (a serial device still opens for reading), or write or
     set a device but its own descriptors and terminals (`written_devices`).
 
@@ -1571,7 +1580,7 @@ def _network_off(rules: Profile) -> None:
         rules.allow(operations)
     rules.deny("file-write* file-write-data file-ioctl file-revoke",
                f"(require-all {subpath('/dev')} (require-not (require-any {' '.join(written_devices())})))")
-    rules.allow("mach-lookup", *mach_services(NetworkMode.NONE), _MEMBERSHIP_SERVICE, *_ACCOUNT_AND_PROCESS_LOOKUPS)
+    rules.allow("mach-lookup", *mach_services(NetworkMode.NONE), _MEMBERSHIP_SERVICE, _ACCOUNT_LOOKUP, _PROCESS_LOOKUP)
 
 
 def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_folder: Path | None = None,
