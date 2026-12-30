@@ -1417,7 +1417,7 @@ async def _step_notes(request: TurnRequest, state: TurnState, mode: StepMode) ->
 
 def _evidence_kept(state: TurnState) -> bool:
     """#1115 review: whether an earlier step's status block that carries the evidence rules is still in this turn's
-    trajectory. A provider with APPENDS_STATUS (Claude, Gemini) keeps every step's status there (K1), so adding the
+    trajectory. A provider with APPENDS_STATUS (Claude, Gemini, DeepSeek) keeps every step's status there (K1), so adding the
     rules each step would stack a copy per step (about 1.2k tokens each); once is enough while that block is kept. The
     legacy rendering drops kept blocks and attaches only the current status, so there they go every step; and if
     fitting the history dropped the block that had them, they go again. The whole rules, never a head of them: a

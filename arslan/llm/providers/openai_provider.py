@@ -65,6 +65,19 @@ class OpenAIProvider(BaseLLMProvider):
         return http_pool.borrowed("openai", self.base_url, trust_env=not loopback_endpoint(self.base_url),
                                   transport=self._transport)
 
+    @property
+    def APPENDS_STATUS(self) -> bool:  # noqa: N802 — the flag Claude's and Gemini's providers set (K1)
+        """#1311: whether a step's status is kept as a user message of its own after the step's results, so that each
+        request starts with the whole one before it and the prefix cache reads every result. Glued onto the last
+        result (agent_status.attach), the status changed that result at the next step and it was charged for again.
+
+        Only at DeepSeek's own address: its published encoder joins user messages that follow tool messages with them
+        into one user block, and with tools in the request it keeps every step's reasoning. The other vendors'
+        documentation doesn't say a user message may come there (Mistral's lists the orders without it), and some
+        drop the reasoning before the last user message (Qwen's preserve_thinking, GLM's clear_thinking)."""
+        from arslan.llm.output_budget import DEEPSEEK_BASES
+        return stands_for(self.base_url).rstrip("/") in DEEPSEEK_BASES
+
     def streams_tool_calls(self) -> bool:
         """Endpoints whose streamed tool calls are known to be complete. Others
         (older local servers often send partial tool-call deltas) stay

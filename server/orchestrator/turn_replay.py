@@ -30,9 +30,10 @@ the host added to (arslan.py).
 
 Claude on its native path, where the API clears old tool results itself (model_step._server_trims), and an
 OpenAI-compatible endpoint on the native protocol (DeepSeek and OpenAI cache by byte-identical prefix too; measured at
-1.84x an append-only reference on text replay). There the step's status rides on the request's last message and is
-never stored (agent_status.attach), so the next turn's first request repeats the last request up to that message; and
-near the window the turn's own trimming (K4a) edits earlier messages, as compaction does.
+1.84x an append-only reference on text replay). DeepSeek's own endpoint keeps each step's status there too (#1311,
+OpenAIProvider.APPENDS_STATUS); elsewhere it rides on the request's last message and is never stored
+(agent_status.attach), so the next turn's first request repeats the last request up to that message. Near the window
+the turn's own trimming (K4a) edits earlier messages, as compaction does.
 """
 from __future__ import annotations
 

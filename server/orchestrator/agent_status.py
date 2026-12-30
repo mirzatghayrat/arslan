@@ -9,18 +9,19 @@ work the same way). So, per request:
   plan, work done so far, and the step notes that used to be appended to the
   system prompt (forced step, wrap-up, research scope, compaction);
 - rendered for this request and never stored: history does not pile up stale
-  copies, the next step gets a fresh one. 0.1.63 K1: except on Claude's and
-  Gemini's native path, where nothing already sent may change: there each
-  step's block is stored once, after its results (trajectory.status);
+  copies, the next step gets a fresh one. 0.1.63 K1: except on the native path
+  of Claude, Gemini and DeepSeek's own endpoint (#1311), where nothing already
+  sent may change: there each step's block is stored once, after its results
+  (trajectory.status), and the prefix cache reads every result;
 - the system prompt stays byte-identical for the whole turn, so the provider's
   prefix cache holds (before 0.1.50 a note appended mid-turn changed the system
   prompt and invalidated the whole cached prefix from then on);
 - appended to the LAST message already in the request (the user turn or the
-  newest tool result), never sent as a new user message. DeepSeek's thinking
-  template drops the reasoning of assistant messages that come before the
-  latest user message, so a status user turn on every step would discard the
-  in-turn reasoning the native protocol passes back. (The S10 probe only showed
-  that the API accepts such shapes, not what the template keeps.)
+  newest tool result), never sent as a new user message, everywhere else: some
+  thinking templates drop the reasoning of assistant messages that come before
+  the latest user message, so a status user turn on every step would discard the
+  in-turn reasoning the native protocol passes back. DeepSeek's did; its V4
+  encoder keeps all of it in a request with tools, as its API guide says.
 """
 from __future__ import annotations
 
