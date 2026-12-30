@@ -323,6 +323,8 @@ async def decide(req: Request, ctx: Context) -> Decision:
     # only the user answers (one list, not a second check here). It never touches `_ask` (S5b's).
     if _ASKER.get() is not None and _widened(req, mode):
         decision = Decision(True, "mode")
+        if req.kind in ("command", "outside") and (unread := _unreadable(req.detail)):
+            req = replace(req, extra={**req.extra, "unread": unread})     # #1353: the ledger says what kind of line it was
         await _record(req, ctx, mode, decision)
         return _done(decision)
     # S1 (U14 a): with nobody to ask (a scheduled run), nothing standing answers: an "Always" rule or a
@@ -1041,11 +1043,6 @@ _CHECKOUT = re.compile(r"(?<![\w.-])(?:checkout|switch)(?![\w.-])", re.IGNORECAS
 _OVERWRITES = re.compile(r"(?<!\S)(?:--|-[a-z]*f[a-z]*|--fo(?:r(?:c(?:e)?)?)?)(?![^\s;|&<>()`])", re.IGNORECASE)
 #: The policy's own rules for a delete.
 _DELETE_RULES = frozenset({"delete-outside"})
-#: Text that may make a word bash runs out of another (`$'\x72m'`, `$X`, `r${x}m`, `$(echo rm)`, a backquote): a line the
-#: policy can't read that holds one may spell any program, so it counts as one that removes files.
-_EXPANDS = re.compile(r"[$`]")
-
-
 #: #1266 row 4, review 8 (R2): the working folder of the command a card is deciding, set by `command_confirm` around
 #: both the command card and the card that leaves the sandbox (`approvals.CARD_FOLDER`, which also keys the card's
 #: de-duplication, was set around the first only, so the second judged deletes with no folder).
@@ -1068,13 +1065,13 @@ _GIT_OPTIONS_WITH_A_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "
 def _spelled_removing(detail: str) -> bool:
     """Whether a git, tar, rsync or find command on the line has a spelled option name (#1329: glued behind what spells
     it too, `$E--unlink-first`), a spelled git subcommand, or a spelled word after a git subcommand that can overwrite or
-    remove (see `_SPELLS`)."""
+    remove (see `_SPELLS`). In a line the policy can't read, the words after such a program's name."""
     from server.services import terminal_policy as tp
     try:
         commands = tp._command_words(detail)
     except Exception:  # noqa: BLE001 — a line the reader refuses is the unreadable rules' to judge
         return False
-    for words in commands:
+    for words in [*commands, *(tp.words_from(detail, _SPELLED_PROGRAMS) if _unreadable(detail) else ())]:
         if not words or words[0].rsplit("/", 1)[-1].lower() not in _SPELLED_PROGRAMS:
             continue
         program, args, sub = words[0].rsplit("/", 1)[-1].lower(), list(words[1:]), None
@@ -1100,11 +1097,13 @@ def _spelled_removing(detail: str) -> bool:
 def _removes_files(detail: str, rules) -> bool:
     """Whether the line may delete or remove files (design A): a word of `_REMOVES`, a removing long option, a
     checkout or switch that overwrites changes, or a delete rule. Read with quotes taken out (`R""M` is `rm` to bash);
-    a line the policy can't read that holds a `$` or a backquote counts too, as it may spell any program, and so
-    does a removing option or git subcommand spelled from `$`, a backquote, a glob or a brace (`_spelled_removing`)."""
+    in a line the policy can't read, a program's name that `$` or a backquote spells counts too (`$X f`; #1353: not one
+    that is only an argument, a value or text), and so does a removing option or git subcommand spelled from `$`, a
+    backquote, a glob or a brace (`_spelled_removing`)."""
+    from server.services import terminal_policy as tp
     plain = re.sub(r"\$(?=['\"])|[\"'\\]", "", detail)
     options = (o.lower() for o in _LONG_OPTION.findall(plain))
-    return bool(_REMOVES.search(plain) or rules & _DELETE_RULES or (_EXPANDS.search(detail) and _unreadable(detail))
+    return bool(_REMOVES.search(plain) or rules & _DELETE_RULES or (_unreadable(detail) and tp.spells_a_program(detail))
                 or _spelled_removing(detail)
                 or (_CHECKOUT.search(plain) and _OVERWRITES.search(plain))
                 or any(o.startswith((*_REMOVING_OPTIONS, _RECURSIVE_UNLINK)) or (len(o) >= 2 and any(n.startswith(o) for n in _REMOVING_OPTIONS))
@@ -1152,16 +1151,19 @@ def _placed_inside(detail: str, cwd) -> bool:
         return False
 
 
-def _unreadable(detail: str) -> bool:
+def _unreadable(detail: str) -> str:
     """The policy's own "can't read it" verdict, read directly (`ask_rules` drops `unreadable` once a named rule
-    matches): text the parser refuses, code hidden in an argument, a command hidden in an option (`vim -c`), or a
-    line the reader doesn't understand. What such a line writes or starts can't be told."""
+    matches), and why (`command_confirm.UNREADABLE`'s keys, else "not-understood"), or "": text the parser refuses, code
+    hidden in an argument, a command hidden in an option (`vim -c`), or a line the reader doesn't understand. What such a
+    line writes or starts can't be told."""
     from server.services import terminal_policy as tp
+    from server.services.command_confirm import UNREADABLE
     try:
-        return bool(tp._unparseable(detail) or tp._hidden_code(tp._detection_texts(detail))
-                    or tp._option_command(tp._command_words(detail)) or tp._not_understood(detail))
+        why = (tp._unparseable(detail) or tp._hidden_code(tp._detection_texts(detail))
+               or tp._option_command(tp._command_words(detail)) or tp._not_understood(detail))
+        return UNREADABLE.get(why, "not-understood") if why else ""
     except Exception:  # noqa: BLE001 — fails closed: a reading that breaks is a line it can't read
-        return True
+        return "not-understood"
 
 
 def _full_access_runs(req: Request) -> bool:
@@ -1173,18 +1175,19 @@ def _full_access_runs(req: Request) -> bool:
         identity (design A: `_removes_files`, `_placed_inside`);
       - `launchctl` (`_launchctl`): the user's own click starts it, as since 2026-12-01;
       - a rule in `_FULL_ACCESS_ASKS`, each for the risk named there, matched on its own beside the line's other
-        rules; a line the reader can't parse names only `unreadable`, which `_unreadable` below reads where it
-        counts (outside the sandbox, or home as the working folder); elsewhere the kernel holds it;
+        rules;
       - outside the sandbox, `open`, `at` or `batch` anywhere in the line (`_hands_off`, read on every command's words,
         whatever else the line matched): LaunchServices and atrun run what they're handed outside every profile;
-      - outside the sandbox, and in it where the working folder is home or holds it (`Request.home_writable`: there
-        the sandbox may write all of home, so S2a-3's ruling 7 asks), a write into a file that runs later
-        (`hard_rules._writes_run_later`) or a line it can't read (`_unreadable`): outside, only the click on its own
-        card lets it through (HR-3's lift, `command_gate`), so the card is asked, never a refusal after the mode's
-        yes; at home a card that shows is asked, and a line the gate runs with no card there (a plain run-later
-        write, alone or beside force-quitting) is a named known limit (SECURITY.md). The named risk: code that runs later, outside any
-        sandbox, unseen (git hooks, a LaunchAgent, `.envrc`), or launchctl in a form the reader can't see. In the
-        sandbox the kernel holds those files and launchctl, so they aren't asked there;
+      - outside the sandbox, a write into a file that runs later, or that it can't name: code that runs later, outside any
+        sandbox, unseen (git hooks, a LaunchAgent, `.envrc`). In the sandbox the kernel holds those files;
+      - outside the sandbox, what the text of a line it can't read still shows (`terminal_policy.unread_shows`), code it downloads and
+        runs at once above all. That a line can't be read is by itself no reason to ask there (#1353, the owner's decision
+        of 2026-12-30, as Claude Code's bypassPermissions does): what a program or a script deletes, or sets to run later,
+        isn't seen. The outside floor still refuses launchctl to it (`CommandPlan.holds_launchctl`);
+      - these three in the sandbox too where the working folder is home or holds it (`Request.home_writable`: there the
+        sandbox may write all of home, so S2a-3's ruling 7 asks): never more than the same line asks outside. A line the
+        gate runs with no card there (a plain run-later write, alone or beside force-quitting) is a named known limit
+        (SECURITY.md);
       - a request that isn't well formed (no text; an outside card with no rule list): it fails closed.
     What never reaches a card (layer ①, Arslan's own data, critical paths) stays refused before this. Money, sending
     through Hands, sites, shortcuts, the network after outside content and the other once-only kinds are other kinds,
@@ -1226,7 +1229,9 @@ def _full_access_runs(req: Request) -> bool:
                          and req.target.startswith("rules:") else set())     # the card's own rule list, too
         if _removes_files(detail, named) and not _placed_inside(detail, CARD_WORK_FOLDER.get()):
             return False
-        return not (outside and (_unreadable(detail) or hard_rules._writes_run_later(replace(req, kind="command"))))
+        later = hard_rules._writes_run_later(replace(req, kind="command")) and not terminal_policy.later_unread(
+            detail, terminal_policy.run_later_targets(detail))
+        return not (outside and (later or _unreadable(detail) and terminal_policy.unread_shows(detail)))
     except Exception:  # noqa: BLE001 — fails closed: a reading that breaks asks
         return False
 

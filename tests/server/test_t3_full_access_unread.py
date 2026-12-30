@@ -4,8 +4,9 @@ sandbox's usual network rules for such a command (judged by destination at the p
 
 Before T3 it took the `unreadable` card wherever the working folder was home or held it, a card `hard_rules.never_auto`
 keeps from the mode, so Full access asked it every time (29 such cards in the user's own data). Nothing else changes:
-"Ask every step" and the default mode keep the card there; a named rule beside `unreadable`, asking to leave the
-sandbox (D2), and a sandbox that can't start still ask under Full access."""
+"Ask every step" and the default mode keep the card there; a named rule beside `unreadable` still asks. Asking to leave
+the sandbox (D2) and a sandbox that can't start still go through the card's own decision, which Full access has answered
+since #1353 (test_1353_full_access_unread_outside.py)."""
 import pytest
 
 from server.orchestrator import command_gate, tool_loop
@@ -97,15 +98,15 @@ async def test_under_full_access_a_named_rule_beside_it_still_asks(monkeypatch):
     assert len(cards) == 1 and runs == [], (result, cards)
 
 
-async def test_under_full_access_asking_to_leave_the_sandbox_is_unchanged(monkeypatch):
-    """D2 and the existing rule: Full access lets a command out unasked only when, read outside, it has no rule; an
-    unread one has one, so its outside card still asks."""
+async def test_under_full_access_asking_to_leave_the_sandbox_still_takes_its_cards_decision(monkeypatch):
+    """The gate never lets a command out by itself: the outside card is decided (`command_confirm`, stood in for here),
+    and only there does the mode answer it (#1353)."""
     result, runs, cards = await _run(monkeypatch, {"command": UNREAD, "outside_sandbox": True, "why": "w"},
                                      "full_access")
     assert [c.get("sandbox") for c in cards] == ["outside"] and runs == [], (result, cards)
 
 
-async def test_under_full_access_with_no_sandbox_it_still_asks(monkeypatch):
+async def test_under_full_access_with_no_sandbox_it_still_takes_its_cards_decision(monkeypatch):
     monkeypatch.setattr(command_sandbox, "available", lambda: False)
     result, runs, cards = await _run(monkeypatch, {"command": UNREAD}, "full_access")
     assert len(cards) == 1 and runs == [], (result, cards)

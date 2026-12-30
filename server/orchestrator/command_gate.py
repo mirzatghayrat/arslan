@@ -650,6 +650,13 @@ async def _app_data(d: "_Draft", args: dict, confirm_command, conversation_id: s
             **approvals.unanswered()}
 
 
+def _lifted(d: _Draft, decided) -> bool:
+    """HR-3 part 1: whether this yes lets a command with run-later targets run outside the sandbox: the user's own click,
+    or, where all there is to say is that the text can't be read (`later_line` is empty), the mode's (#1353; only Full
+    access answers a command, by `permissions._full_access_runs`)."""
+    return decided is not None and (decided.by == "user" or decided.by == "mode" and not d.later_line)
+
+
 def _run_later_refused(targets) -> dict:
     """HR-3 part 1: a command that writes a file that runs later, outside the sandbox, approved by anything but the
     user's own click on its card (a remembered answer, a callback that recorded no click): it doesn't run."""
@@ -940,13 +947,13 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
     # never by the conversation's grant, a stored grant or rule, or the mode. Its card is this time only and names the
     # file (`run_later`, the confirm callback's), and so is the outside card when the model asks to leave.
     # Text the reader doesn't understand is unknown there, so a hit too, all the way to the lift (⓪Plan's review,
-    # blocker 2): only the user's click on its own card lets it run, never a yes recorded as a grant. Its card is a
+    # blocker 2): the user's click on its own card lets it run, never a yes recorded as a grant, and so does Full access,
+    # which asks about what such a text shows and no more (#1353: `_lifted`). Its card is a
     # rules card already (`unreadable` or a named layer ② rule), once-only, so the card itself takes a file line only where the
     # text names a file all the same.
     d.later = tuple(terminal_policy.run_later_targets(command))
-    unread = d.later == (terminal_policy.RUN_LATER_UNKNOWN,) and terminal_policy.reading(command).refused
-    d.later_line = () if unread else d.later
-    d.lift = bool(d.later) and d.outside        # the command's own click is the only thing that lets it run
+    d.later_line = () if terminal_policy.later_unread(command, d.later) else d.later
+    d.lift = bool(d.later) and d.outside        # `_lifted` says whose yes lets it run
     d.net_due = _network_card_due(command, args, sandboxed=d.confined and not d.wants_out and not d.run_outside)
     d.net_kw = {"network": True} if d.net_due else {}
     return None
@@ -1224,8 +1231,8 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     decided = permissions.LAST_DECISION.get()
     d.net_clicked = d.net_due and decided is not None and decided.by == "user"
     d.clicked = decided is not None and decided.by == "user"     # v0.1.66: else the floor holds launchctl
-    if d.later and not (decided is not None and decided.by == "user"):
-        return _run_later_refused(d.later)         # HR-3 part 1: only the user's click on this card lifts it
+    if d.later and not _lifted(d, decided):
+        return _run_later_refused(d.later)
     # S2a-1: the plain outside card records whose click approved it (approvals.LAST_ANSWERED_BY);
     # only the asking window's own ("mac") unlocks a bare run. A conversation grant shows no card.
     d.unwrapped, d.kept_wrapped = _bare_once(
@@ -1333,8 +1340,8 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     if d.clicked and about:
         # a file that changed while the card stood takes the site out
         d.sends = await _opened_by_the_click(d, about & await _sends_to(d), conversation_id)
-    if d.lift and not d.clicked:
-        return _run_later_refused(d.later)          # a yes that wasn't the user's click on this card (fails closed)
+    if d.lift and not _lifted(d, decided):
+        return _run_later_refused(d.later)
     return None
 
 

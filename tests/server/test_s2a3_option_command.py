@@ -142,7 +142,8 @@ def test_a_genuine_end_of_options_leaves_command_shaped_operands_alone(command, 
 
 @pytest.mark.parametrize("command", REGRESSIONS)
 @pytest.mark.parametrize("sandbox", [None, "outside"])
-async def test_full_access_still_shows_the_option_commands_card(command, sandbox, execution_db, monkeypatch):
+async def test_full_access_answers_the_option_commands_card(command, sandbox, execution_db, monkeypatch):
+    """#1353 (the owner's decision of 2026-12-30): outside the sandbox too."""
     from server.orchestrator import command_gate
     from server.services import card_purpose, permission_store
     from tests.server.test_s5a_permission_modes import Asker, _set
@@ -161,16 +162,8 @@ async def test_full_access_still_shows_the_option_commands_card(command, sandbox
     monkeypatch.setattr(card_purpose, "language", language)
     asker = Asker()                                  # denies: no executor or payload is run
     allowed = await command_confirm.Confirmations("option-command", asker=asker).command(command, [], sandbox=sandbox)
-    if sandbox is None:
-        # #1266 row 4: in the sandbox Full access answers it (the kernel holds what it writes and launchctl)
-        assert allowed is True and asker.frames == [] and permissions.LAST_DECISION.get().by == "mode"
-        return
-    assert allowed is False
-    assert permissions.LAST_DECISION.get().by == "user"
-    [frame] = asker.frames
-    assert frame["rules"] == [UNREADABLE]
-    assert frame["unreadable"] == "option-command"
-    assert frame["perm_kind"] == ("outside" if sandbox else "command")
+    # #1266 row 4: in the sandbox the kernel holds what it writes and launchctl; outside, #1353
+    assert allowed is True and asker.frames == [] and permissions.LAST_DECISION.get().by == "mode"
 
 
 async def test_a_hidden_option_intentionally_runs_offline_without_a_card_in_the_sandbox(monkeypatch):
