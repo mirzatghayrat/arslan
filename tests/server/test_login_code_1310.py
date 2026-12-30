@@ -228,10 +228,51 @@ def test_a_value_a_person_says_is_still_a_credential(words):
     assert content_policy.contains_credential(words) and "[secret removed]" in content_policy.without_credentials(words)
 
 
+@pytest.mark.parametrize("words", [
+    "密码是：sunshine", "密码是:sunshine", "密码为：芝麻开门", "密钥是=sunshine", "my password is:sunshine", "the api key is=sunshine",
+    "my password is Müller99", "my password is пароль99", "my password is 小明123456", "my password is correct-horse-battery-staple",
+    "my password is blue+green", "my password is open/sesame", "my password is what?ever", "my password is Sonne€",
+    "my password is \"blue+green\"", "the api key is " + "abcdefgh" * 3, "ｍｙ password is Müller99", "Password is Müller99?"])
+def test_what_follows_is_and_looks_real_is_held(words):
+    assert content_policy.contains_credential(words) and "[secret removed]" in content_policy.without_credentials(words)
+    assert not content_policy.contains_credential(content_policy.without_credentials(words))
+
+
+@pytest.mark.parametrize("value", ["Müller99", "blue+green", "Sonne€", "abc123", "what?ever", "correct-horse-battery-staple"])
+@pytest.mark.parametrize("label", ["password", "api key", "access token"])
+def test_what_a_tool_call_refuses_after_is_a_message_holds_too(label, value):
+    words = f"my {label} is {value}"
+    assert content_policy.contains_secret(words) and content_policy.contains_credential(words)
+
+
+@pytest.mark.parametrize("words, held", [
+    ("密码是必填的，长度至少8位", False), ("密钥是不是过期了？昨天10点还能用", False), ("Cookie是跨域的吗？端口是3000和8000", False), ("密码是什么；第2个呢", False),
+    ("密码是abc?123", True), ("密码是P@ss,word1", True), ("密码是abc,123", True), ("密码是hunter22，帮我登录", True), ("密码是小明123456。", True), ("密码是第2个吗？", True)])
+def test_a_mark_ends_the_run_only_behind_a_chinese_character(words, held):
+    assert content_policy.contains_credential(words) is held
+
+
+#: A setting whose name only begins with a label, looked up with its default.
+LOOKUPS = ['EXPIRE = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"))', 'URL = os.environ.get("ACCESS_TOKEN_URL", "https://x.example/oauth2/token")',
+           'TIMEOUT = int(os.environ.get("PASSWORD_RESET_TIMEOUT", "3600"))', 'PATH = os.getenv("DB_PASSWORD_FILE", "/run/secrets/db1")',
+           'HEADER = os.getenv("API_KEY_HEADER", "X-Api-Key-2")', 'TTL = os.getenv("REFRESH_TOKEN_TTL", "86400")']
+
+
+@pytest.mark.parametrize("line", LOOKUPS)
+def test_a_setting_looked_up_by_a_longer_name_is_written(line):
+    assert not content_policy.contains_secret(line) and content_policy.secret_kind({"content": f"import os\n{line}\n"}) is None
+
+
+@pytest.mark.parametrize("line", ['x = getenv("DB_PASSWORD", "Tp886612")', "x = os.environ.get('MY_API_KEY', 'Tp886612')",
+                                  'password = getenv("DB_PASSWORD_PROD", "Tp886612")'])
+def test_a_default_of_the_label_itself_is_held(line):
+    assert content_policy.contains_secret(line)
+
+
 def test_what_a_message_does_not_tell_apart_on_purpose():
-    for words in ("密码是base64编码的吗", "access token 是 OAuth2 的吗", "密码：在哪里改？", "密码是什么？我有3个账号"):      # still held back
+    for words in ("密码是base64编码的吗", "access token 是 OAuth2 的吗", "密码：在哪里改？", "password is synthetic-private-value"):      # held back
         assert content_policy.contains_credential(words), words
-    for words in ("my password is sunshine", "password is synthetic-private-value"):      # no longer
+    for words in ("my password is sunshine", "密码是什么？我有3个账号"):      # not
         assert not content_policy.contains_credential(words), words
 
 
@@ -262,7 +303,7 @@ def test_memory_and_masks_keep_the_rule_they_had():
 #: Starts a pattern could try again and again, repeated to 1 MB, and as many labels as fit.
 _HOSTILE = ["password: ", "password:f(", "password: {", "password= x ", "password: f(a, b=1) ", "password: a.b.", "password: String(8)",
             "password: ::a", "password: " + "(a,b=1" * 60 + " ", "password: getenv(x" + "y" * 70 + ",", 'getenv("x_password', "password:" + "\n" * 300,
-            "password: " + "test-" * 58 + "\n", "password", "密码：天 ", "a", " ", "1", "passwordis", "api_key为", "密码是", "model/", "密码是" + "天" * 79, "cookie是a!天",
+            "password: " + "test-" * 58 + "\n", "password", "密码：天 ", "a", " ", "1", "passwordis", "api_key为", "密码是", "model/", "密码是" + "天" * 79, "密码是天?", "密码是：", "my password is ", "password is a+b ", "cookie是a!天",
             "cookie是" + "a" * 199]
 
 

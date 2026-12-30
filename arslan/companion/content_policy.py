@@ -25,11 +25,11 @@ _LABELS = (r"(?:password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?toke
 #: name an ASCII word, after a Chinese one any run ("验证码是6位数字"). A sentence's punctuation is no symbol, but for the `!`
 #: of a run that is all ASCII ("cookie是letmein!").
 _IS_VALUE = (r"(?:is|是|为)\s*(?=[!-~]{0,200}[\d!@#$%^&*])[!-~]{4,}",
-             r"(?:是|为)\s*(?:(?=[^\s，。]{0,80}(?:[\d_]|[^\w\s.,?!;:'\"()。，、？！；：（）“”‘’「」『』《》〈〉【】…—]))[^\s，。]{4,}"
+             r"(?:是|为)\s*(?:(?=(?:[^\s，。?!,.;:()]|(?<![\u3400-\u9fff])[?!,.;:()]){0,80}(?:[\d_]|[^\w\s.,?!;:'\"()。，、？！；：（）“”‘’「」『』《》〈〉【】…—]))[^\s，。]{4,}"
              r"|(?=[!-~]*!)[!-~]{4,}+(?![^\s，。]))")
 _LABELLED = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    _LABELS[0] + rf"[\"']?\s*(?:[=:]\s*[^\s]{{4,}}|{_IS_VALUE[0]})",
-    _LABELS[1] + rf"\s*(?:[=:：]\s*[^\s，。]{{4,}}|{_IS_VALUE[1]})",
+    _LABELS[0] + rf"[\"']?\s*(?:(?:is\s*(?=[=:]\S))?[=:]\s*[^\s]{{4,}}|{_IS_VALUE[0]})",
+    _LABELS[1] + rf"\s*(?:(?:(?:是|为)\s*(?=[=:：][^\s，。]))?[=:：]\s*[^\s，。]{{4,}}|{_IS_VALUE[1]})",
 ))
 _SECRET_PATTERNS = _SECRET_SHAPES + _LABELLED
 _LABELLED_VALUE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
@@ -37,12 +37,16 @@ _LABELLED_VALUE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     _LABELS[1] + r"\s*(?:是|为|=|:|：)\s*[\"'`]?([^\s，。\"'`]{4,})",
 ))
 
+#: The word after an English name and "is", judged as in a tool call too, so that this screen holds no less there.
+_SAID = re.compile(_LABELS[0] + r"[\"']?\s*is\s*[\"'`]?([^\s\"'`]{4,})", re.IGNORECASE)
+
 
 def contains_credential(content: str) -> bool:
     """A safety screen, not a guarantee that every possible secret is detectable. Memory, notes and task records use
     it: there a label with anything after it ("password: …") is held back."""
     normalized = unicodedata.normalize("NFKC", content)
-    return any(pattern.search(normalized) for pattern in _SECRET_PATTERNS)
+    return any(pattern.search(normalized) for pattern in _SECRET_PATTERNS) or any(
+        _secret_value(said.group(1).rstrip("?")) for said in _SAID.finditer(normalized))
 
 
 #: The whole value is a variable, placeholder, mask or call shape, not a value, and only when the shape itself is
@@ -78,7 +82,7 @@ _NAMED = re.compile(r"[%${:@&*(]*(?:[A-Za-z_]+(?:\.|::|->|\?\.))*"
 _MADE_UP = re.compile(r"(?i:(?=.*(?:test|example|dummy|fake|sample|placeholder))(?:(?:test|example|dummy|fake|sample|placeholder"
                       r"|not|real|a|my|password|pass|secret|token|key)[-_]?){2,}\d{0,3})")
 #: A string that is a default, on the label's line: `password: str = "…"`, `getenv("DB_PASSWORD", "…")`.
-_DEFAULT = re.compile(rf"(?:(?:getenv|environ\.get)\([\"']\w{{0,40}}?(?:{_LABELS[0]})\w{{0,20}}[\"'],|(?:{_LABELS[0]}|{_LABELS[1]})(?![\w.])[\"']?\]?(?: ?[:=]{{1,2}})?"
+_DEFAULT = re.compile(rf"(?:(?:getenv|environ\.get)\([\"']\w{{0,40}}?(?:{_LABELS[0]})[\"'],|(?:{_LABELS[0]}|{_LABELS[1]})(?![\w.])[\"']?\]?(?: ?[:=]{{1,2}})?"
                       r"(?=[^\n\"']{0,120}[\"'])[\w.:|\[\]()? ]{0,60}?(?:=|\|\||\?\?|\bor|\bdefault\(|\([^()\n]{0,60},))"
                       r"\s?[\"']([^\s\"']{4,})[\"']", re.IGNORECASE)
 _WORD_JOINERS = "_-.'"
@@ -166,6 +170,7 @@ def without_credentials(content: str) -> str:
         text = _PRIVATE_KEY_BLOCK.sub(REMOVED, text)
         for pattern in _SECRET_PATTERNS:
             text = pattern.sub(REMOVED, text)
+        text = _SAID.sub(lambda said: REMOVED if _secret_value(said.group(1).rstrip("?")) else said.group(0), text)
         if not contains_credential(text):
             break
         text = unicodedata.normalize("NFKC", text)
