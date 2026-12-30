@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -908,6 +909,39 @@ def test_the_share_from_the_cache_is_by_tokens_over_the_measured_runs():
     assert share("N2") == "0% / -" and share("all") == share("other") == "15% / 75%"
     head = next(x for x in lines if x.startswith("task")).split(" | ")
     assert head[7].strip() == "cost a run" and head[8].strip() == "input from"
+
+
+def test_the_turns_not_kept_for_an_exact_replay_are_counted_from_the_instances_record(tmp_path, monkeypatch):
+    def record(name: str, *messages) -> str:
+        data = tmp_path / name
+        data.mkdir()
+        con = sqlite3.connect(data / "arslan.db")
+        con.execute("create table arslan_messages (id integer primary key, role text, tool_results text, native_turn text)")
+        con.executemany("insert into arslan_messages (role, tool_results, native_turn) values (?, ?, ?)", messages)
+        con.commit()
+        con.close()
+        return str(data)
+    user, exact, as_text = ("user", None, None), ("arslan", "x" * 9, "{}"), ("arslan", "x" * 200_000, None)
+    assert pc.turns_kept(record("a", user, as_text, user, exact)) == [False, True]
+    assert pc.turns_kept(record("b", user, as_text, exact, as_text, user)) == [True, False]          # the last has no answer
+    assert pc.turns_kept(record("c")) is None is pc.turns_kept("") is pc.turns_kept(str(tmp_path / "none"))
+    (tmp_path / "d").mkdir()
+    sqlite3.connect(tmp_path / "d/arslan.db").close()
+    assert pc.turns_kept(str(tmp_path / "d")) is None
+    done = _three("N3", 3, 3) + _three("N1", 3, 3)
+    for row in done:
+        row["turns_kept"] = [True, True] if row["task"] == "N3" else [True]
+    done[0]["turns_kept"], done[1]["turns_kept"], done[3]["turns_kept"], done[6]["turns_kept"] = [False, True], [False, False], [True, False], [False]
+    done.append(_row("old", "N2", 1, "not_measured", "cut", turns_kept=[False]))
+
+    def line():
+        return next(x for x in pc.shown(SETUP, pc.compared(SETUP, done), 0, 10).splitlines() if x.startswith("Turns not kept"))
+    assert line() == ("Turns not kept to be replayed exactly, for every reason, not size alone: old 4 of 9, new 1 of 9; of those with a "
+                      "message after them: old 2 of 3, new 0 of 3.")
+    done[7]["turns_kept"] = None
+    assert "old 4 of 8" in line() and line().endswith(" Runs without a record of it: 1.")
+    monkeypatch.setattr(pc, "turns_kept", lambda data: [True] if data else None)
+    assert _one(monkeypatch)["turns_kept"] == [True]
 
 
 def test_the_same_words_go_on_and_others_are_another_comparison():

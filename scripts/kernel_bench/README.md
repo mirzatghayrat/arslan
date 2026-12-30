@@ -443,6 +443,9 @@ The comparison:
   counts as none.
 - **Input from the cache**: the provider's cached tokens out of all input tokens, over the measured runs. When it differs, so
   does the cost, and that isn't the text's doing alone.
+- **Turns not kept to be replayed exactly** (a line under the table): from the instance's own record. The next message sends
+  such a turn as text, which the cache doesn't have. It covers every reason, not size alone, and the reason isn't recorded;
+  so it is the most that size can have caused.
 - **One run apart** is "run again" and concludes nothing: `--again N2` makes three more with each text.
 - **To read:** `prompt_compare read <run> passed|failed --who <name>`. It never overrules the code.
 - `pictures --out <folder> --key <file>`: both pages in the installed Chrome, 1280 and 390 wide, under neutral names in an
