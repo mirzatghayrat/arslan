@@ -136,7 +136,7 @@ def _closed_ids() -> set[tuple[int, int]]:
     the next one, since a place can be made, or made again, at any moment."""
     from server.services import command_sandbox, project_folders
     from server.services.workspace_paths import green_roots
-    return project_folders.identities([*green_roots(), *command_sandbox.arslan_protected(),
+    return project_folders.identities([*green_roots(), *command_sandbox.arslan_data(),
                                        *command_sandbox.user_secrets(), *command_sandbox.app_data()])
 
 
@@ -225,7 +225,7 @@ def listing(raw: str, readable: list[Path], *, offset: int = 0) -> dict:
     path, root = resolve(raw, readable, closed)
     if not path.is_dir():
         raise NotReadable("not_a_folder")
-    own = [Path(os.path.realpath(p)) for p in command_sandbox.arslan_protected()]
+    own = [Path(os.path.realpath(p)) for p in command_sandbox.arslan_data()]
     with _judged("folder", path, raw, readable, closed) as (fd, _real):
         # Names and kinds from the descriptor (a link sorts as a file), sorted and cut to the page before any entry
         # is judged, so a big folder costs what one page does (#1202 review).

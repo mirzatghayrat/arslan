@@ -48,6 +48,33 @@ def real(path) -> Path:
     return Path(os.path.realpath(text))
 
 
+#: macOS's other name for the disk the user's folders are on: `/System/Volumes/Data/Users` is `/Users`.
+_DATA_DISK = "/System/Volumes/Data/"
+_TOP = Path("/")
+
+
+def reported(path) -> Path:
+    """`path` as the kernel reports it to seatbelt: never through `_DATA_DISK`, which `realpath` keeps when a link, a
+    setting or a typed path has it, so a rule spelled that way matches nothing. Dropped only when the path without it is
+    the same place, by device and inode of the deepest part of it that exists (a link by itself). Every other path is
+    returned as it is. `subpath`, `literal` and `beside` write each rule so."""
+    text = str(path)
+    if text[:len(_DATA_DISK)].casefold() != _DATA_DISK.casefold():
+        return path
+    disk, names = Path(text[:len(_DATA_DISK)]), Path(text[len(_DATA_DISK):]).parts
+    for n in range(len(names), 0, -1):
+        try:
+            there = os.lstat(disk.joinpath(*names[:n]))
+        except (OSError, ValueError):
+            continue                    # not there, or not to be told: the folder above it
+        try:
+            same = os.path.samestat(there, os.lstat(_TOP.joinpath(*names[:n])))
+        except (OSError, ValueError):
+            same = False
+        return _TOP.joinpath(*names) if same else path
+    return path
+
+
 #: The characters `sbpl_string` changes. A text with none of them is returned as is, quoted: the same output, without
 #: the loop (HR-1 #813 review 11: a profile with thousands of held paths spent most of its build time here).
 _SBPL_SPECIAL = re.compile('[\\\\"\\x00-\\x1f\\x7f]')
@@ -71,12 +98,12 @@ def sbpl_string(text: str) -> str:
 
 def subpath(path) -> str:
     """The path and everything under it."""
-    return f"(subpath {sbpl_string(str(path))})"
+    return f"(subpath {sbpl_string(str(reported(path)))})"
 
 
 def literal(path) -> str:
     """Exactly this path."""
-    return f"(literal {sbpl_string(str(path))})"
+    return f"(literal {sbpl_string(str(reported(path)))})"
 
 
 def path_of(rule: str) -> tuple[str, bool] | None:
@@ -100,6 +127,48 @@ def regex(pattern: str) -> str:
     if '"' in pattern:
         raise ValueError("an SBPL regex cannot hold a double quote")
     return f'(regex #"{pattern}")'
+
+
+def any_case(text: str) -> str:
+    """`text` for a `regex` in any letter case: most Macs' disks ignore case, and SBPL has no switch for it."""
+    return "".join(f"[{c.upper()}{c}]" if c.islower() else "[.]" if c == "." else c for c in text)
+
+
+def beside(folder: Path, names: str) -> str:
+    """What is directly in `folder` (its real path) by a name that starts with the regex `names`, and everything in it,
+    whether or not it is there yet. The folder goes in as a `subpath`, so nothing in its name is read as a pattern; the
+    regex only counts how deep it is."""
+    folder = reported(folder)
+    return f"(require-all {subpath(folder)} {regex('^' + '/[^/]+' * (len(folder.parts) - 1) + '/' + names)})"
+
+
+#: The links `links_on_the_way` follows before it stops (Linux's own limit; a loop ends here).
+_MAX_LINKS = 40
+
+
+def links_on_the_way(path) -> list[Path]:
+    """Every link `path` is reached through, itself included: the folders above it, and what a link leads to when that
+    is reached through links again. Each by its folder's real path and its own name, which is what seatbelt compares
+    when a link itself is removed, renamed or replaced (measured on macOS 27.2). A missing or unreadable part ends the
+    walk, with what was found."""
+    here, left = Path("/"), list(Path(os.getcwd(), os.path.expanduser(str(path))).parts[1:])
+    found: list[Path] = []
+    while left and len(found) < _MAX_LINKS:
+        step = here.parent if left[0] == ".." else here / left[0]
+        left = left[1:]
+        try:
+            target = Path(os.readlink(step))
+        except OSError as exc:
+            if exc.errno != errno.EINVAL:           # EINVAL: there, and no link
+                break
+            here = step
+            continue
+        found.append(reported(step))
+        if target.is_absolute():
+            here, left = Path("/"), [*target.parts[1:], *left]          # its root can be `//`
+        else:
+            left = [*target.parts, *left]
+    return list(dict.fromkeys(found))
 
 
 def remote_tcp(host: str, port: int) -> str:

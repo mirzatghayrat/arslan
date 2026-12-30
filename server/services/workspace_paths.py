@@ -840,9 +840,10 @@ def _refuse_arslan_data(path: Path, user_path, roots, *, verb: str, allowed: Pat
     no file tool reads or writes it, in any mode. Before, with the home folder as the working folder or a read root,
     the file tools reached all of it but the data folder (whose writes CAP6b refused), under Full access with no card.
     Judged by identity (`_within`), and by name for folders a write would make, so an absent path is refused as a
-    present one is. Two exemptions: `allowed` (read_file's saved tool outputs, which it pages), and the eval's marked
-    folder (`<data>/workspace`, a real folder, not a link: #772 delta review) for a working folder inside it, lifted
-    only inside that folder itself."""
+    present one is. What a restore keeps beside the data folder is refused like it, one that isn't there yet included
+    (`command_sandbox.in_a_restore`). Two exemptions: `allowed` (read_file's saved tool outputs, which it pages), and the
+    eval's marked folder (`<data>/workspace`, a real folder, not a link: #772 delta review) for a working folder inside
+    it, lifted only inside that folder itself."""
     from server import config
     from server.services import command_sandbox
     if allowed is not None and _within(path, allowed):
@@ -853,13 +854,14 @@ def _refuse_arslan_data(path: Path, user_path, roots, *, verb: str, allowed: Pat
     if (marked is not None and any(_identity(a) == marked for root in roots for a in (root, *root.parents))
             and _within(path, data / "workspace")):
         return
-    for folder in command_sandbox.arslan_protected():
-        # #1158 P3-7: a write also never takes a folder that holds Arslan's data (no file tool moves a folder today;
-        # a read may list one, a work folder holding it, so this is for writes only)
-        if _within(path, folder) or (verb == "write" and _within(folder, path)):
-            what = "its keys, settings, skills, plugins or data folder" if verb == "write" else "its keys or settings"
-            raise ArslanData(f"refusing to {verb} {user_path}: it is Arslan's own data ({what}), which Arslan's file "
-                             "tools never read or change, in any mode")
+    # #1158 P3-7: a write also never takes a folder that holds Arslan's data (no file tool moves a folder today;
+    # a read may list one, a work folder holding it, so this is for writes only)
+    if command_sandbox.in_a_restore(path) or any(
+            _within(path, folder) or (verb == "write" and _within(folder, path))
+            for folder in command_sandbox.arslan_protected()):
+        what = "its keys, settings, skills, plugins or data folder" if verb == "write" else "its keys or settings"
+        raise ArslanData(f"refusing to {verb} {user_path}: it is Arslan's own data ({what}), which Arslan's file "
+                         "tools never read or change, in any mode")
 
 
 def fd_path(fd: int) -> Path | None:
@@ -983,7 +985,7 @@ def read_checked(path: Path, user_path, roots, *, allowed: Path | None = None) -
 
 
 def is_arslan_data(path: Path, own: list[Path]) -> bool:
-    """#1131: whether `path` is in `own` (`command_sandbox.arslan_protected()`, read once by a caller that checks many
+    """#1131: whether `path` is in `own` (`command_sandbox.arslan_data()`, read once by a caller that checks many
     paths: a listing, a search), by identity. A path that can't be checked counts as yes."""
     try:
         return any(_within(path, folder) for folder in own)

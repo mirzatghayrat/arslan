@@ -1340,7 +1340,7 @@ class ListDirExecutor:
         if not path.is_dir():
             return {"ok": False, "error": f"not a directory: {_home_rel(path)}"}
         from server.services import command_sandbox
-        own, apps = command_sandbox.arslan_protected(), command_sandbox.app_data()
+        own, apps = command_sandbox.arslan_data(), command_sandbox.app_data()
         own_ids = workspace_paths.own_identities(own)
         try:
             # #1195: the folder judged is the folder listed: opened with no link on it, judged on its descriptor (inside a
@@ -1409,7 +1409,7 @@ class SearchFilesExecutor:
         # SBX-5b: other apps' listed private data is never searched (no card: a search is not a click on one folder).
         from server.services import command_sandbox
         app_data = command_sandbox.app_data_folders()
-        own = command_sandbox.arslan_protected()             # #1131: nor Arslan's own data; each file is checked too
+        own = command_sandbox.arslan_data()                  # #1131: nor Arslan's own data; each file is checked too
         raw = args.get("path")
         if isinstance(raw, str) and raw.strip():
             def look() -> Path | dict:                       # off the loop: a disk may take its time to answer
@@ -2296,7 +2296,7 @@ class AttachFileExecutor:
         # The bytes leave this Mac: a wide workspace (~) must not hand over Arslan's database or a keychain.
         from server.services import project_folders
         # #1205 round 1: by identity, so ~/library/application support/arslan is Arslan's data like the exact spelling
-        if project_folders.holds(path, project_folders.identities(command_sandbox.default_protected())):
+        if project_folders.holds(path, project_folders.identities(command_sandbox.closed_to_tools())):
             return refused(f"cannot attach {_home_rel(path)}: it is in a protected folder "
                            "(Arslan's own data, keychains, ssh keys)")
         # SBX-5b: nor another app's listed private data (its bytes would leave this Mac; no card here).
@@ -2322,7 +2322,7 @@ class AttachFileExecutor:
             # the open on ~/.ssh/config, which the name's checks had never seen)
             if file_reader._hidden_where(real, roots, file_reader._closed_ids()):      # there now: read again
                 raise PathEscape("hidden")
-            if any(real == folder or folder in real.parents for folder in command_sandbox.default_protected()):
+            if any(real == folder or folder in real.parents for folder in command_sandbox.closed_to_tools()):
                 raise PathEscape("protected")
             workspace_paths._refuse_app_data(real, raw.strip(), None)
         except PathEscape:

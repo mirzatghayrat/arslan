@@ -472,12 +472,13 @@ def test_a_file_tool_write_never_takes_a_folder_that_holds_arslans_data(tmp_path
 _SERVER = Path(__file__).resolve().parents[2] / "server"
 
 
-def test_no_server_code_connects_to_a_unix_socket_but_hands_fixed_one():
+def test_server_code_connects_to_a_unix_socket_at_two_fixed_places_only():
     """#1156 (the audit's F): a server-side Unix socket client at a path a model could steer would reach the browser's
-    socket. Today the only one is Hands' own (`hands_client`, a fixed path in Arslan's data)."""
+    socket. The two there are go to a fixed path in Arslan's data: Hands' own (`hands_client`) and the owner's own speech
+    program (`voice/own_server._place`, v0.1.70)."""
     found = {str(p.relative_to(_SERVER.parent)) for p in _SERVER.rglob("*.py")
              if re.search(r"open_unix_connection|AF_UNIX|\buds=|UnixConnector|unix_socket", p.read_text())}
-    assert found == {"server/services/hands_client.py"}
+    assert found == {"server/services/hands_client.py", "server/services/voice/own_server.py"}
 
 
 #: #1156 (the audit's B/5): every place server code starts a process, and the profile it gets. The PR's table is this.

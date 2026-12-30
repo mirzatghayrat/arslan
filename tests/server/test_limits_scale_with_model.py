@@ -69,7 +69,7 @@ class _Adapter:
     # #1112 review 1: it doesn't, so today's result limits; T1: the history budget is by the window for every provider
     ("deepseek-chat", "deepseek", False, 8_000, 51_200),
     ("gpt-5", "openai", False, 8_000, 80_000), ("llama3:8b", "ollama", False, 8_000, 3_276),
-    ("someone-new-1", "openai", True, 8_000, 12_800)])
+    ("someone-new-1", "openai", True, 30_720, 51_200)])
 async def test_the_turns_limits_come_from_its_model(monkeypatch, model, provider, trims, result, history):
     from server.orchestrator import memory
 

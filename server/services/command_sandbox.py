@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import functools
 import logging
 import os
 import re
@@ -49,11 +50,13 @@ from itertools import chain, repeat
 from pathlib import Path
 
 from server.mcp.spawn_env import path_so_far
+from server.profile_paths import spelled_data_dir
 from server.services import root_pin, run_later
 from server.services.folder_signins import CLOSED_NAMES
-from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_private, close_trash,
-                                             default_deny_profile, file_or_folder, literal, mach_services, path_of,
-                                             real as _real, regex, subpath, written_devices)
+from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, any_case, beside, close_private,
+                                             close_trash, default_deny_profile, file_or_folder, links_on_the_way,
+                                             literal, mach_services, path_of,
+                                             real as _real, regex, reported, subpath, written_devices)
 
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's setting
@@ -357,7 +360,7 @@ def cap6b_spellings(plugin_folder: Path | None = None) -> list[Path]:
     return [Path.home() / ".agents" / "skills", *([plugin] if plugin is not None else [])]
 
 
-def held_ancestors(writable, protected, *, planted=(), kept=()) -> list[Path]:
+def held_ancestors(writable, protected, *, planted=(), kept=(), links=()) -> list[Path]:
     """SBX-5a (#772 review): the folders between a writable root and a protected path, root included, which the
     profiles deny `file-write*` as literals. A rule on a folder holds its contents but not its parents: a process
     that may write ~ could rename ~/.agents away, skills inside, and use them there. A literal is that one folder
@@ -375,7 +378,10 @@ def held_ancestors(writable, protected, *, planted=(), kept=()) -> list[Path]:
     literal in either spelling holds it.
 
     HR-1 (#813 review 6): `kept` folders (the held run-later folders the walk found, `run_later_folders`) are held
-    themselves as well as every folder above them, up to and including the root, when they exist."""
+    themselves as well as every folder above them, up to and including the root, when they exist.
+
+    `links` (`arslan_links`) are held as they are, never followed, with every folder above them: a protected path's own
+    rule names where it leads, and a link replaced on the way there would put another folder in its place."""
     roots = _resolved(writable)
     ids = {i for i in map(_identity, roots) if i is not None}
     seen: dict[Path, tuple[int, int] | None] = {}
@@ -415,6 +421,9 @@ def held_ancestors(writable, protected, *, planted=(), kept=()) -> list[Path]:
         if folder.exists():
             for each in (*reversed(folder.parents), folder):
                 hold(each)
+    for link in links:
+        for each in (*reversed(link.parents), link):
+            hold(each)
     return out
 
 
@@ -567,17 +576,151 @@ def _resolved(paths) -> list[Path]:
     return out
 
 
-def arslan_protected() -> list[Path]:
-    """Arslan's own data, keys and Hands' folder (S2a-1). The minimal profile for commands run outside
-    the sandbox would close these too (piece 4, held for the user's decision: any seatbelt wrapper
-    blocks Apple Events, measured 2026-10-20)."""
+def _reported(paths) -> list[Path]:
+    """`_resolved`, each as the kernel reports it, so a list compared by path finds it as a rule does."""
+    return list(dict.fromkeys(map(reported, _resolved(paths))))
+
+
+def _data_folders() -> list[Path]:
+    """Arslan's data folder, by its real path, and where the installed app keeps it."""
     from server import config
+    return [config.data_dir(), Path.home() / "Library" / "Application Support" / "Arslan"]
+
+
+def _arslan_spellings() -> list[Path]:
+    """`arslan_protected`, as Arslan spells each: a link on the way is not resolved."""
     from server.services import hands_client
     home = Path.home()
-    return _resolved([config.data_dir(), home / "Library" / "Application Support" / "Arslan", home / ".arslan",
-                      home / ".arslan-updater.key", home / "arslan-signing-backup",
-                      # 0.1.53: Arslan Hands' socket, token and state (it holds Accessibility).
-                      hands_client.folder()])
+    return [*_data_folders(), home / ".arslan", home / ".arslan-updater.key", home / "arslan-signing-backup",
+            # 0.1.53: Arslan Hands' socket, token and state (it holds Accessibility).
+            hands_client.folder()]
+
+
+def arslan_protected() -> list[Path]:
+    """Arslan's own data, keys and Hands' folder (S2a-1), by their real paths: what every profile closes. A profile
+    also holds the links that lead there (`arslan_links`) and closes what a restore keeps beside the data folder
+    (`restore_filters`); a tool of Arslan's own refuses `arslan_data` and, where it moves things, those links too."""
+    return _reported(_arslan_spellings())
+
+
+def arslan_links() -> list[Path]:
+    """The links Arslan's own places are reached through (`links_on_the_way`): a data folder kept on another disk, or a
+    folder above one. None on most Macs. Never written, moved or replaced; reading one is left open, since it says only
+    where the closed place is and what Arslan starts in there is found through it."""
+    return list(dict.fromkeys(chain(*map(links_on_the_way, [spelled_data_dir(), *_arslan_spellings()]))))
+
+
+#: What a restore leaves beside the data folder, each name followed by an id: the profile that was in use
+#: (`profile_activation.switch_for_trial`), the one that takes its place (the desktop app's `recovery_ui`), the folder a
+#: backup is unpacked in (`backup.restore`), and the lock and the records that say which profile starts
+#: (`data_profile_lock`). Profiles hold whole old data folders, so they are closed as the data folder is, by name: one
+#: made while a command runs is closed to it too.
+#: Nothing removes a `.arslan-previous-` folder, in this version or an earlier one: `profile_activation.finalize` keeps
+#: it on purpose, and no later start, update or setting deletes it. So these names stay closed for as long as one can
+#: be there: until a version removes them itself, and then for the versions a user can still come from.
+_RESTORE_NAMES = tuple(f".arslan-{what}-" for what in ("previous", "restored", "restore", "profile"))
+
+
+def _beside_the_data() -> list[Path]:
+    """The folders a restore works in: the data folder's own, as Arslan spells it and where a link leads. Every profile
+    holds them in place with the folders above them (`held_ancestors`), a data folder in them or not: moved along with
+    one, what a restore keeps would have a path no rule names."""
+    return _reported(p for data in [spelled_data_dir(), *_data_folders()] for p in (data.parent, _real(data).parent))
+
+
+def restore_filters() -> list[str]:
+    """What a restore keeps beside the data folder, for a profile (`_RESTORE_NAMES`), there or not yet. But for the data
+    folder in use when it is, or is in, a folder of such a name (a replaced profile gone back to by hand): its own rule
+    closes it, and what a profile opens in it stays open. The rest of that folder and every other one stay closed."""
+    names, live = f"({'|'.join(map(any_case, _RESTORE_NAMES))})", _live()
+    return [f"(require-all {beside(folder, names)} (require-not {subpath(live)}))"
+            if folder in live.parents and _is_restore_name(live.relative_to(folder).parts[0]) else beside(folder, names)
+            for folder in _beside_the_data()]
+
+
+def _live() -> Path:
+    """The data folder in use, where it is."""
+    from server import config
+    return reported(_real(config.data_dir()))
+
+
+def close_restores(rules: Profile) -> None:
+    """Close them to files and sockets as the base closes a protected path, after every grant of the profile."""
+    filters = restore_filters()
+    rules.deny("file-read* file-write* file-map-executable", *filters)
+    rules.deny("network-outbound", *filters)
+
+
+def _is_restore_name(name: str) -> bool:
+    return name.casefold().startswith(_RESTORE_NAMES)
+
+
+def restore_folders() -> list[Path]:
+    """The ones that are there now, for Arslan's own tools, which look when they act; not the data folder in use. None
+    from a folder that can't be listed: who has a path asks `in_a_restore` too."""
+    found, live = [], _live()
+    for folder in _beside_the_data():
+        try:
+            found += [folder / name for name in sorted(os.listdir(folder))
+                      if _is_restore_name(name) and folder / name != live]
+        except (FileNotFoundError, NotADirectoryError, PermissionError):
+            continue
+    return found
+
+
+def in_a_restore(path: Path, own: OwnPlaces | None = None) -> bool:
+    """Whether `path` (real) is one of them or in one, by name, so one that isn't there yet counts too, and one in a
+    folder that can't be listed. Yes for such a name where it can't be told which folder it is in. Not for the data
+    folder in use, which is closed by its own path. `own`: from a caller that asks about many paths."""
+    from server.services import workspace_paths
+    named = [p.parent for p in (path, *path.parents) if _is_restore_name(p.name)]
+    if not named:
+        return False                        # told by its name alone: nothing is looked up for it
+    own = OwnPlaces() if own is None else own
+    if own.live == path or own.live in path.parents:
+        return False
+    try:
+        return not own.beside.isdisjoint(filter(None, map(workspace_paths._identity, named)))
+    except workspace_paths.PathEscape:
+        return True
+
+
+class OwnPlaces:
+    """Arslan's own places, each looked up when it is first asked for and kept: for a caller that judges many paths in
+    one go, never from one go to the next."""
+
+    @functools.cached_property
+    def closed(self) -> list[Path]:
+        """What no tool moves: the places and the links they are reached through."""
+        return [*self.protected, *self.links]
+
+    @functools.cached_property
+    def protected(self) -> list[Path]:
+        return arslan_protected()
+
+    @functools.cached_property
+    def links(self) -> list[Path]:
+        return arslan_links()
+
+    @functools.cached_property
+    def live(self) -> Path:
+        return _live()
+
+    @functools.cached_property
+    def beside(self) -> frozenset[tuple[int, int]]:
+        """The folders a restore works in, by identity. PathEscape when one can't be told."""
+        from server.services import workspace_paths
+        return frozenset(filter(None, map(workspace_paths._identity, _beside_the_data())))
+
+    @functools.cached_property
+    def kept(self) -> list[Path]:
+        return restore_folders()
+
+
+def arslan_data() -> list[Path]:
+    """`arslan_protected` and what a restore keeps beside the data folder, as it is now: what no tool of Arslan's own
+    reads or changes."""
+    return [*arslan_protected(), *restore_folders()]
 
 
 # S2a-1: the user's credentials and browser profiles. Closed inside the sandbox; a command the user
@@ -680,8 +823,13 @@ def user_secrets() -> list[Path]:
 
 def default_protected() -> list[Path]:
     """Never readable or writable from a sandboxed command, whatever else is allowed: Arslan's own
-    paths and the user's secrets."""
+    paths and the user's secrets. A profile closes what a restore keeps by name besides (`close_restores`)."""
     return [*arslan_protected(), *user_secrets()]
+
+
+def closed_to_tools() -> list[Path]:
+    """`default_protected` for a tool of Arslan's own, which looks when it acts: with what a restore keeps, as it is now."""
+    return [*default_protected(), *restore_folders()]
 
 
 # SBX-3 §1 (the user's Q3, 2026-10-28): other apps' private data. Commands inherit Arslan's TCC grants, so
@@ -761,7 +909,7 @@ def closed_classes(closed=()) -> dict[str, list[Path]]:
     from server.services.sandbox_profile import trash_paths
     return {"the folders closed in Settings": [*closed], "sign-ins and browsers' data": user_secrets(),
             "other apps' data": app_data(), "the Trash": trash_paths(),
-            "Arslan's data": [*arslan_protected(), _real(run_temp.verify_root())]}
+            "Arslan's data": [*arslan_data(), _real(run_temp.verify_root())]}
 
 
 def closed_to_reads(closed=()) -> list[Path]:
@@ -1059,7 +1207,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     others = _resolved([*app_data(), *([peer_cache] if peer_cache is not None else [])])
     shut = _resolved([*closed, *others])
     if allowed:
-        _check_allowed(allowed, _real(workspace), [*protected, *others], _resolved(closed))
+        _check_allowed(allowed, _real(workspace), [*protected, *restore_folders(), *others], _resolved(closed))
     if plugin_read is not None and any(p == plugin_read or plugin_read in p.parents for p in [*protected, *shut]):
         raise ValueError(f"a plugin's folder holding a closed or protected path: {plugin_read}")
     if open_once is not None:
@@ -1153,7 +1301,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     private_kept = run_later.inside_private([workspace], closed) if git_config_ok else []
     held = held_ancestors(writable, [*protected, *shut, *shared_caches(), _verify_root()],
                           planted=cap6b_spellings(plugin_folder),
-                          kept=[*hold.kept, *private_kept])
+                          kept=[*hold.kept, *private_kept, *_beside_the_data()], links=arslan_links())
     if held:
         after.deny("file-write*", *map(literal, held))
     if hold.by_name:
@@ -1172,6 +1320,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     items = _temporary_items()
     if items is not None:                   # v0.1.68: out of sight, so an atomic save goes beside its file; after every allow
         after.deny("file-read* file-read-metadata", literal(items))
+    close_restores(after)                   # after every grant and reopen above
     close_private(after, own_run=temp, own_verify=private, own_cache=own_cache)  # #1188, #1190: the temp roots, but its own run or area
     close_trash(after)                      # #1162: after every grant and reopen above
     after.allow_paths("file-write* file-read-metadata", opens, literal)     # `cp` and `touch` look at the file first
@@ -1440,7 +1589,7 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     rules.deny("appleevent-send")
     if offline:
         rules.deny("network*")
-    ours = [file_or_folder(p) for p in arslan_protected()]
+    ours = [*(file_or_folder(p) for p in arslan_protected()), *restore_filters()]
     rules.deny("file-read* file-write*", *ours)
     rules.deny("network-outbound", *ours)
     # SBX-5 CAP6b: the skill and plugin folders are closed outside too (CAP6a); the user's secrets stay open.
@@ -1475,7 +1624,7 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     if issuing:                        # "" where this macOS compiles neither form: minting stays open there
         rules.deny(issuing, _PTY_CLASS)
     held = held_ancestors([Path("/")], arslan_protected(), planted=cap6b_spellings(plugin_folder),
-                          kept=hold.kept if hold is not None else ())
+                          kept=[*(hold.kept if hold is not None else ()), *_beside_the_data()], links=arslan_links())
     if held:
         rules.deny("file-write*", *map(literal, held))
     if hold is not None and hold.by_name:

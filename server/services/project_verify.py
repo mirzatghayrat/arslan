@@ -312,7 +312,7 @@ def _closed() -> list[Path]:
     folder can't have the server copy another run's live area."""
     from server.services import command_sandbox, run_temp
     from server.services.sandbox_profile import trash_paths
-    return [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders(), *command_sandbox.app_data(),
+    return [*command_sandbox.closed_to_tools(), *command_sandbox.cap6b_folders(), *command_sandbox.app_data(),
             *trash_paths(), run_temp.verify_root()]
 
 
@@ -322,8 +322,15 @@ def _inside_closed(fd: int, also=()) -> bool:
     `_overlaps_protected` judged its path is judged again where it is now, whatever spelling reaches it. `also`: more
     closed folders, judged the same way. #1177 review: each folder above is opened for search only (`O_SEARCH`), so one
     that can be passed through but not listed is still judged; an error is raised (the caller says it couldn't be
-    checked), not read as "closed"."""
+    checked), not read as "closed". What a restore keeps beside Arslan's data is told by where the folder is too, since
+    its own folder may not let itself be listed."""
+    from server.services import command_sandbox, workspace_paths
     closed = _identities([*_closed(), *also])
+    where = workspace_paths.fd_path(fd)
+    if where is None:
+        raise OSError("where the folder is can't be told")
+    if command_sandbox.in_a_restore(where):
+        return True
     here = os.dup(fd)
     try:
         while True:
@@ -437,6 +444,7 @@ def _overlaps_protected(folder: Path, also=()) -> bool:
     folder; the folder may not be, or be inside, one (one it holds is left out of the copy). By path, a first look:
     `run` judges the held folder again by identity, and the copy every folder and file it reaches. A disk is listed with
     its `.Trashes` whether or not it has one: a disk that has none holds no Trash, so a project at its root runs."""
+    from server.services import command_sandbox
     from server.services.sandbox_profile import is_trash, real
 
     def no_trash_yet(path: Path) -> bool:
@@ -451,7 +459,8 @@ def _overlaps_protected(folder: Path, also=()) -> bool:
         return False
 
     here = real(folder)
-    if is_trash(here) or any(here == p or p in here.parents for p in map(real, [*_closed(), *also])):
+    if is_trash(here) or command_sandbox.in_a_restore(here) or any(
+            here == p or p in here.parents for p in map(real, [*_closed(), *also])):
         return True
     return any(here in real(p).parents and not no_trash_yet(p) for p in _closed())
 

@@ -75,7 +75,7 @@ async def hung_up(call) -> None:
     """A task that is stopped while it reads the settings still gives the database back: not after the loop is gone."""
     tasks = [*call.tasks, *filter(None, [call.opening])]
     call.close()
-    if tasks:
+    if tasks := [*tasks, *calls._keeping]:
         await asyncio.wait(tasks)
 
 
@@ -122,7 +122,7 @@ async def choose(wdb, *, provider="gemini", base_url="", config=1, voice_name=""
         db.add(Setting(key="voice_google_voice", value=voice_name))
         await db.commit()
     if calls._call is not None:                                      # as if he had picked it before the call began
-        calls._call.google = await google.chosen()
+        calls._call.asked = await google.chosen()
 
 
 # ── which text becomes which speech ──────────────────────────────────────────
@@ -1315,6 +1315,7 @@ async def test_switching_it_off_in_mid_call_holds_from_the_next_sentence_on(phon
     httpx.Response(200, text='data: {"event_type": "error", "error": {"message": "x"}}\n\n'), httpx.ReadTimeout("late")])
 async def test_when_google_fails_the_system_voice_speaks_and_the_window_says_so_once(phone, wdb, at_google, reply):
     await choose(wdb)
+    limit = getattr(reply, "status_code", 0) == 429                                     # then it says why
     seen = []
     run_registry.attach_sink(CHAT, seen.append)
 
@@ -1325,7 +1326,7 @@ async def test_when_google_fails_the_system_voice_speaks_and_the_window_says_so_
     at_google.answer = answer
     phone.turn()
     phone.text("一。")
-    assert await phone.got() == [(1, 1, label("voice_changed")), (1, 2, "一。")]
+    assert await phone.got() == [(1, 1, label("voice_limit" if limit else "voice_changed")), (1, 2, "一。")]
     phone.text("二。三。")
     phone.frame("stream_end")
     assert await phone.got() == [(1, 3, "二。"), (1, 4, "三。"), ("end", 1)]
@@ -1334,7 +1335,7 @@ async def test_when_google_fails_the_system_voice_speaks_and_the_window_says_so_
     assert await phone.got() == [(2, 1, "四。")] and len(at_google.asked) == 1                 # nothing waits for it again
     lines = phone.call.commands()
     down = [json.loads(line) async for line in _until_quiet(lines)]
-    assert [x for x in down if x.get("t") == "notice"] == [{"t": "notice", "code": "google_failed"}]
+    assert [x for x in down if x.get("t") == "notice"] == [{"t": "notice", "code": "google_limit" if limit else "google_failed"}]
     assert not any("voice" in f["type"] for f in seen)          # the iPhone reads these frames and has no call
     run_registry.detach_sink(CHAT, seen.append)
 
