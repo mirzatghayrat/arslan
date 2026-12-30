@@ -39,6 +39,7 @@ import CopyButton from './CopyButton';
 import LiveActivity, { turnWaitingSince } from './LiveActivity';
 import ReplyArtifacts from './reply/ReplyArtifacts';
 import ReplyFooter from './reply/ReplyFooter';
+import CutShort from './reply/CutShort';
 import TurnFailed from './reply/TurnFailed';
 import { COMPOSER_INSERT_EVENT } from './workbench/Reader';
 import SelectionBar from './SelectionBar';
@@ -90,17 +91,6 @@ export function learnedByReply(history: Message[]): Map<string, Message[]> {
 
 /** Issue 1361: the chat's one column (index.css .chat-column): messages and the composer share its edges. */
 const COLUMN = 'chat-column';
-
-/** S3-M1: the quiet line under a reply whose run was cut short: stopped, or ended by its own limit (the notice at the
- *  end of the chat says which). Never `working.stalled`, which says the connection was lost. */
-function RunCancelledMarker({ by }: { by: NonNullable<Message['cancelled']> }) {
-  const { t } = useTranslation();
-  return (
-    <div data-testid="run-cancelled-marker" className="mt-2 text-[11px] font-mono text-muted-foreground select-none">
-      ⏸ {t(by === 'limit' ? 'working.interrupted' : 'working.stopped')}
-    </div>
-  );
-}
 
 /** K8a (2026-11-03): text a reply showed and then replaced, because a check sent it back. Each is one quiet,
  *  collapsed line above the answer, labelled by the server in the language of the text it replaces. */
@@ -704,10 +694,10 @@ export default function OrchestratorChat({
                           </>
                         : <><EarlierDrafts drafts={msg.drafts} /><MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-[12.5px] leading-relaxed font-sans [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" /></>
                       }
-                      {msg.cancelled && <RunCancelledMarker by={msg.cancelled} />}
+                      {msg.cancelled && <CutShort how={msg.cancelled} />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                       {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
-{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} cut={!!msg.cancelled} />}
 
                       {/* Routed Indicator - specifically asked in prompt */}
                       {msg.routedTo && (
@@ -794,10 +784,10 @@ export default function OrchestratorChat({
                     ? <p className="whitespace-pre-line text-muted-foreground font-mono leading-relaxed [overflow-wrap:anywhere]">{msg.text}</p>
                     : <><EarlierDrafts drafts={msg.drafts} /><MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-muted-foreground font-sans leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" /></>
                   }
-                  {msg.cancelled && <RunCancelledMarker by={msg.cancelled} />}
+                  {msg.cancelled && <CutShort how={msg.cancelled} />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
-{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} cut={!!msg.cancelled} />}
 
                   {/* Routed branch block */}
                   {msg.routedTo && (
@@ -869,10 +859,10 @@ export default function OrchestratorChat({
                   {/* Body Content */}
                   <EarlierDrafts drafts={msg.drafts} />
                   <MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans text-[15px] leading-[1.75] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
-                  {msg.cancelled && <RunCancelledMarker by={msg.cancelled} />}
+                  {msg.cancelled && <CutShort how={msg.cancelled} />}
                   {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
-{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} cut={!!msg.cancelled} />}
 
                   {/* Linear clean route badge */}
                   {msg.routedTo && (
@@ -908,9 +898,9 @@ export default function OrchestratorChat({
           }).map((node, index) => {
             // Under the message whose turn failed (or a restart cut short). The error of the turn that just ended is in the
             // notice at the end, with the way out: never both. That turn's message is the last one, or only messages it read
-            // as it ran follow it.
+            // as it ran and what it had said follow it.
             const { id, turnFailed } = chatHistory[index];
-            return turnFailed && !(llmError && chatHistory.slice(index + 1).every((m) => m.sender === 'user' && m.runId != null))
+            return turnFailed && !(llmError && chatHistory.slice(index + 1).every((m) => (m.sender === 'user' || m.cancelled) && m.runId != null))
               ? <React.Fragment key={id}>{node}<TurnFailed failure={turnFailed} /></React.Fragment> : node;
           }))
         )}

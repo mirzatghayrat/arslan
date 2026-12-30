@@ -4,6 +4,7 @@ import { announceProactiveChange } from "../api/proactive";
 import type { SentAttachments } from "../lib/lastSend";
 import type { MessageAttachment, TurnFailure } from "../types";
 import type { CameIn } from "../lib/cameIn";
+import { cutBy, withStopped, type TurnStopped } from "../lib/turnStopped";
 import { _cardV2, type PendingAction } from "../stores/arslanStore";
 import { cardDrafts } from "../components/kit/cardLook";
 import { useWorkbench, type SideEnd } from "../stores/workbenchStore";
@@ -12,7 +13,7 @@ import { useWebSocket } from "./useWebSocket";
 /** An attachment as it is sent and stored: its name and, when not all of it was read, why. */
 export interface AttachedEarlier { name: string; status?: string }
 export interface SideLine {
-  id: number; role: "user" | "arslan"; text: string; cancelled?: boolean; failed?: TurnFailure;
+  id: number; role: "user" | "arslan"; text: string; runId?: number; cancelled?: boolean | "interrupted"; failed?: TurnFailure;
   /** What was attached to a message sent from here (this window's own previews); a stored one's names and saved pictures. */
   attachments?: MessageAttachment[]; attached?: AttachedEarlier[]; pasted?: PastedPicture[];
   /** The web pages opened for a reply. */
@@ -21,7 +22,8 @@ export interface SideLine {
   ahead?: boolean;
 }
 
-type Frame = { type?: string; messages?: { message_id: number; role: string; content: string; turn_failed?: TurnFailure; attached?: AttachedEarlier[]; pasted?: PastedPicture[]; opened_pages?: OpenedPage[] }[];
+type Frame = { type?: string; messages?: { message_id: number; role: string; content: string; turn_failed?: TurnFailure; turn_stopped?: TurnStopped; attached?: AttachedEarlier[]; pasted?: PastedPicture[]; opened_pages?: OpenedPage[] }[];
+  run_id?: number; by?: TurnStopped["by"]; erased?: boolean; run_ids?: number[];
   message_id?: number | null; role?: string; content?: string; message?: string; opened_pages?: OpenedPage[] };
 
 type ActionFrame = Extract<ArslanServerMessage, { type: "propose_action" }>;
@@ -60,12 +62,13 @@ export function useSideChat(id: string) {
 
   const onFrame = useCallback((raw: unknown) => {
     const f = raw as Frame;
-    const end = (text: string | null, messageId: number | null | undefined, cancelled = false, pages?: OpenedPage[]) => {
+    const end = (text: string | null, messageId: number | null | undefined, cut: Pick<SideLine, "cancelled" | "runId"> = {}, pages?: OpenedPage[]) => {
       live.current = null;
       setStreaming(null);
       setBusy(false);
-      if (text) setLines((prev) => (messageId != null && prev.some((l) => l.id === messageId) ? prev
-        : [...prev, { id: messageId ?? clientSeq--, role: "arslan", text, ...(cancelled ? { cancelled } : {}), ...(pages?.length ? { pages } : {}) }]));
+      if (text) setLines((prev) => (messageId != null && prev.some((l) => l.id === messageId)
+        || cut.cancelled && prev.some((l) => l.cancelled && l.runId === cut.runId) ? prev
+        : [...prev, { id: messageId ?? clientSeq--, role: "arslan", text, ...cut, ...(pages?.length ? { pages } : {}) }]));
     };
     switch (f.type) {
       case "history":
@@ -76,12 +79,14 @@ export function useSideChat(id: string) {
         setCards([]);      // those that still wait come right after
         endKnown.current = false;
         setHeard(true);
-        setLines((prev) => [...(f.messages ?? []).filter((m) => m.role === "user" || m.role === "arslan")
-          .map((m) => ({ id: m.message_id, role: m.role as SideLine["role"], text: m.content,
+        setLines((prev) => [...withStopped((f.messages ?? []).filter((m) => m.role === "user" || m.role === "arslan"),
+          (m): SideLine => ({ id: m.message_id, role: m.role as SideLine["role"], text: m.content,
             ...(m.turn_failed ? { failed: m.turn_failed } : {}),
             ...(m.role === "arslan" && m.opened_pages?.length ? { pages: m.opened_pages } : {}),
             ...(m.role === "user" && m.attached?.length ? { attached: m.attached } : {}),
-            ...(m.role === "user" && m.pasted?.length ? { pasted: m.pasted } : {}) })),
+            ...(m.role === "user" && m.pasted?.length ? { pasted: m.pasted } : {}) }),
+          (cut): SideLine => ({ id: clientSeq--, role: "arslan", text: cut.text, runId: cut.run_id, cancelled: cutBy(cut.by) }))
+          .filter((l) => l.text || l.role === "user"),       // it shows no steps, so one that said nothing is nothing here
           ...prev.filter((l) => l.ahead).map(({ ahead: _, failed: __, ...l }) => l)]);
         break;
       case "message":
@@ -102,10 +107,13 @@ export function useSideChat(id: string) {
         setStreaming(live.current);
         break;
       case "stream_end":
-        end(live.current, f.message_id, false, f.opened_pages);
+        end(live.current, f.message_id, {}, f.opened_pages);
         break;
       case "run_cancelled":
-        end(live.current || null, f.message_id, true);
+        end((!f.erased && live.current) || null, f.message_id, { cancelled: cutBy(f.by), runId: f.run_id });
+        break;
+      case "run_erased":
+        setLines((prev) => prev.filter((l) => !(l.cancelled && l.runId != null && f.run_ids?.includes(l.runId))));
         break;
       case "propose_action": {
         const c = raw as ActionFrame;

@@ -120,8 +120,9 @@ async def _history(conversation_id: str) -> list[dict]:
             .order_by(ArslanMessage.id)
         )
         msgs = rows.scalars().all()
-        made = await reply_extras(db, [m.run_id for m in msgs if m.run_id and m.role != "user"])
-        failures = await turn_failures.of(db, msgs)
+        failures, stopped = await turn_failures.of(db, msgs), await turn_failures.stopped(db, msgs)
+        made = await reply_extras(db, [m.run_id for m in msgs if m.run_id and m.role != "user"]
+                                  + [cut["run_id"] for cut in stopped.values()])
         attached = {ref["message_id"]: ref["attached"] for ref in await db.scalars(select(ConversationEvent.ref).where(
             ConversationEvent.conversation_id == conversation_id, ConversationEvent.kind == ATTACHED))}
     pasted = await _pasted(conversation_id, msgs)
@@ -147,9 +148,18 @@ async def _history(conversation_id: str) -> list[dict]:
             **({"attached": attached[m.id]} if m.id in attached else {}),
             # The turn this message started failed, or a restart cut it short: which, and why, from its run.
             **({"turn_failed": failures[m.id]} if m.id in failures else {}),
+            # It was cut short: what it had said and done, as the live window keeps it. Nothing when that is nothing.
+            **({"turn_stopped": cut} if (cut := _cut_short(stopped.get(m.id), made)) else {}),
         }
         for m in msgs
     ]
+
+
+def _cut_short(cut: dict | None, made: dict[int, dict]) -> dict | None:
+    if cut is None:
+        return None
+    extras = {k: v for k, v in made.get(cut["run_id"], {}).items() if k != "opened_pages"}     # those are a stored reply's
+    return {**extras, **cut} if cut["text"] or extras.get("process", {}).get("steps") else None
 
 
 async def _pasted(conversation_id: str, msgs) -> dict[int, list[dict]]:

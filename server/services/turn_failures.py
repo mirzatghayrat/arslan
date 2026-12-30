@@ -1,9 +1,9 @@
-"""How a chat turn that ended without its answer ended, read off its run.
+"""How a chat turn that ended without its answer ended, and what a stopped one had said, read off its run.
 
 Such a turn stores no message of its own: its user message is the last row it left. What happened is on the run
 (`Run.status`, `Run.error_text`), so a reopened conversation (ws/arslan `_history`, `of`) and the conversation list
 (`phone_reads.describe`, `last`) read it from there, by the one judgement of `_ended`, and nothing is stored twice. The
-model's own history is not built from this: it learns of a failed turn as it did (`turn_context_facts.failed_turn`)."""
+model's own history is not built from this: it learns of a failed or stopped turn as it did (`turn_context_facts.failed_turn`)."""
 from __future__ import annotations
 
 from bisect import bisect_left
@@ -15,17 +15,21 @@ from sqlalchemy import Row, bindparam, func, select, text
 from arslan.companion.content_policy import masked
 from server.db.models import ArslanMessage, Run
 from server.orchestrator.turn_context_facts import NOT_A_CHAT_TURN
+from server.services import run_redact
+from server.services.run_recorder import CHECKPOINT_CHARS
 
 #: The run's status, as the conversation list's `outcome` names it. A turn the user stopped is not one of these.
 ENDED = ("failed", "interrupted")
+#: The reason of a turn that ended because Arslan did: a task code. Also the `error_text` of a cancelled run nobody stopped.
+INTERRUPTED = "process_interrupted"
 #: The task each run was an attempt of. Resuming a turn's task runs its words again, with no new message.
 _TASK_OF = text("SELECT j.value, a.task_id FROM companion_tasks AS t JOIN task_attempts AS a ON a.task_id = t.id, "
                 "json_each(a.run_ids) AS j WHERE t.conversation_id IN :cids").bindparams(bindparam("cids", expanding=True))
 
 
-async def _ended(db, messages: list[ArslanMessage]) -> dict[int, Row]:
+async def _ended(db, messages: list[ArslanMessage], statuses: tuple[str, ...] = ENDED) -> dict[int, Row]:
     """By the id of the user message that started it, the run each turn among `messages` (in id order) ended in, where
-    that run failed or a restart cut it short."""
+    it ended in one of `statuses`: failed, or cut short by a restart."""
     from server.orchestrator.arslan import typed_text
     asked = [m for m in messages if m.role == "user" and m.run_id is None]   # with a run: read by that turn as it ran
     if not asked:
@@ -33,7 +37,7 @@ async def _ended(db, messages: list[ArslanMessage]) -> dict[int, Row]:
     # The list asks for every conversation at each of its polls: only those with such a run are looked into.
     ran = (Run.kind == "host", Run.started_at >= min(m.timestamp for m in asked))
     cids = (await db.execute(select(Run.conversation_id).distinct().where(
-        Run.conversation_id.in_({m.conversation_id for m in asked}), Run.status.in_(ENDED), *ran))).scalars().all()
+        Run.conversation_id.in_({m.conversation_id for m in asked}), Run.status.in_(statuses), *ran))).scalars().all()
     if not cids:
         return {}
     runs, task_of, last_of = defaultdict(list), {}, {}
@@ -57,7 +61,7 @@ async def _ended(db, messages: list[ArslanMessage]) -> dict[int, Row]:
                         for at in (message.timestamp, later.get(cid)))
         own = {task_of.get(run.id, run.id) for run in runs[cid][since:until] if typed_text(run.user_message) == words}
         later[cid] = message.timestamp
-        if len(own) == 1 and (run := last_of[own.pop()]).status in ENDED:
+        if len(own) == 1 and (run := last_of[own.pop()]).status in statuses:
             ended[message.id] = run
     if ended:
         others = set((await db.execute(NOT_A_CHAT_TURN, {"run_ids": [run.id for run in ended.values()], "cids": cids})).scalars())
@@ -75,8 +79,40 @@ async def of(db, messages: list[ArslanMessage]) -> dict[int, dict]:
     ended = await _ended(db, messages)
     answered = {m.run_id for m in messages if m.role != "user"}
     return {message_id: {"run_id": run.id, "outcome": run.status,
-                         "reason": "process_interrupted" if run.status == "interrupted" else masked(run.error_text or "")}
+                         "reason": INTERRUPTED if run.status == "interrupted" else masked(run.error_text or "")}
             for message_id, run in ended.items() if run.id not in answered}
+
+
+async def stopped(db, messages: list[ArslanMessage]) -> dict[int, dict]:
+    """By the id of the user message that started it, each turn among `messages` (in id order) that was cut short and has no
+    reply: `{"run_id", "by", "text", "after"}`. `by`: `user`, `limit` (its own time was up) or `shutdown`. `text`: what it had
+    said, the run's own copy as its details show it, cut where a running run's is (`CHECKPOINT_CHARS`). `after`: the message
+    it stands under, the last one stored while it ran.
+
+    For the window alone: it is no message, and nothing here reaches the model. None once the run's details are erased,
+    which takes that copy (`run_redact.erase`)."""
+    ended = await _ended(db, messages, ("cancelled", "failed"))
+    answered = {m.run_id for m in messages if m.role != "user"}
+    cut = {run.id: message_id for message_id, run in ended.items()
+           if run.id not in answered and not run_redact.was_erased(run.id)}
+    out = {}
+    for run in await db.execute(select(
+            Run.id, Run.status, Run.error_text, Run.ended_at, func.substr(Run.final_output, 1, CHECKPOINT_CHARS).label("text"),
+            Run.execution_budget["stop_reason"].as_string().label("stop_reason")).where(
+            Run.id.in_(cut), Run.final_output.is_not(None))):
+        if run.status == "failed" and (run.error_text != "task_budget_exhausted" or run.stop_reason not in (None, "wall_seconds")):
+            continue                    # it failed, or a count ended it: its error took its text off the window
+        after = cut[run.id]
+        for m in messages:
+            if m.id <= cut[run.id]:
+                continue
+            if m.role == "user" and m.run_id is None:
+                break                   # the next turn's
+            if m.run_id == run.id or m.timestamp and run.ended_at and m.timestamp <= run.ended_at:
+                after = m.id
+        out[cut[run.id]] = {"run_id": run.id, "text": run.text, "after": after,
+                            "by": "limit" if run.status == "failed" else "shutdown" if run.error_text == INTERRUPTED else "user"}
+    return out
 
 
 async def last(db, ids: list[str]) -> dict[str, tuple[int, str]]:

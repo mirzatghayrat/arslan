@@ -14,6 +14,7 @@ import DotMark from "../kit/DotMark";
 import MessageBody from "../MessageBody";
 import PastedPictures, { pastedPictures } from "../PastedPictures";
 import { PagesList, PagesButton, webPages } from "../reply/PagesRead";
+import CutShort from "../reply/CutShort";
 import TurnFailed from "../reply/TurnFailed";
 import { toast } from "../kit";
 import SideCards from "./SideCards";
@@ -52,6 +53,7 @@ function ReplyLine({ line, onBringBack }: { line: SideLine; onBringBack: () => v
   const pages = webPages(line.pages);
   return <div className="group/side min-w-0" data-testid="side-reply">
     <MessageBody text={line.text} className={REPLY} />
+    {line.cancelled && <CutShort how={line.cancelled} />}
     <div className="-ml-1.5 mt-1.5 flex flex-wrap items-center gap-1">
       {pages.length > 0 && <PagesButton count={pages.length} open={open} onToggle={() => setOpen(!open)} className={act} />}
       <CopyButton text={line.text} className={act} />

@@ -96,7 +96,8 @@ async def _started(turn, conversation: str, step: int, stop, times: int = 1):
     return task, frames, bool(landed), began
 
 
-def _his_stop(task, *_) -> bool:
+def _a_bare_cancel(task, *_) -> bool:
+    """As a quitting process ends its tasks: none of the ways to stop a run came first."""
     return task.cancel()
 
 
@@ -134,10 +135,10 @@ async def _in_a_task(conversation, emit, body):
 
 
 @pytest.mark.parametrize("stop,times,ends,status,error", [
-    (_his_stop, 1, (asyncio.CancelledError,), "cancelled", None),
-    (_his_stop, 2, (asyncio.CancelledError,), "cancelled", None),
+    (_a_bare_cancel, 1, (asyncio.CancelledError,), "cancelled", "process_interrupted"),
+    (_a_bare_cancel, 2, (asyncio.CancelledError,), "cancelled", "process_interrupted"),
     (_the_runs_stop, 1, (type(None),), "cancelled", None),
-    (_his_window_closes, 1, (type(None),), "cancelled", None),
+    (_his_window_closes, 1, (type(None),), "cancelled", "process_interrupted"),
     (_the_limit, 1, (TimeoutError, execution_budget.BudgetExceeded), "failed", "task_budget_exhausted")])
 @pytest.mark.parametrize("way", [_alone, _in_a_task])
 async def test_wherever_a_stop_lands_in_a_runs_start_its_row_gets_its_end(execution_db, left, way, stop, times, ends, status,
@@ -160,7 +161,8 @@ async def test_wherever_a_stop_lands_in_a_runs_start_its_row_gets_its_end(execut
             assert (run.status, run.error_text, run.ended_at is not None) == (status, error, True), where
             if stop is _his_window_closes:          # nobody is there to be told, and what comes after the row may be cut
                 continue
-            assert [e["run_id"] for e in frames if e["type"] == "run_cancelled"] == [run.id], where
+            by = "user" if stop is _the_runs_stop else "limit" if stop is _the_limit else "shutdown"
+            assert [(e["run_id"], e["by"]) for e in frames if e["type"] == "run_cancelled"] == [(run.id, by)], where
             assert all(told == [run.id] for told in left.values()), (where, left)
         # a limit's cancel, and a scope's, comes a turn later
         assert stop in (_the_limit, _his_window_closes) or not began, f"{where}, its work began"
@@ -183,7 +185,7 @@ async def test_a_stop_that_was_written_down_first_still_ends_the_run_as_stopped(
     assert await _in_a_task("c", frames.append, body) is None
     [run] = await _runs(execution_db, "c")
     assert (run.status, run.error_text) == ("cancelled", None)
-    assert [e["run_id"] for e in frames if e["type"] == "run_cancelled"] == [run.id]
+    assert [(e["run_id"], e["by"]) for e in frames if e["type"] == "run_cancelled"] == [(run.id, "user")]
     async with execution_db() as db:
         assert (await db.scalar(select(CompanionTask.phase))) == "cancelled"
 
@@ -262,7 +264,7 @@ async def _a_started_goal(conversation, row, emit, body):
 HOST, GOAL = {"kind": "host"}, {"kind": "background", "goal": True}
 
 
-@pytest.mark.parametrize("stop,ends", [(_his_stop, ("cancelled", "user_cancelled")),
+@pytest.mark.parametrize("stop,ends", [(_a_bare_cancel, ("cancelled", "user_cancelled")),
                                        (_his_window_closes, ("cancelled", "user_cancelled")),
                                        (_the_limit, ("waiting_user", "task_budget_exhausted"))])
 @pytest.mark.parametrize("way,before", [(_a_turn, None), (_a_resumed_turn, HOST), (_a_resumed_entry, HOST), (_a_started_goal, GOAL)])

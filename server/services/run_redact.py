@@ -395,12 +395,15 @@ async def _redact(runs: set[int]) -> tuple[str, dict]:
 async def _commit_erase(db, runs: set[int] | None) -> None:
     """`erase`, and what memory holds of these runs' conversations: the last look at each window, what worked in the last
     turn. Marked before the commit, so a crash between it and `_erase_files` is made good at start."""
-    from server.services import desktop_status, lessons, look_diff, tool_outputs
+    from server.services import desktop_status, lessons, look_diff, run_registry, tool_outputs
     ids = await erase(db, runs)
-    conversations = (await db.execute(select(Run.conversation_id).where(Run.id.in_(ids)).distinct())).scalars().all()
+    conversations = defaultdict(list)
+    for conversation, run_id in await db.execute(select(Run.conversation_id, Run.id).where(Run.id.in_(ids))):
+        conversations[conversation].append(run_id)
     tool_outputs.wait(ids)
     await db.commit()
-    for conversation in conversations:
+    for conversation, erased in conversations.items():
+        run_registry.make_emit(conversation)({"type": "run_erased", "run_ids": erased})     # an open window shows it no more
         look_diff.forget(conversation)
         lessons.forget_turn(conversation)
         desktop_status.forget_jobs(conversation)

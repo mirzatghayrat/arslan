@@ -111,10 +111,11 @@ function ModelUsage({ summary }: { summary: ProcessSummary }) {
  * above the answer. The latest reply shows it all; earlier ones show copy and ⋯ on hover.
  * #1361: a practice the turn learned is one short line under this row (`learned`: its messages, in order); the pill
  * leaves little room for it beside the model name in the 720px column.
+ * `cut`: it was cut short, so no stored reply stands for it: there is nothing to undo by it, and perhaps nothing to copy.
  * `pages`: the web pages opened for it, an icon beside the steps. Both open in the same place, one at a time.
  */
-export default memo(function ReplyFooter({ text, process, latest, onReplay, learned, pages }: {
-  text: string; process: ReplyProcess; latest: boolean; onReplay?: (runId: number) => void; learned?: Message[]; pages?: OpenedPage[];
+export default memo(function ReplyFooter({ text, process, latest, onReplay, learned, pages, cut }: {
+  text: string; process: ReplyProcess; latest: boolean; onReplay?: (runId: number) => void; learned?: Message[]; pages?: OpenedPage[]; cut?: boolean;
 }) {
   const { t } = useTranslation();
   // A turn is one line when it ends, a plan turn too (the owner, 2026-12-20, overturning v0.1.66's "opens with a plan"): only
@@ -154,7 +155,7 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
         {read.length > 0 && <PagesButton count={read.length} open={open === "pages"} onToggle={() => toggle("pages")}
           className={`shrink-0 ${summary.steps > 0 ? "" : "-ml-1 "}${iconBtn}`} />}
         <span className={`flex items-center gap-0.5 transition-opacity ${read.length > 0 ? "-ml-1.5 " : ""}${quiet}`}>
-          <CopyButton text={text} className={iconBtn} />
+          {(text || !cut) && <CopyButton text={text} className={iconBtn} />}
           <span className="relative">
             <button ref={anchorRef} type="button" aria-label={t("process.more")} aria-haspopup="menu" aria-expanded={menu}
               onClick={() => { setMenuUp(upward(anchorRef.current)); setMenu((v) => !v); }} className={iconBtn} data-testid="reply-more">
@@ -172,7 +173,7 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
                 {t("process.downloadMd")}</button>
               <button type="button" role="menuitem" className={item} onClick={() => { setMenu(false); downloadHtml(); }}>
                 {t("process.downloadHtml")}</button>
-              {runId && <button type="button" role="menuitem" className={item} data-testid="reply-undo"
+              {runId && !cut && <button type="button" role="menuitem" className={item} data-testid="reply-undo"
                 onClick={() => askUndo(runId)}>{t("process.undoTurn")}</button>}
             </div>}
           </span>

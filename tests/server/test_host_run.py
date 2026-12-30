@@ -59,8 +59,8 @@ async def test_host_cancel_preserves_partial_and_caller(execution_db):
     async with execution_db() as db:
         run = await db.get(Run, run_id)
     assert run.status == "cancelled" and run.final_output == "partial"
-    assert events[-1] == {"type": "run_cancelled", "run_id": run_id}
-    assert not run_registry.active_for("host-cancel")
+    assert events[-1] == {"type": "run_cancelled", "run_id": run_id, "by": "user"}
+    assert not run_registry.active_for("host-cancel") and not run_registry._stopped
 
 
 async def test_outer_cancel_is_not_swallowed(execution_db):

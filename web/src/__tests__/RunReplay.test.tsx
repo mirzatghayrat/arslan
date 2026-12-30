@@ -308,6 +308,16 @@ describe("RunReplay", () => {
     });
   }
 
+  it("a cancelled run nobody stopped was interrupted, with no error notice of its code", async () => {
+    (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(
+      { ...scored, run: { ...scored.run, status: "cancelled", error_text: "process_interrupted" } });
+    render(<RunReplay runId={7} onClose={() => {}} />);
+    await screen.findByText("replay.title");
+    expect(screen.getByText("⏸ working.interrupted")).toBeTruthy();
+    expect(screen.queryByTestId("run-replay-error-banner")).toBeNull();
+    expect(screen.queryByText(/process_interrupted/)).toBeNull();
+  });
+
   it("degrades gracefully: no kb sources → no chips", async () => {
     (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue({
       ...scored,

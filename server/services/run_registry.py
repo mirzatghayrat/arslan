@@ -34,6 +34,7 @@ _recorders: dict[int, Any] = {}  # run_id -> RunRecorder (journal access for rea
 # stay cancellable and recorded, but a reconnecting tab must not replay them as
 # if the chat itself were busy — the job's card is its only face.
 _no_replay: set[int] = set()
+_stopped: set[int] = set()  # live runs somebody stopped (`cancel`), until they are over
 
 
 def register(
@@ -52,6 +53,7 @@ def unregister(run_id: int, conversation_id: str) -> None:
     _tasks.pop(run_id, None)
     _recorders.pop(run_id, None)
     _no_replay.discard(run_id)
+    _stopped.discard(run_id)
     runs = _by_conversation.get(conversation_id)
     if runs is not None:
         runs.discard(run_id)
@@ -78,8 +80,14 @@ def cancel(run_id: int) -> bool:
     task = _tasks.get(run_id)
     if task is None or task.done():
         return False
+    _stopped.add(run_id)
     task.cancel()
     return True
+
+
+def was_stopped(run_id: int) -> bool:
+    """Whether a run still registered was stopped by `cancel`, and not cut by a limit or by Arslan quitting."""
+    return run_id in _stopped
 
 
 def attach_sink(conversation_id: str, sink: Callable[[dict], None]) -> None:

@@ -1060,6 +1060,7 @@ async def cancel(task_id: str, expected_version: int | None = None) -> dict:
     if runtime is not None:
         async with runtime.lock:
             value = await persist()
+        runtime.stopped = True
     else:
         value = await persist()
     # Durable cancellation is committed before touching process-local handles.
@@ -1085,6 +1086,7 @@ class TaskRuntime:
         self.progress = progress or Progress()
         self.lock = asyncio.Lock()
         self.cancelled = False
+        self.stopped = False          # somebody stopped it (`cancel`): not a limit, not Arslan quitting
         self.saw_error = False
         self.reconciliation_required = False
         self.trace: list[dict] = []   # 0.1.59: every tool call of this task, for the finish-time checks

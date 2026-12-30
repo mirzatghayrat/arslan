@@ -17,7 +17,7 @@ from server.orchestrator import run_trace
 from contextvars import ContextVar
 
 from server.services import (background_tasks, checkpoints, execution_context, opened_pages, run_recorder, run_redact,
-                             run_registry, run_temp)
+                             run_registry, run_temp, turn_failures)
 
 # K8a: a failure the run's answer did not end with an `error` frame for (a holder per run: a child task
 # writes into the same dict).
@@ -172,11 +172,18 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
                 if limit := wall_clock_expired():
                     error = "task_budget_exhausted"
                 # v0.1.69: what stops with it in the background (`stop_run`), as a command its call still waited for does
-                from server.services import background_jobs, sub_sessions
+                from server.services import background_jobs, sub_sessions, task_service
                 by_user = not limit and (sub_sessions.was_stopped(recorder.run_id) or background_jobs.was_stopped())
                 await stop_background(by_user=by_user)
+                task = task_service.current()
+                by = ("limit" if limit else "user" if by_user or run_registry.was_stopped(recorder.run_id)
+                      or task is not None and task.stopped or getattr(recorder.refused, "code", None) == "task_cancelled"
+                      else "shutdown")
+                if by == "shutdown":        # only said beside the status, which stays what a stop's is
+                    failure["text"] = turn_failures.INTERRUPTED
                 await finalize("".join(chunks), cancelled=not limit)
-                tee({"type": "run_cancelled", "run_id": recorder.run_id})
+                tee({"type": "run_cancelled", "run_id": recorder.run_id, "by": by,
+                     **({"erased": True} if run_redact.was_erased(recorder.run_id) else {})})
                 raise
             except Exception as exc:
                 error = _said(exc)

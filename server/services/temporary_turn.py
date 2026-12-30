@@ -92,7 +92,7 @@ async def execute(conversation_id, user_message, emit, *, attached_context=None,
         await task
     except asyncio.CancelledError:
         if task.cancelled():                     # said here, since one cancelled before its first step says nothing
-            emit({"type": "run_cancelled", "run_id": run_id})
+            emit({"type": "run_cancelled", "run_id": run_id, "by": "user" if run_registry.was_stopped(run_id) else "shutdown"})
         if asyncio.current_task().cancelling():
             raise
     finally:

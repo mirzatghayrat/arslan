@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { request } from "../api/client";
 import { announceProactiveChange } from "../api/proactive";
+import { cutBy, withStopped } from "../lib/turnStopped";
 import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
 import { soleRunningStepKey, stepAtKey, turnsIn, useCardRecords, type CardOutcome } from "./cardRecords";
@@ -117,6 +118,8 @@ export interface ArslanState {
   // stream_start's run_id — both host and spawn runs). The stop button POSTs
   // /runs/{activeRunId}/cancel. Cleared on stream_end/error/run_cancelled.
   activeRunId: number | null;
+  /** The last item there was when the running turn began (0: none; null: not known). What came after it came meanwhile. */
+  turnBegan: number | null;
   // L7-5h: `/goal` is drafting its checks; `runId` is the run to stop for Cancel. Cleared when anything answers.
   goalDrafting: { runId: number | null } | null;
   /** v0.1.69: by run, its unfinished commands as last sent; a run not here shows what its history row says. */
@@ -377,6 +380,7 @@ function initialData() {
     cardExpired: false,
     cardExpiredKind: null as "ask" | "enroll" | null,
     activeRunId: null as number | null,
+    turnBegan: null as number | null,
     goalDrafting: null as { runId: number | null } | null,
     unfinishedCommands: {} as Record<number, UnfinishedCommand[]>,
     taskState: null as import("../api/tasks").TaskFrame | null,
@@ -571,7 +575,13 @@ function makeActions(set: SetState, get: GetState) {
           set({ taskState: frame, taskSequences: { ...state.taskSequences, [frame.task_id]: frame.sequence } });
           break;
         case "history": {
-          const items: ArslanThreadItem[] = frame.messages.map(rowToItem);
+          const items: ArslanThreadItem[] = withStopped(frame.messages, rowToItem, (cut) => ({
+            id: nextClientId(), kind: "message", role: "arslan", content: cut.text, runId: cut.run_id, cancelled: cutBy(cut.by),
+            ...(cut.process ? { processSummary: cut.process } : {}),
+            ...(cut.files?.length ? { files: cut.files } : {}),
+            ...(cut.pictures?.length ? { pictures: cut.pictures } : {}),
+          }));
+          const turnBegan = items[items.length - 1]?.id ?? 0;
           const lastId = items.reduce((max, it) => (it.id > max ? it.id : max), 0);
           // A reconnect replays history; the live job cards are not in it.
           items.push(...state.items.filter((it) => it.kind === "job"));
@@ -584,7 +594,7 @@ function makeActions(set: SetState, get: GetState) {
           // socket dropped — a replay cut by a second drop — used to survive here as a frozen
           // half copy of the answer plus a "working" row whose timer never stopped.
           set({
-            items, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null, unfinishedCommands: {},
+            items, turnBegan, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null, unfinishedCommands: {},
             streaming: false, streamingText: "", streamingDrafts: [], thinking: waits, workStartedAt: null,
             lastStepAt: null, queued: false, inserted: false, streamSource: null,
           });
@@ -644,6 +654,9 @@ function makeActions(set: SetState, get: GetState) {
             streamSource: "arslan",
             // S3-M1: recorded runs carry their run id — the cancel target.
             activeRunId: frame.run_id ?? null,
+            // A turn that `run_in_progress` announced began before what the window added to its history.
+            ...(frame.run_id != null && frame.run_id === state.activeRunId ? {}
+              : { turnBegan: state.items[state.items.length - 1]?.id ?? 0 }),
           });
           break;
         case "stream_chunk":
@@ -739,27 +752,32 @@ function makeActions(set: SetState, get: GetState) {
           break;
         }
         case "run_cancelled": {
-          // S3-M1: the server cancelled this run mid-flight. Finalize the live
-          // bubble as a stopped item — but only when partial text actually
-          // streamed. This copy is the window's own: the server stores no message
-          // for a stopped turn, so a reload shows only the question.
-          const hasPartial = state.streamingText.length > 0;
-          const item: ArslanThreadItem | null = hasPartial
-            ? {
-                id: frame.message_id ?? nextClientId(),
-                kind: "message",
-                role: "arslan",
-                content: state.streamingText,
-                ...(state.streamingDrafts.length > 0 ? { drafts: state.streamingDrafts } : {}),
-                // A step still open when the run stopped never finishes: it must not spin on the reply for ever.
-                toolSteps: state.activitySteps.length > 0
-                  ? state.activitySteps.map((step) => (step.status === "running" ? { ...step, status: "error" as const } : step))
-                  : undefined,
-                cancelled: true,
-              }
-            : null;
+          // S3-M1: this run was cut short. What it had said and done stays, as a history brings it back (`turn_stopped`: the
+          // server stores no message for it), unless that already did.
+          const kept = !frame.erased && (state.streamingText.length > 0 || state.activitySteps.some((step) => step.kind !== "note"))
+            && !state.items.some((it) => it.cancelled && it.runId === frame.run_id);
+          const item: ArslanThreadItem = {
+            id: frame.message_id ?? nextClientId(),
+            kind: "message",
+            role: "arslan",
+            content: state.streamingText,
+            runId: frame.run_id > 0 ? frame.run_id : null,          // a temporary conversation's has no record to open
+            ...(state.streamingDrafts.length > 0 ? { drafts: state.streamingDrafts } : {}),
+            // A step still open when the run stopped never finishes: it must not spin on the reply for ever.
+            toolSteps: state.activitySteps.length > 0
+              ? state.activitySteps.map((step) => (step.status === "running" ? { ...step, status: "error" as const } : step))
+              : undefined,
+            ...(state.workStartedAt ? { elapsedMs: Date.now() - state.workStartedAt } : {}),
+            cancelled: cutBy(frame.by),
+          };
+          // Before a message sent meanwhile that waits for its own turn; one it read as it ran has its run.
+          const from = state.items.findIndex((it) => it.id === state.turnBegan) + 1;
+          const next = from || state.turnBegan === 0 ? state.items.findIndex((it, i) => i >= from && it.kind === "message"
+            && it.role === "user" && it.runId !== frame.run_id) : -1;
+          const at = next < 0 ? state.items.length : next;
           set({
             thinking: false,
+            workStartedAt: null,
             pending: false,
             streaming: false,
             streamingText: "", streamingDrafts: [],
@@ -767,9 +785,9 @@ function makeActions(set: SetState, get: GetState) {
             activitySteps: [],
             activeRunId: null,
             inserted: false,               // K9b: the reply it was added to is gone
-            ...(item
+            ...(kept
               ? {
-                  items: [...state.items, item],
+                  items: [...state.items.slice(0, at), item, ...state.items.slice(at)],
                   lastMessageId:
                     frame.message_id != null
                       ? Math.max(state.lastMessageId, frame.message_id)
@@ -779,6 +797,9 @@ function makeActions(set: SetState, get: GetState) {
           });
           break;
         }
+        case "run_erased":
+          set({ items: state.items.filter((it) => !(it.cancelled && it.runId != null && frame.run_ids.includes(it.runId))) });
+          break;
         case "tool_call":
           set({
             activitySteps: [
@@ -1006,12 +1027,8 @@ function makeActions(set: SetState, get: GetState) {
             ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
-        case "error": {
-          // A turn's own time limit cancels it as a stop does (`run_cancelled`), then says so here: nobody stopped it.
-          const last = state.items[state.items.length - 1];
+        case "error":
           set({
-            ...(frame.message === "task_budget_exhausted" && last?.cancelled
-              ? { items: [...state.items.slice(0, -1), { ...last, cancelled: "limit" as const }] } : {}),
             error: frame.message,
             errorTranslations: runtimeErrorTranslations(frame.message_i18n),
             errorCall: frame.call ?? null,
@@ -1025,7 +1042,6 @@ function makeActions(set: SetState, get: GetState) {
             inserted: false,               // K9b: the reply it was added to ended
           });
           break;
-        }
         // 0.1.59: a long answer is not "Interrupted" — the beat above kept the watchdog quiet.
         case "working":
           break;
@@ -1037,7 +1053,12 @@ function makeActions(set: SetState, get: GetState) {
         case "dequeued":
           // K9b: added to the turn that is running — that turn goes on, timer and all.
           if (frame.inserted) {
-            set({ queued: false, inserted: true, pending: false });     // no `stream_start` of its own will say so
+            // That turn's run on it, as its history row has it: the oldest message sent since the turn began that has none.
+            const from = state.items.findIndex((it) => it.id === state.turnBegan) + 1;
+            const read = state.items.findIndex((it, i) => i >= from && it.kind === "message" && it.role === "user" && it.runId == null);
+            set({ queued: false, inserted: true, pending: false,        // no `stream_start` of its own will say so
+              ...(from && read >= 0 && state.activeRunId != null
+                ? { items: state.items.map((it, i) => (i === read ? { ...it, runId: state.activeRunId } : it)) } : {}) });
             break;
           }
           set({ queued: false, thinking: true, workStartedAt: Date.now(), lastStepAt: Date.now() });

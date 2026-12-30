@@ -180,7 +180,7 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
       <ArtifactDownloads files={run.artifacts?.filter((f) => !f.from_tool)} />
       <ToolPictures pictures={run.artifacts?.filter((f) => f.from_tool)} />
 
-      {run.errorText != null && (
+      {run.errorText != null && run.status !== "cancelled" && (
         <Notice tone="error" testId="run-replay-error-banner" title={run.errorKind ?? undefined}>{run.errorText}</Notice>
       )}
 
@@ -375,9 +375,9 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
         )}
       </section>
 
-      {/* S3-M1: a run cut short says how: stopped, or interrupted (Arslan quit or died). */}
+      {/* S3-M1: a run cut short says how: stopped, or interrupted (Arslan quit or died; a cancelled run nobody stopped says so). */}
       {(run.status === "cancelled" || run.status === "interrupted") && (
-        <p className="run-replay__pending">⏸ {t(run.status === "cancelled" ? "working.stopped" : "working.interrupted")}</p>
+        <p className="run-replay__pending">⏸ {t(run.status === "cancelled" && !run.errorText ? "working.stopped" : "working.interrupted")}</p>
       )}
 
       <section className="run-replay__debug">

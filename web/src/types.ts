@@ -90,9 +90,9 @@ export interface Message {
   runId?: number | null;
   /** The spawn's display name for this deliverable — used to seed the refine side chat. */
   spawnName?: string;
-  /** S3-M1: true when this bubble is the partial output of a run that was stopped mid-stream, 'limit' when its own
-   *  time limit ended it — renders the muted marker under the body. */
-  cancelled?: boolean | 'limit';
+  /** S3-M1: this bubble is what a turn that was cut short had said and done: true when it was stopped, 'interrupted'
+   *  when its time limit or Arslan quitting ended it — renders the muted marker under the body. */
+  cancelled?: boolean | 'interrupted';
   /** K8a (2026-11-03): text this reply showed and then replaced; collapsed above the answer. */
   drafts?: import('./api/client.types').EarlierDraft[];
   /** S3-M3: the turn's usage (from the stream_end frame) — renders the small

@@ -180,6 +180,8 @@ def test_the_iphone_a_message_from_another_socket_reaches_the_turn_running_on_th
     assert not [f for f in told if f.get("type") == "message"]
     shown = [f for f in seen if f.get("type") == "message"]
     assert shown and shown[0]["content"] == STEER and shown[0]["source"] == "phone"
+    # With the turn's run, as its history row has it: what that turn had said, if it is stopped, goes under it (#1260).
+    assert shown[0]["run_id"] == next(f["run_id"] for f in seen if f.get("type") == "stream_start")
     assert STEER in model.inputs[1] and _still(model, 2)
     assert [(content, source) for role, content, _r, source in _rows(app_client, "k9b-phone") if role == "user"] == [
         ("WANTS-TOOLS: two waits", None), (STEER, "phone")]

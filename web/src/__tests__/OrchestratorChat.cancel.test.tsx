@@ -21,7 +21,7 @@ import type { ArslanThreadItem } from '../api/client.types';
  *  - activeRunId == null → NO stop button, even while thinking/turnActive
  *    (pre-routing work has no cancel target; host answers now carry a run_id);
  *  - an item with cancelled:true says it was stopped, in the muted colour, and
- *    one its own time limit ended says it was interrupted: never that the
+ *    one its time limit or Arslan quitting ended says it was interrupted: never that the
  *    connection was lost (`working.stalled`).
  */
 
@@ -99,11 +99,11 @@ describe('OrchestratorChat cancelled marker (S3-M1)', () => {
     expect(screen.getByText(/写到一半的部分产出/)).toBeTruthy();
   });
 
-  it.each(['quartz', 'brutalist', 'linear'] as const)('one its own time limit ended is interrupted, not stopped (%s)', (currentStyle) => {
+  it.each([['quartz', 'limit'], ['brutalist', 'limit'], ['linear', 'limit'], ['linear', 'shutdown']] as const)('one nobody stopped is interrupted (%s, %s)', (currentStyle, by) => {
     const frames = [
       { type: 'stream_start', source: 'arslan', run_id: 7 },
       { type: 'stream_chunk', content: 'half an answer' },
-      { type: 'run_cancelled', run_id: 7 },
+      { type: 'run_cancelled', run_id: 7, by },
       { type: 'error', code: 'TASK_REVIEW_REQUIRED', message: 'task_budget_exhausted', recoverable: true },
     ];
     for (const frame of frames) useArslanStore.getState().handleFrame(frame as never);

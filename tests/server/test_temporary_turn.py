@@ -43,8 +43,12 @@ async def test_temporary_cancel_has_no_recovery_record(execution_db, monkeypatch
         await asyncio.wait_for(entered.wait(), 30)
         temporary_turn.clear("temp-cancel")
         await asyncio.wait_for(task, SOON_S)
-    assert any(event["type"] == "run_cancelled" for event in events)
-    assert run_registry.active_for("temp-cancel") == []
+    [ended] = [event for event in events if event["type"] == "run_cancelled"]
+    assert ended["by"] == "user" and ended["run_id"] < 0
+    assert run_registry.active_for("temp-cancel") == [] and not run_registry._stopped
+    async with execution_db() as db:                    # nothing is recorded, so a history has nothing to bring back
+        for model in (ArslanMessage, ConversationEvent, Run, RunStep):
+            assert await db.scalar(select(func.count()).select_from(model)) == 0
     assert temporary_turn.history("temp-cancel") == []
 
 
