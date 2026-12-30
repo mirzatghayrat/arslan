@@ -345,10 +345,11 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
     except mc.ModelCallError as exc:
         from arslan.llm import model_windows
         from server.orchestrator import context_window
-        before = context_window.as_learned(a)
+        before, retried = context_window.as_learned(a), exc.kind == "server"
 
         async def once_more():
-            return await _ask(call.request, state, remaining, step, **({"once": True} if call.guessed else {}))
+            once = {"once": True} if call.guessed or retried else {}
+            return await _ask(call.request, state, remaining, step, **once)
         try:
             relaxed = await _recover(call, exc)
             if relaxed is None:
@@ -664,7 +665,7 @@ def _room(a, window: int) -> int:
 
 
 #: The statuses of a refusal that may be the length in words nobody listed (`_may_be_too_long`). A 500 may be one too, but
-#: it may as well be an outage, so nothing is learned from it.
+#: it may as well be an outage, so nothing is learned from it unless it states the window.
 _ODD_REFUSALS = (400, 413, 422)
 
 
@@ -672,15 +673,19 @@ def _may_be_too_long(call: _Call, exc) -> bool:
     """A refusal that doesn't say what it is for, of a long request to a model whose window nobody states (the default):
     it may be the length in words `llm_errors.CONTEXT` doesn't know, and then every later turn would be refused too. So
     it is sent once more at half its size, once a turn; if that is not answered, the refusal stands, and where the half was
-    refused as well (its prompt and tools stay whole), the next turn's goes at SMALLEST_GUESSED."""
+    refused as well (its prompt and tools stay whole), the next turn's goes at SMALLEST_GUESSED. A 500 that says it is for
+    the length is taken at its word, whatever the model."""
     from arslan.llm import model_windows
     from server.orchestrator import llm_errors, memory
-    if (call.state.context_retry_used or exc.kind not in ("input", "server") or exc.status not in (*_ODD_REFUSALS, 500)
-            or memory._window_of(call.a)[1] != "default"
-            or _overhead(call.system, call.schemas) + _rendered_tokens(call.messages) <= model_windows.SMALLEST_GUESSED):
+    if call.state.context_retry_used or exc.kind not in ("input", "server") or exc.status not in (*_ODD_REFUSALS, 500):
         return False
     said = llm_errors.refusal(exc)
-    call.guessed = llm_errors.OTHER_FIELD not in said and llm_errors.classify(said) is None
+    if (names := llm_errors.classify(said)) == "context":
+        return True
+    if (memory._window_of(call.a)[1] != "default"
+            or _overhead(call.system, call.schemas) + _rendered_tokens(call.messages) <= model_windows.SMALLEST_GUESSED):
+        return False
+    call.guessed = llm_errors.OTHER_FIELD not in said and names is None
     return call.guessed
 
 
@@ -716,9 +721,10 @@ async def _shortened(call: _Call, exc, *, again: bool = False) -> bool:
         return False
     convo[:], state.context_retry_used, state.fits = kept, True, min(state.fits or fits, fits)
     call.shortened, call.halved = True, again
-    if (limit or shorter) and exc.status != 500:
+    if limit or (shorter and exc.status != 500):
         learned = limit or max(model_windows.SMALLEST_GUESSED, int(fits / model_windows.IN_TURN_FRACTION))
-        call.stated = context_window.refused(a, learned) and bool(limit)     # what was guessed before is not kept with it
+        # What was guessed before is not kept with a number that teaches nothing; one stated twice is.
+        call.stated = (context_window.refused(a, learned) or call.stated) and bool(limit)
     call.messages = call.build_messages()
     _keep_evidence(call, had_evidence)
     call.trimmed = True
