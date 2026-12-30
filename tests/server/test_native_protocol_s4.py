@@ -11,7 +11,7 @@ import pytest
 from arslan.llm import trajectory as tj
 from arslan.llm.adapter import LLMAdapter
 from arslan.llm.providers.openai_provider import OpenAIProvider
-from server.orchestrator import tool_loop
+from server.orchestrator import agent_status, tool_loop
 from server.orchestrator.untrusted import DELIM_CLOSE, DELIM_OPEN
 
 BASE = "https://api.deepseek.com"
@@ -80,7 +80,11 @@ async def test_second_request_is_native_with_verbatim_reasoning_and_args(monkeyp
     blob = json.dumps(bodies, ensure_ascii=False)
     assert "TOOL RESULT for" not in blob and "Native tool invocation completed" not in blob
     assert all(not k.startswith("_") for body in bodies for m in body["messages"] for k in m)
-    assert msgs[-1]["role"] == "tool"   # no user turn pretending to be the tool result
+    # No user turn pretending to be the tool result: after it comes the host's status alone (#1311), not glued onto it.
+    assert msgs[-2] is tool[0] and "<agent_status" not in tool[0]["content"]
+    status = msgs[-1]["content"]
+    assert msgs[-1]["role"] == "user" and status.startswith(agent_status.OPEN) and status.endswith(agent_status.CLOSE)
+    assert "hit for" not in status
 
 
 @pytest.mark.asyncio

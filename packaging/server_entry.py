@@ -155,6 +155,7 @@ def _die_when_the_shell_does(on_shutdown=None) -> None:
     Also a no-op when stdin is a terminal (someone running the binary by hand)
     or already closed.
     """
+    import io
     import threading
 
     if not getattr(sys, "frozen", False):
@@ -162,6 +163,8 @@ def _die_when_the_shell_does(on_shutdown=None) -> None:
     try:
         if sys.stdin is None or sys.stdin.closed or sys.stdin.isatty():
             return
+        if isinstance(sys.stdin, io.TextIOWrapper):
+            sys.stdin.reconfigure(errors="replace")      # bytes that are no text are a line unknown here, not the shell's end
     except (ValueError, OSError):
         return
 
@@ -171,7 +174,17 @@ def _die_when_the_shell_does(on_shutdown=None) -> None:
     ).start()
 
 
-def _watch_stdin(stream, on_eof=None, on_shutdown=None) -> None:
+#: What the shell sends when the owner said yes to a speech server of his own, and at every start while that holds, with the
+#: name of it behind; with nothing behind it, when he took it back. Only the shell holds this pipe: no page, tool or client can write to it.
+SPEECH_SERVER = "ARSLAN_SPEECH_SERVER "
+
+
+def _use_speech_server(name: str) -> None:
+    from server.services.voice import own_server
+    own_server.use(name)
+
+
+def _watch_stdin(stream, on_eof=None, on_shutdown=None, on_speech_server=None) -> None:
     """Block until `stream` hits EOF, then exit the process.
 
     A trusted parent may send ARSLAN_SHUTDOWN before EOF to request normal
@@ -186,6 +199,11 @@ def _watch_stdin(stream, on_eof=None, on_shutdown=None) -> None:
             if line == "ARSLAN_SHUTDOWN\n" and on_shutdown is not None:
                 on_shutdown()
                 return  # The callback arms its own bounded-exit watchdog.
+            if line.startswith(SPEECH_SERVER):
+                try:
+                    (on_speech_server or _use_speech_server)(line[len(SPEECH_SERVER):].removesuffix("\n"))
+                except Exception as exc:  # noqa: BLE001 — a call has another voice; this thread is the lifeline
+                    print(f"the speech server was not set: {type(exc).__name__}", file=sys.stderr, flush=True)
     except Exception:  # noqa: BLE001 — a broken pipe means the same thing
         pass
     print("shell closed our stdin — exiting", file=sys.stderr, flush=True)
@@ -691,6 +709,8 @@ def _serve() -> int:
 
     import uvicorn
     import threading
+    # Here, before the lifeline's thread: that one must not import beside the server's own start.
+    from server.services.voice import own_server  # noqa: F401
 
     # 127.0.0.1, never 0.0.0.0: the API is unauthenticated to anything that
     # already has the token, and binding the wildcard would put a desktop

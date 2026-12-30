@@ -147,7 +147,7 @@ SILENT_TOOLS_CLOSED = ('(deny process-exec (literal "/usr/bin/mdfind") (literal 
 
 def _shared_caches_read_only(ws: Path | None = None) -> str:
     """SBX-5 §1c: the rule 3a's preset always adds after the base, then HR-1's run-later denies, the launchd gap's, and
-    the Trash closed last (#1162)."""
+    what a restore keeps beside the data folder closed, and the Trash closed last (#1162)."""
     from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text, startup_text
     # v0.1.67: the group-membership lookup for swiftc and xcrun (`command_sandbox._MEMBERSHIP_SERVICE`), commands only;
     # v0.1.66 (the launchd gap): then launchctl never starts (`command_sandbox.LAUNCHCTL`).
@@ -155,7 +155,7 @@ def _shared_caches_read_only(ws: Path | None = None) -> str:
             + RUN_LATER_TEXT + home_text() + startup_text()
             + '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))\n' + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
             + SILENT_TOOLS_CLOSED + "\n"
-            + (sign_ins_closed(ws) if ws is not None else "") + temporary_items_closed() + trash_closed(_own_cache(ws) if ws is not None else None))
+            + (sign_ins_closed(ws) if ws is not None else "") + temporary_items_closed() + restores_closed() + trash_closed(_own_cache(ws) if ws is not None else None))
 
 
 def sign_ins_closed(ws: Path) -> str:
@@ -175,6 +175,13 @@ def temporary_items_closed() -> str:
         folder = None
     return (f'(deny file-read* file-read-metadata (literal "{os.path.realpath(folder)}/TemporaryItems"))\n'
             if folder else "")
+
+
+def restores_closed() -> str:
+    """What a restore keeps beside the data folder, closed to files and sockets after every allow (`close_restores`; the
+    names themselves: test_sbx1_profile_texts.py's `RESTORED`)."""
+    filters = " ".join(command_sandbox.restore_filters())
+    return f"(deny file-read* file-write* file-map-executable {filters})\n(deny network-outbound {filters})\n"
 
 
 def trash_closed(own_cache: Path | None = None) -> str:
@@ -231,7 +238,7 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
     # #1162: the Trash, last; #1188, #1190: the temp roots before it; v0.1.68: `TemporaryItems` before them
     # v0.1.69: the files that hold nothing but a sign-in before those, so after the reopen
-    last = sign_ins_closed(desk / "ws") + temporary_items_closed() + trash_closed(_own_cache(desk / "ws"))
+    last = sign_ins_closed(desk / "ws") + temporary_items_closed() + restores_closed() + trash_closed(_own_cache(desk / "ws"))
     assert text.endswith(last)                              # then what is checked below
     shown = shown[:-len(last.splitlines())]
     tail = shown[len(shown) - 8 - len(later):]
@@ -322,7 +329,7 @@ def test_the_commands_profile_resolves_links_and_closes_a_protected_file_as_a_li
     grant = next(line for line in text.splitlines() if line.startswith("(allow file-write* "))
     assert f'(subpath "{command_sandbox._real(home / "ws")}")' in grant
     closing = [line for line in text.splitlines() if line.startswith("(deny file-read* file-write* ")
-               and line not in trash_closed()][-1]                       # #1162: the Trash lines come after
+               and line not in restores_closed() + trash_closed()][-1]                       # those lines come after
     assert f'(literal "{command_sandbox._real(key)}")' in closing
     assert f'(subpath "{command_sandbox._real(data)}")' in closing
     for name in ("ws-link", "key-link", "data-link"):

@@ -37,7 +37,7 @@ def answers(at_google, *replies) -> None:  # noqa: F811
 async def numbers(phone, wdb) -> dict:  # noqa: F811
     await hung_up(phone.call)
     found = await kept(wdb)
-    return {k: 1 for k in ("google_retried", "google_slow", "google_refused", "google_fell", "voice_changed") if f"'{k}': 1" in found}
+    return {k: 1 for k in ("google_retried", "google_slow", "google_refused", "google_fell", "google_limit", "voice_changed") if f"'{k}': 1" in found}
 
 
 @pytest.mark.parametrize("broken", [GONE, RESET, httpx.WriteError("")])
@@ -57,8 +57,8 @@ async def test_a_connection_that_was_gone_costs_nothing(phone, wdb, at_google, b
 
 
 @pytest.mark.parametrize(("replies", "how"), [
-    ([GONE, RESET], "fell"), ([RESET, httpx.Response(429)], "refused"), ([RESET, httpx.ReadTimeout("")], "slow"),
-    ([httpx.Response(429)], "refused"), ([httpx.Response(500)], "refused"), ([httpx.Response(200, text="data: [DONE]\n\n")], "refused"),
+    ([GONE, RESET], "fell"), ([RESET, httpx.Response(429)], "limit"), ([RESET, httpx.ReadTimeout("")], "slow"),
+    ([httpx.Response(429)], "limit"), ([httpx.Response(500)], "refused"), ([httpx.Response(200, text="data: [DONE]\n\n")], "refused"),
     ([httpx.Response(200, text='data: {"event_type": "error"}\n\n')], "refused"),
     ([httpx.ReadTimeout("")], "slow"), ([httpx.ConnectTimeout("")], "slow"), ([httpx.ConnectError("")], "fell"),
     ([httpx.RemoteProtocolError("illegal status line")], "fell"), ([httpx.Response(200, stream=BreaksOff())], "fell")])
@@ -69,8 +69,9 @@ async def test_every_other_fault_is_the_failure_and_counted_as_what_it_was(phone
     phone.turn()
     phone.text("一。")
     phone.frame("stream_end")
-    assert (await phone.got())[first - 1:] == [(1, first, label("voice_changed")), (1, first + 1, "一。"), ("end", 1)]
-    assert len(at_google.asked) == len(replies) and phone.call.notice == "google_failed"
+    assert (await phone.got())[first - 1:] == [(1, first, label("voice_limit" if how == "limit" else "voice_changed")),
+                                               (1, first + 1, "一。"), ("end", 1)]
+    assert len(at_google.asked) == len(replies) and phone.call.notice == ("google_limit" if how == "limit" else "google_failed")
     assert await numbers(phone, wdb) == {f"google_{how}": 1, "voice_changed": 1}
 
 

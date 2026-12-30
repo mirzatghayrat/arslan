@@ -16,10 +16,15 @@ def default_data_dir() -> Path:
     return base / "Arslan"
 
 
-def resolve_data_dir() -> Path:
+def spelled_data_dir() -> Path:
+    """The data folder as it was set, a link in it not resolved."""
     raw = os.environ.get("ARSLAN_DATA_DIR")
     directory = Path(raw) if raw else default_data_dir()
-    return Path(os.path.expandvars(os.path.expanduser(str(directory)))).resolve()
+    return Path(os.path.expandvars(os.path.expanduser(str(directory))))
+
+
+def resolve_data_dir() -> Path:
+    return spelled_data_dir().resolve()
 
 
 def resolve_database() -> Path:

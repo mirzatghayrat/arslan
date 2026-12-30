@@ -56,4 +56,5 @@ it("is told in the call when the voice is gone, apart from Google's", () => {
   const call = begun("c1", 0, 1);
   expect(onLine(call, { t: "notice", code: "voice_gone" }, 0)).toMatchObject({ call: { note: "voice" } });
   expect(onLine(call, { t: "notice", code: "google_failed" }, 0)).toMatchObject({ call: { note: "google" } });
+  expect(onLine(call, { t: "notice", code: "server_failed" }, 0)).toMatchObject({ call: { note: "server" } });
 });

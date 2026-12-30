@@ -27,6 +27,7 @@ fn main() {
             "island_open_conversation",
             "get_desktop_cat",
             "set_desktop_cat",
+            "voice_speech_server",
         ]),
     ))
     .expect("failed to run tauri-build");

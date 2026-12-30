@@ -994,13 +994,13 @@ def link_filters(target: Path, below: Iterable[tuple[tuple[str, ...], bool]]) ->
     literal too, so it stays in place or, missing, isn't made. And, for a path in there that doesn't exist (a broken
     link's target, a name not made yet), its first missing component as a literal: nothing can be made there, a link
     included, that would carry the name elsewhere. Paths go in as SBPL strings (`sbpl_string`), never into a regex."""
-    from server.services.sandbox_profile import literal, regex, subpath
+    from server.services.sandbox_profile import literal, regex, reported, subpath
     out: list[str] = []
     for rest, everything in below:
         fixed = tuple(itertools.takewhile(lambda part: "*" not in part, rest))
         wild = rest[len(fixed):]
         lexical = target.joinpath(*fixed)
-        anchor = _real_below(target, fixed)
+        anchor = reported(_real_below(target, fixed))           # as `subpath` writes it, since its depth is counted
         spellings = tuple(dict.fromkeys((anchor, lexical)))
         if not wild:
             out += [subpath(s) if everything else literal(s) for s in spellings]
