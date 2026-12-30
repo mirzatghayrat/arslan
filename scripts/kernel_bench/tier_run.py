@@ -197,7 +197,7 @@ def run_model(model: str, runs: int, tasks: list[str], person: bool = True) -> d
     about, rows = about_run(began, model), []
     each = meter.cost(model, A_RUN["cached"], A_RUN["new"], A_RUN["out"], A_RUN["new"] if runner.is_claude(model) else 0)
     print(f"Expected: about ${each * runs * len(tasks):.2f} for {runs * len(tasks)} runs, from the stand-in's.\n{rb.cost_of_a_loop([model])}", flush=True)
-    stopped = last = None
+    stopped = None
 
     def keep() -> dict:
         now = {**about, "stopped": stopped, "refused_hosts": sorted(set(door.hosts))}
@@ -207,18 +207,17 @@ def run_model(model: str, runs: int, tasks: list[str], person: bool = True) -> d
 
     def go(task: str, n: int) -> str | None:
         """One run, and why the round stops before or after it, if it does."""
-        nonlocal last
         now = rb.meter_status(model)
         if rb.moved(began, now):
             return "another_provider"
         if now["total_peak_usd"] >= began["cap"]:
             return "cost_cap"
-        row, before = one(task, n, model, prompts, person), last
+        row = one(task, n, model, prompts, person)
         rows.append(row)
-        last = row["reason"]
         keep()
         print(json.dumps({k: row.get(k) for k in ("run", "verdict", "reason", "steps", "usd_peak")}), flush=True)
-        return last if rb.stop_after(last, before) else None
+        why = rb.stop_after([rb.why_not_measured(r) for r in rows])
+        return None if not why else row["reason"] if row["reason"] in rb.STOPS else f"{row['reason']} ({why})"
 
     with first_party(model), opened_door() as door:
         try:
