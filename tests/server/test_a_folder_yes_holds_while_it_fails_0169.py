@@ -44,12 +44,12 @@ class _Turn:
         async def tools():
             return [{"key": "run_command", "description": "run"}]
         before = len(self.frames)
+        command_gate.FOLDER_YES.set(self.folder_yes)                        # as `run_native` holds it for a turn
         async with _net_turn(CONV, asker=self):
             result = await tool_loop._run_tool("run_command", {"command": command, "why": WHY, **(
                 {"write_also": list(folders)} if folders else {}), **args}, "{}", ToolTurn(
                 resolve_tools=tools, emit=lambda e: None, tool_timeout_s=30, tool_trace=[], convo=[],
-                confirm_command=command_confirm.Confirmations(CONV).command, conversation_id=CONV,
-                folder_yes=self.folder_yes))
+                confirm_command=command_confirm.Confirmations(CONV).command, conversation_id=CONV))
         return result, len(self.frames) - before
 
 
@@ -98,6 +98,12 @@ async def test_so_does_a_no_to_the_site_a_failed_run_was_refused(home, gate):  #
     refused = {**FAILED, "net_refused": ["cdn.example"]}
     turn = _Turn(gate, refused, refused, answers=[YES, NO, YES])
     assert [(await turn.run())[1] for _ in range(3)] == [2, 1, 0]           # the site's no stands; the folders are asked again
+
+
+async def test_outside_a_turn_there_is_none(home, gate):  # noqa: F811
+    turn = _Turn(gate)
+    turn.folder_yes = None
+    assert [(await turn.run())[1] for _ in range(2)] == [1, 1]
 
 
 async def test_it_ends_with_the_turn_and_is_stored_nowhere(home, gate, execution_db):  # noqa: F811

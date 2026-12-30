@@ -258,7 +258,6 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
             host = (goal_checks.HostChecks(accepted=getattr(acceptance_runtime.progress.goal, "accepted", ()))
                     if not receipt and (forced or mode.finishing) else
                     await goal_checks.run(request, state))
-            state.folder_yes.clear()        # its command may have had a card of its own, answered no
         report = await task_validation.validate_output(acceptance_runtime, answer, tool_trace, model_adapter=a,
                                                        goal=request.goal, host_runs=host.runs if host else ())
         validation_failures = task_validation.failures(report)

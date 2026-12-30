@@ -21,6 +21,9 @@ from server.orchestrator.turn_state import ToolTurn
 
 #: S5a: the conversation whose command `check` is deciding, for `_asks_for_everything` (and the command card that
 #: `check` asks through, `command_confirm`). Set for the length of `check`; None outside it (the default mode).
+#: The user's yes to a command's `write_also` card, by the whole call (`CommandPlan.yes`), kept while its runs fail: True, or
+#: the background task whose end tells. In memory, for one turn (`tool_loop.run_native`); any no ends it (`_run_tool`).
+FOLDER_YES: ContextVar[dict | None] = ContextVar("command_gate_folder_yes", default=None)
 _CONVERSATION: ContextVar[str | None] = ContextVar("command_gate_conversation", default=None)
 
 
@@ -594,7 +597,7 @@ class CommandPlan:
     #: The folders (`write_also.Folder`) the yes to this command's own card opened for it, in the sandbox: the ones that
     #: card named. Never stored.
     write_also: tuple = ()
-    #: What that yes was given for, byte for byte (`ToolTurn.folder_yes`): (); or the command, the folders as named and as
+    #: What that yes was given for, byte for byte (`FOLDER_YES`): (); or the command, the folders as named and as
     #: read, the working folder and the sandbox's mode.
     yes: tuple = ()
     #: v0.1.69: the sites this command's own card was about, which the user's click on it opens to it
@@ -728,7 +731,7 @@ async def _stages(args: dict, turn: ToolTurn, mode: str) -> dict | CommandPlan:
     if draft.write_also:        # taken out here: it is there again when this run has failed
         draft.yes = (command, *map(str, args["write_also"]), "", *(str(f.path) for f in draft.write_also), str(cwd),
                      draft.sandbox_on, mode)
-        draft.said_yes = _still_yes(turn.folder_yes.pop(draft.yes, None))
+        draft.said_yes = _still_yes((FOLDER_YES.get() or {}).pop(draft.yes, None))
     refused = await _card(draft, args, turn.confirm_command, turn.conversation_id)
     if refused is not None:
         return refused
@@ -985,7 +988,7 @@ def _stays_in_the_sandbox(d: _Draft, command: str) -> bool:
 
 
 def yes_left(result: dict):
-    """What keeps the yes to a command's folders after a run of it (`ToolTurn.folder_yes`): True where the run failed, or
+    """What keeps the yes to a command's folders after a run of it (`FOLDER_YES`): True where the run failed, or
     the task it was handed to. A run that succeeded ends it, and one that never started, or whose end isn't known."""
     from server.services import terminal_exec
     return result.get("background_task") or (result.get("exit_code") is not None and not terminal_exec.succeeded(result))

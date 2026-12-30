@@ -689,7 +689,7 @@ async def _run_tool(tool_key, args, assistant_content, turn: ToolTurn) -> dict:
     finally:
         permissions.NOES.reset(heard)
         if noes:
-            turn.folder_yes.clear()
+            (command_gate.FOLDER_YES.get() or {}).clear()
 
 
 async def _run_one(tool_key, args, assistant_content, turn: ToolTurn) -> dict:
@@ -736,8 +736,8 @@ async def _run_one(tool_key, args, assistant_content, turn: ToolTurn) -> dict:
         from server.services import sandbox_proxy, trusted_devices
         watch = sandbox_proxy.watch() if tool_key == "run_command" else None
         result = await tool_execute.run_executor(tool_key, args, executor, plan, budget, turn)
-        if plan.yes and (left := command_gate.yes_left(result)):
-            turn.folder_yes[plan.yes] = left
+        if plan.yes and (turns := command_gate.FOLDER_YES.get()) is not None and (left := command_gate.yes_left(result)):
+            turns[plan.yes] = left
         for frame in await trusted_devices.offer(conversation_id, tool_key, result, sandbox_proxy.unwatch(watch)):
             emit(frame)
     return await _after(tool_key, args, result, assistant_content, turn)
@@ -1025,6 +1025,7 @@ async def run_native(**kwargs) -> dict:
     from arslan.llm import param_heal
     this_run = param_heal.Run()
     this_turn = param_heal.TURN.set(this_run)
+    folder_yes = command_gate.FOLDER_YES.set({})
     try:
         result = await _run_native(request, state)
         if isinstance(result, dict):
@@ -1081,6 +1082,7 @@ async def run_native(**kwargs) -> dict:
         this_run.end()                 # #1124 review: a later run's strike counts as a second only after this
         context_window.leave(outer_limits)
         param_heal.TURN.reset(this_turn)
+        command_gate.FOLDER_YES.reset(folder_yes)
         # K9b: a message read after the last batch that no request carried (the turn stopped, hit its limit
         # or failed first) goes back to its sender, to run once as a turn of its own.
         for steer in state.steers:
