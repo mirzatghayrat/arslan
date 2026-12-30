@@ -268,7 +268,7 @@ def test_each_provider_is_the_real_one(monkeypatch):
 def _round(monkeypatch):
     made, says = [], {}
     monkeypatch.setattr(lr, "statuses", lambda models: {
-        m: _status(cap=.9, total_peak_usd=0.0) for m in models})
+        m: _status(cap=.9, total_peak_usd=0.0, upstream=m if len(made) < says.get("moves", 99) else "https://a.test") for m in models})
 
     def one(model, text, n, setup, prompts):
         made.append((model, text, n))
@@ -302,6 +302,9 @@ def test_the_round_stops_for_money_and_at_a_wall(_round):
     made.clear()
     says["deepseek-flash", "old", 1] = ("not_measured", "cost_cap", ["x@1"])
     assert "cost_cap" in lr.go_on(SETUP, 6.0) and len(made) == 1
+    says.clear()
+    says["moves"] = 3
+    assert "now forwards to https://a.test" in lr.go_on(SETUP, 6.0) and len(made) == 3
 
 
 def test_the_table_has_a_line_per_run_and_says_who_looked():

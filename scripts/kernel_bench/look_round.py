@@ -108,11 +108,15 @@ def one(model: str, text: str, n: int, setup: dict, prompts: dict) -> dict:
 def go_on(setup: dict, limit: float, prepare=None) -> str | None:
     """Every run still to be made. Why it stopped before the end, or None."""
     prompts, last = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8")), None
+    began: dict = {}
     for model in setup["models"]:
         for n in range(1, RUNS + 1):
             for turn, text in enumerate(pc.TEXTS if n % 2 else pc.TEXTS[::-1]):
                 while not pc.settled(done := [r for r in rows() if r["model"] == model], text, TASK, n):
                     status = statuses(setup["models"])
+                    began = began or status
+                    if why := next((w for m in status if (w := rb.moved(began[m], status[m]))), None):
+                        return why
                     require_meters(status, limit)
                     pair = 2 if not turn and not pc.settled(done, pc.TEXTS[1 - pc.TEXTS.index(text)], TASK, n) else 1
                     if why := no_money(model, pair, status, limit):

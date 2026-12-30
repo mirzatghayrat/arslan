@@ -259,13 +259,16 @@ def settled(done: list[dict], text: str, task: str, n: int) -> bool:
 def go_on(setup: dict, tasks: list[str], limit: float, prepare=None) -> str | None:
     """Every run that is still to be made. Returns why it stopped before the end, or None. `prepare`: the dry mode's."""
     prompts = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8"))
-    last: str | None = None
+    last, began = None, None
     for task in tasks:
         for n in range(1, runs_of(task, setup) + 1):
             for turn, text in enumerate(TEXTS if n % 2 else TEXTS[::-1]):       # the two take turns, and at going first
                 while not settled(done := rows(), text, task, n):
                     other = TEXTS[1 - TEXTS.index(text)]
                     status = rb.meter_status(setup["model"])
+                    began = began or status
+                    if why := rb.moved(began, status):
+                        return why
                     require_meter(status, limit)
                     pair = 2 if not turn and not settled(done, other, task, n) else 1
                     if why := no_money(task, pair, status, limit):

@@ -187,10 +187,10 @@ def judged(out: Run, before: dict, after: dict | None) -> tuple[str | None, str 
     record, asked = out.record, [r for r in out.rows if own(r)]
     if after is None:
         return "not_measured", "proxy_gone"
+    if moved(before, after):
+        return "not_measured", "another_provider"
     if after["started"] != before["started"]:
         return "not_measured", "proxy_restarted"
-    if (after.get("upstream"), after.get("log")) != (before.get("upstream"), before.get("log")):
-        return "not_measured", "another_provider"
     limit = after["refused"].get(out.label)
     if limit in ("total", "run"):
         return "not_measured", {"total": "cost_cap", "run": "run_cap"}[limit]
@@ -207,6 +207,12 @@ def judged(out: Run, before: dict, after: dict | None) -> tuple[str | None, str 
     if record.get("end") == "card_unknown":
         return "not_measured", "card_unknown"          # it waits for a card the driver has no answer for
     return None, None
+
+
+def moved(began: dict, now: dict) -> str | None:
+    """Why a round doesn't go on when its proxy isn't the one it began with."""
+    kept = [(s.get("upstream"), s.get("log")) for s in (began, now)]
+    return None if kept[0] == kept[1] else f"the metering proxy now forwards to {kept[1][0]} and writes to {kept[1][1]}"
 
 
 def stop_after(reason: str | None, last: str | None) -> bool:

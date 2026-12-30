@@ -422,7 +422,8 @@ def _bench(monkeypatch):
     made: list[tuple] = []
     says = {}
     monkeypatch.setattr(rb, "meter_status", lambda model="": _status(
-        cap=says.get("cap", 10.0), total_peak_usd=sum(r["usd_peak"] for r in runner._usage_rows())))
+        cap=says.get("cap", 10.0), upstream="https://api.deepseek.com" if len(made) < says.get("moves", 99) else "https://a.test",
+        total_peak_usd=sum(r["usd_peak"] for r in runner._usage_rows())))
 
     def one(text, task, n, setup, prompts):
         made.append((text, task, n))
@@ -470,6 +471,18 @@ def test_a_run_that_wasnt_measured_is_made_once_more_and_a_wall_stops_everything
     pc.runs_file().unlink()
     says["old", "N1", 1] = [("not_measured", "instance_not_started", 0)] * 2
     assert "instance_not_started" in pc.go_on(SETUP, ["N1"], 10) and len(made) == 2
+
+
+def test_a_round_stops_when_its_proxy_goes_elsewhere_and_at_the_second_fault_running(_bench):
+    made, says = _bench
+    says["moves"] = 2
+    assert "now forwards to https://a.test" in pc.go_on(SETUP, ["N1"], 10) and len(made) == 2
+    says["moves"] = 99
+    for reason in sorted(rb.STOPS_TWICE):
+        pc.runs_file().unlink()
+        made.clear()
+        says["old", "N1", 1] = [("not_measured", reason, 0.0)] * 2
+        assert pc.go_on(SETUP, ["N1"], 10).endswith(f"{reason} twice running. No further run is started.") and len(made) == 2
 
 
 def test_the_money_stops_before_a_pair_and_counts_every_run(_bench):
@@ -590,6 +603,7 @@ def test_an_answer_that_broke_off_is_the_providers_fault(monkeypatch, last, end,
 
 def test_a_proxy_that_changed_during_the_run_makes_it_not_measured(monkeypatch):
     for after, reason in (({"started": 2.0}, "proxy_restarted"), ({"upstream": "https://other.test"}, "another_provider"),
+                          ({"upstream": "https://other.test", "started": 2.0}, "another_provider"),
                           ({"log": "/elsewhere"}, "another_provider"), ({"gone": True}, "proxy_gone")):
         row = _one(monkeypatch, after=after)
         assert (row["verdict"], row["reason"]) == ("not_measured", reason), after
