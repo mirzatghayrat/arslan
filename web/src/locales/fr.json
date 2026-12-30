@@ -795,6 +795,8 @@
   },
   "working": {
     "stalled": "Contact perdu avec Arslan — il travaille peut-être encore. Rouvrez cette conversation pour vérifier.",
+    "stopped": "Arrêtée",
+    "interrupted": "Interrompue",
     "thinking": "Réflexion…",
     "long": "Toujours au travail — une longue réponse peut prendre quelques minutes",
     "queued": "Arslan lira ceci dès qu’il aura fini la réponse en cours",

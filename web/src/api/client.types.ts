@@ -867,8 +867,8 @@ export interface ArslanThreadItem {
    *  🔒 Populated ONLY from the backend frame, NEVER from LLM message text. */
   artifactHtml?: HtmlArtifact;
   /** S3-M1: true when this item is the partial output of a cancelled run
-   *  (finalized from the live bubble by a run_cancelled frame). */
-  cancelled?: boolean;
+   *  (finalized from the live bubble by a run_cancelled frame); "limit" when its own time limit ended it. */
+  cancelled?: boolean | "limit";
   /** S3-M3: the turn's usage from the terminal stream_end frame — drives the
    *  bubble's usage chip. Absent on cancelled/usage-free turns. */
   usage?: StreamUsage;

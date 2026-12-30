@@ -740,10 +740,9 @@ function makeActions(set: SetState, get: GetState) {
         }
         case "run_cancelled": {
           // S3-M1: the server cancelled this run mid-flight. Finalize the live
-          // bubble as an interrupted item — but only when partial text actually
-          // streamed. The canonical copy (spawn_summary with the 已中断 marker)
-          // was already persisted server-side; this is the live-session echo so
-          // the partial text doesn't vanish from under the user.
+          // bubble as a stopped item — but only when partial text actually
+          // streamed. This copy is the window's own: the server stores no message
+          // for a stopped turn, so a reload shows only the question.
           const hasPartial = state.streamingText.length > 0;
           const item: ArslanThreadItem | null = hasPartial
             ? {
@@ -1007,8 +1006,12 @@ function makeActions(set: SetState, get: GetState) {
             ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
-        case "error":
+        case "error": {
+          // A turn's own time limit cancels it as a stop does (`run_cancelled`), then says so here: nobody stopped it.
+          const last = state.items[state.items.length - 1];
           set({
+            ...(frame.message === "task_budget_exhausted" && last?.cancelled
+              ? { items: [...state.items.slice(0, -1), { ...last, cancelled: "limit" as const }] } : {}),
             error: frame.message,
             errorTranslations: runtimeErrorTranslations(frame.message_i18n),
             errorCall: frame.call ?? null,
@@ -1022,6 +1025,7 @@ function makeActions(set: SetState, get: GetState) {
             inserted: false,               // K9b: the reply it was added to ended
           });
           break;
+        }
         // 0.1.59: a long answer is not "Interrupted" — the beat above kept the watchdog quiet.
         case "working":
           break;

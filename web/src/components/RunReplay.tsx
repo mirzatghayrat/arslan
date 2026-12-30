@@ -375,9 +375,9 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
         )}
       </section>
 
-      {/* S3-M1: a cancelled or interrupted run says so (the chat's stall/cancel wording). */}
+      {/* S3-M1: a run cut short says how: stopped, or interrupted (Arslan quit or died). */}
       {(run.status === "cancelled" || run.status === "interrupted") && (
-        <p className="run-replay__pending">⏸ {t("working.stalled")}</p>
+        <p className="run-replay__pending">⏸ {t(run.status === "cancelled" ? "working.stopped" : "working.interrupted")}</p>
       )}
 
       <section className="run-replay__debug">

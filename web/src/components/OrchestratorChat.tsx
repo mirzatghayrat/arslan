@@ -91,14 +91,13 @@ export function learnedByReply(history: Message[]): Map<string, Message[]> {
 /** Issue 1361: the chat's one column (index.css .chat-column): messages and the composer share its edges. */
 const COLUMN = 'chat-column';
 
-/** S3-M1: muted "interrupted" line under a bubble whose run was cancelled
- *  mid-stream — same look as the stall indicator (⏸ + working.stalled, which
- *  reads 已中断/Interrupted in all locales). */
-function RunCancelledMarker() {
+/** S3-M1: the quiet line under a reply whose run was cut short: stopped, or ended by its own limit (the notice at the
+ *  end of the chat says which). Never `working.stalled`, which says the connection was lost. */
+function RunCancelledMarker({ by }: { by: NonNullable<Message['cancelled']> }) {
   const { t } = useTranslation();
   return (
-    <div data-testid="run-cancelled-marker" className="mt-2 text-[11px] font-mono text-danger/80 select-none">
-      ⏸ {t('working.stalled')}
+    <div data-testid="run-cancelled-marker" className="mt-2 text-[11px] font-mono text-muted-foreground select-none">
+      ⏸ {t(by === 'limit' ? 'working.interrupted' : 'working.stopped')}
     </div>
   );
 }
@@ -705,7 +704,7 @@ export default function OrchestratorChat({
                           </>
                         : <><EarlierDrafts drafts={msg.drafts} /><MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-[12.5px] leading-relaxed font-sans [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" /></>
                       }
-                      {msg.cancelled && <RunCancelledMarker />}
+                      {msg.cancelled && <RunCancelledMarker by={msg.cancelled} />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                       {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
 {hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}
@@ -795,7 +794,7 @@ export default function OrchestratorChat({
                     ? <p className="whitespace-pre-line text-muted-foreground font-mono leading-relaxed [overflow-wrap:anywhere]">{msg.text}</p>
                     : <><EarlierDrafts drafts={msg.drafts} /><MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-muted-foreground font-sans leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" /></>
                   }
-                  {msg.cancelled && <RunCancelledMarker />}
+                  {msg.cancelled && <RunCancelledMarker by={msg.cancelled} />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
 {hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}
@@ -870,7 +869,7 @@ export default function OrchestratorChat({
                   {/* Body Content */}
                   <EarlierDrafts drafts={msg.drafts} />
                   <MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans text-[15px] leading-[1.75] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
-                  {msg.cancelled && <RunCancelledMarker />}
+                  {msg.cancelled && <RunCancelledMarker by={msg.cancelled} />}
                   {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
 {hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}

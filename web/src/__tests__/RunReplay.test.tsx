@@ -291,10 +291,10 @@ describe("RunReplay", () => {
   }
 
   // S3-M1 Task 7: a cancelled/interrupted run will never be scored — the eval
-  // section must show the interrupted badge, not an eternal "评分中…". (i18n is
-  // NOT mocked here, so t() falls back to the key text `working.stalled`.)
-  for (const status of ["cancelled", "interrupted"] as const) {
-    it(`shows the interrupted badge instead of 评分中 for a ${status} run`, async () => {
+  // section must say how it ended, not an eternal "评分中…". (i18n is
+  // NOT mocked here, so t() falls back to the key text.)
+  for (const [status, key] of [["cancelled", "working.stopped"], ["interrupted", "working.interrupted"]] as const) {
+    it(`says ${key} instead of 评分中 for a ${status} run`, async () => {
       const terminal: RunDetailDto = {
         ...scored,
         run: { ...scored.run, status },
@@ -303,7 +303,8 @@ describe("RunReplay", () => {
       render(<RunReplay runId={7} onClose={() => {}} />);
       await screen.findByText("replay.title");
       expect(screen.queryByText("replay.scoring")).toBeNull();
-      expect(screen.getByText(/working\.stalled/)).toBeTruthy();
+      expect(screen.getByText(`⏸ ${key}`)).toBeTruthy();
+      expect(screen.queryByText(/working\.stalled/)).toBeNull();
     });
   }
 
