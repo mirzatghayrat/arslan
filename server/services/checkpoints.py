@@ -304,12 +304,14 @@ def _protected() -> list[Path]:
     # #1162 audit: no Trash here. A checkpoint's copy of a work folder that holds the Trash sits in Arslan's data,
     # which every profile closes, so it reaches no command; undo puts back only what a run wrote.
     from server.services import command_sandbox
-    return [Path(p).resolve() for p in command_sandbox.default_protected()]
+    return [Path(p).resolve() for p in command_sandbox.closed_to_tools()]
 
 
 def _skip_dir(path: Path, name: str, protected: list[Path], in_git: bool = False) -> bool:
     # Inside `.git` nothing is left out: a branch `feature/build/x` is a folder named `build`.
-    return (name in EXCLUDED and not in_git) or any(path == p or p in path.parents for p in protected)
+    from server.services import command_sandbox
+    return (name in EXCLUDED and not in_git) or any(path == p or p in path.parents for p in protected) \
+        or command_sandbox.in_a_restore(path)
 
 
 def _marked(folder: Path) -> bool:
@@ -2072,9 +2074,10 @@ def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = N
 def _root_ok(root: Path) -> bool:
     """A folder the manifest names: absolute, not Arslan's data folder, not a protected path."""
     from server import config
+    from server.services import command_sandbox
     data = config.data_dir().resolve()
     return root.is_absolute() and not (root == data or data in root.parents) \
-        and not any(root == p or p in root.parents for p in _protected())
+        and not command_sandbox.in_a_restore(root) and not any(root == p or p in root.parents for p in _protected())
 
 
 def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected: set[str] | None,
