@@ -545,6 +545,36 @@ async def test_a_guess_is_not_kept_with_a_number_that_teaches_nothing(monkeypatc
     assert await _kept(execution_db) == []
 
 
+async def test_a_window_stated_in_both_refusals_is_kept(monkeypatch, execution_db):
+    """The provider counts twice what Arslan estimates and doesn't say so: refused twice, with the same number."""
+    cloud = Cloud(monkeypatch, 40_000, "Range of input length should be [1, {window}]", inflated=2, **RELAY)
+    assert (await cloud.turn(_talk(51_000)))["final"] == "done" and len(cloud.bodies) == 3
+    assert [kept.split(" ")[:2] for kept in await _kept(execution_db)] == [["40000", "128000"]]
+
+
+LENGTH = "maximum context length is 40000 tokens"
+
+
+@pytest.mark.parametrize("where", [RELAY, {}], ids=["nobody states it", "published"])
+@pytest.mark.parametrize("says, learned", [(LENGTH, 40_000), (UNSTATED, None)], ids=["a number", "no number"])
+async def test_a_500_that_says_it_is_the_length_is_trimmed_as_one(monkeypatch, execution_db, where, says, learned):
+    cloud = Cloud(monkeypatch, 10**9, **where)
+    before = memory._window_of(cloud.adapter)[:2]
+    _first(cloud, monkeypatch, *[(500, {"error": {"message": says}})] * 5)
+    assert (await cloud.turn(_talk(51_000)))["final"] == "done" and len(cloud.bodies) == 6
+    assert _tokens(cloud.bodies[-1]) < 40_000
+    assert memory._window_of(cloud.adapter)[:2] == ((learned, "learned") if learned else before)
+    assert len(await _kept(execution_db)) == (1 if learned else 0)
+
+
+async def test_such_a_500_again_ends_it(monkeypatch):
+    cloud = Cloud(monkeypatch, 10**9)
+    _first(cloud, monkeypatch, *[(500, {"error": {"message": LENGTH}})] * 20)
+    with pytest.raises(model_call.ModelCallError):
+        await cloud.turn(_talk(51_000))
+    assert len(cloud.bodies) == 6 and not model_windows._learned
+
+
 async def test_a_smaller_number_after_a_guess_is_kept(monkeypatch, execution_db):
     cloud = Cloud(monkeypatch, 15_000, **RELAY)
     context_window.refused(cloud.adapter, 40_000)                                  # guessed
