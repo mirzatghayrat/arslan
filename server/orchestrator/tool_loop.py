@@ -417,8 +417,8 @@ _LONG_TURN_NOTE = (f"This turn has been working for {LONG_TURN_S // 60} minutes.
 #: JSON). "Unverified" in the reply's language, never 没查到: _CLAIMS_SEARCH_RE reads that as a claim to
 #: have searched (K8 fixes the pattern).
 #: v0.1.64 SMART-5: and only once the turn did work (a call that succeeded and is not a read): the bench found the
-#: lines on answers to questions (two reads, then a one-line answer and four lines of footer), against "These rules are
-#: for reports, not for chatting".
+#: lines on answers to questions (two reads, then a one-line answer and four lines of footer), against "A short question
+#: gets one to three sentences, however much you looked up".
 #: v0.1.66 (restriction inventory item 6, the user's "reply padding"): the lines come only where they add something.
 #: Four fixed lines after any two working steps padded short jobs that worked and were checked; now each line is
 #: written only when it has something to say, and none for a small change that worked and was checked.
@@ -464,7 +464,7 @@ def _reads_sources(request: TurnRequest, tool_trace: list) -> bool:
       tool block shows a web read ("so which one is cheaper?" after last turn's search).
     A link in the user's message on its own is not one (audit): "download this video <link>" acts on it, cites nothing.
     Not counted: a page fetched with curl through run_command (a command, not a web read: from_the_web leaves it out),
-    and a web read that failed (WEB_EMPTY_RESULT, how to report that, stays in the stable prefix)."""
+    and a web read that failed (how to report that stays in the stable prefix, answer_rules.YOUR_TOOLS)."""
     from server.orchestrator.untrusted import from_the_web
     for call in tool_trace:
         result = call.get("result") if isinstance(call.get("result"), dict) else {}

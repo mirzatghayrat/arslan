@@ -1,7 +1,7 @@
 """Tool calling as Claude Code does it (beta.4 lane "toolcall"; investigation of real runs, 2026-12-12).
 
 - **The file and web tools, not the shell, for file and page work**: run_command's description and the prompt's
-  terminal line send reads, searches and edits to read_file / list_dir / search_files / edit_file / write_file and
+  line on files and commands send reads, searches and edits to read_file / list_dir / search_files / edit_file / write_file and
   pages to web_extract; run_command is for what only a command does (build, test, git, conversions, scripts).
   Measured: 51% of real-run calls were run_command, about a third of them cat/ls/find/grep/heredoc/curl.
 - **Do what was asked**: a question is answered, not acted on (8 user rebukes, e.g. runs 717, 754, 879).
@@ -38,14 +38,17 @@ def _run_command_description() -> str:
     return run_command.description(offer)
 
 
+[SHELL_LINE] = [line for line in answer_rules.YOUR_TOOLS.split("\n- ") if "run_command" in line]
+
+
 # ── 1. the shell vs the file and web tools ──────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("text", [_run_command_description(), answer_rules.WORK_TERMINAL],
-                         ids=["run_command", "WORK_TERMINAL"])
+@pytest.mark.parametrize("text", [_run_command_description(), SHELL_LINE],
+                         ids=["run_command", "the prompt's line"])
 def test_file_and_page_work_goes_to_the_dedicated_tools_not_the_shell(text):
     for name in FILE_TOOLS + ("web_extract",):
         assert name in text, name
-    for shell_word in ("cat", "grep", "find", "ls", "heredoc"):
+    for shell_word in ("cat", "grep", "find", "ls", "heredocs?"):
         assert re.search(rf"\b{shell_word}\b", text), shell_word          # named as what not to do
     for still_shell in ("build", "test", "git", "scripts"):
         assert still_shell in text, still_shell
@@ -94,25 +97,25 @@ async def test_the_file_tools_the_rule_names_are_in_every_request_and_reach_the_
     are the ones the read gate allows (workspace_paths.GREEN_SUBDIRS, plus the working folder)."""
     from server.services.workspace_paths import GREEN_SUBDIRS
     shown = {t["key"] for t in await arslan._arslan_tools()}
-    named = {name for name in re.findall(r"[a-z_]+", answer_rules.WORK_TERMINAL) if name in tool_defs.SCHEMAS}
+    named = {name for name in re.findall(r"[a-z_]+", SHELL_LINE) if name in tool_defs.SCHEMAS}
     assert set(FILE_TOOLS) | {"web_extract", "run_command"} <= named <= shown
     assert GREEN_SUBDIRS                                     # the folders, not whether this machine has them
     for name in GREEN_SUBDIRS:
-        assert name in answer_rules.WORK_TERMINAL and name in _run_command_description(), name
+        assert name in SHELL_LINE and name in _run_command_description(), name
     assert "glob" in tool_defs.SCHEMAS["search_files"]["properties"]
 
 
 def test_the_shell_stays_for_files_outside_the_file_tools_and_for_downloads():
-    for text in (_run_command_description(), answer_rules.WORK_TERMINAL):
+    for text in (_run_command_description(), SHELL_LINE):
         assert "files by name" not in text                       # search_files finds them, in the folders it reads
         assert "outside those folders" in text or "files elsewhere" in text
         assert "downloads" in text and "APIs" in text
 
 
 def test_only_a_deliverable_the_user_asked_for_goes_to_a_file():
-    rule = answer_rules.OUTPUT_LONG_TO_FILE
+    rule = answer_rules.WHAT_YOU_WRITE
     assert "anything longer than about a screen" not in arslan._ANSWER_STABLE_PREFIX
-    assert rule.startswith("\n- A file, report or document the user asked for goes into a file")
+    assert "A file, report or document they asked for is saved as a file" in rule
     assert "Anything else is answered in the chat." in rule
 
 
@@ -120,19 +123,18 @@ def test_only_a_deliverable_the_user_asked_for_goes_to_a_file():
 
 def test_the_prompt_says_do_what_was_asked_and_answer_questions_before_acting():
     prefix = arslan._ANSWER_STABLE_PREFIX
-    assert "Do what has been asked; nothing more, nothing less." in prefix
-    assert "If the user asks a question, answer it" in prefix
-    assert "don't start changing things unless they ask" in prefix
+    assert "do it now, all of it, at the size they asked for" in prefix
+    assert "A question: look up what you need, answer it, and change nothing." in prefix
+    assert "report what you found and leave it as it is" in prefix
     # the act-now bullet acts on what was asked, not on whatever "needs doing"
     assert "when something needs doing, call the tool now" not in prefix
-    assert "Act in this reply: when you're asked to do something, call the tool now" in prefix
+    assert "Act in this reply. Never end with a promise, a plan, or a step you could take yourself." in prefix
 
 
 # ── 3. independent calls together ───────────────────────────────────────────────────────────────────────────────────
 
 def test_the_prompt_asks_for_independent_calls_in_one_reply():
-    assert "independent" in answer_rules.WORK_PARALLEL and "in one reply" in answer_rules.WORK_PARALLEL
-    assert answer_rules.WORK_PARALLEL in arslan._ANSWER_STABLE_PREFIX
+    assert "Make calls that don't depend on each other together in one step" in arslan._ANSWER_STABLE_PREFIX
 
 
 async def test_two_reads_of_one_reply_run_together_and_a_command_stays_alone():
@@ -155,9 +157,8 @@ async def test_status_and_background_job_tools_are_in_every_request(mac_with_mcp
 
 
 def test_the_self_line_calls_my_status_directly():
-    assert "use_tool" not in answer_rules.WORK_SELF_FROM_LIVE_SOURCES
-    assert "use_tool" not in answer_rules.VERSION_LINE
-    assert "my_status" in answer_rules.WORK_SELF_FROM_LIVE_SOURCES
+    assert "use_tool" not in answer_rules.ABOUT_YOURSELF
+    assert "call my_status" in answer_rules.ABOUT_YOURSELF
 
 
 # ── 5a. the credential screen on tool arguments ─────────────────────────────────────────────────────────────────────
@@ -351,17 +352,19 @@ async def test_the_tool_loop_runs_prose_and_refuses_a_secret(monkeypatch, conten
 # ── 6. rules that sent the agent the long way ───────────────────────────────────────────────────────────────────────
 
 def test_a_local_folder_the_user_names_wins_over_github():
-    line = answer_rules.WORK_SELF_FROM_LIVE_SOURCES
-    assert "never from a folder on this Mac" not in line
-    assert "a local folder or repo the user points at comes first, else GitHub" in line
-    assert "github.com/mirzatghayrat/arslan" in line
+    """The prompt sends questions about its own code or plans to my_status, whose `source` says it."""
+    from server.services import self_status
+    assert "your own code or plans), call my_status" in answer_rules.ABOUT_YOURSELF
+    assert "never from a folder on this Mac" not in arslan._ANSWER_STABLE_PREFIX
+    assert "unless the user points at a local folder or repository: then read that" in self_status.SOURCE["note"]
+    assert "github.com/mirzatghayrat/arslan" in self_status.SOURCE["repository"]
 
 
 def test_check_after_change_runs_it_and_does_not_reread_a_fresh_write():
-    line = answer_rules.WORK_CHECK_AFTER_CHANGE
+    line = answer_rules.HOW_YOU_WORK
     assert "read back what you wrote" not in line
-    assert "don't re-read a file you just wrote or edited successfully" in line
-    assert "run what can be run" in line and "say plainly what you did not verify" in line
+    assert "don't re-read a file you just wrote successfully" in line
+    assert "run it, open it, load it" in line and "Say what you did not check" in answer_rules.HONESTY
 
 
 # ── 7. the dead pre-search ──────────────────────────────────────────────────────────────────────────────────────────

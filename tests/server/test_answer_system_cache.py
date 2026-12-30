@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from arslan.llm.cached_system import CachedSystem
-from server.orchestrator import arslan
+from server.orchestrator import answer_rules, arslan
 
 
 def _freeze_utcnow(monkeypatch, when: datetime):
@@ -45,9 +45,9 @@ def test_per_turn_inputs_go_to_the_turn_context_never_the_system(monkeypatch):
 
 def test_static_guards_are_all_in_the_stable_prefix():
     s = arslan._build_answer_system()
-    for guard in (arslan._ARSLAN_SYSTEM, arslan._ANTI_FABRICATION, arslan._NO_BACKGROUND_EXEC,
-                  arslan._CLARIFY_CHOICE_NUDGE, arslan._NO_REPASTE, arslan._WEB_TOOL_GUIDANCE,
-                  arslan._CAPABILITY_SELF):
+    for guard in (answer_rules.WHO_ARSLAN_IS, answer_rules.WHAT_THE_REQUEST_CALLS_FOR, answer_rules.HOW_YOU_WORK,
+                  answer_rules.YOUR_TOOLS, answer_rules.WHAT_YOU_WRITE, answer_rules.HONESTY, answer_rules.SAFETY,
+                  answer_rules.ABOUT_YOURSELF):
         assert guard in s.stable
 
 

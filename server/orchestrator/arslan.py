@@ -27,20 +27,7 @@ from server.orchestrator import (
     turn_tools,
     untrusted,
 )
-# LOOP1 e: the prompt lives in answer_rules.py, one piece per rule. The old names stay here because tests read
-# them as arslan._X; only _ANSWER_STABLE_PREFIX is used in this module.
-from server.orchestrator.answer_rules import (  # noqa: F401
-    ANSWER_STABLE_PREFIX as _ANSWER_STABLE_PREFIX,
-    ANTI_FABRICATION as _ANTI_FABRICATION,
-    ARSLAN_SYSTEM as _ARSLAN_SYSTEM,
-    CAPABILITY_SELF as _CAPABILITY_SELF,
-    CLARIFY_CHOICE_NUDGE as _CLARIFY_CHOICE_NUDGE,
-    NO_BACKGROUND_EXEC as _NO_BACKGROUND_EXEC,
-    NO_REPASTE as _NO_REPASTE,
-    OUTPUT_RULES as _OUTPUT_RULES,
-    VERSION_LINE as _VERSION_LINE,
-    WEB_TOOL_GUIDANCE as _WEB_TOOL_GUIDANCE,
-)
+from server.orchestrator.answer_rules import ANSWER_STABLE_PREFIX as _ANSWER_STABLE_PREFIX
 from server.orchestrator.tool_caller import ToolCaller
 from server.ws import protocol
 from arslan.llm import usage_sink
@@ -150,7 +137,7 @@ def _now_line() -> str:
 # byte-stable STABLE PREFIX (the static guards, same order as before, minus the timestamp)
 # + a VOLATILE SUFFIX (everything per-turn/per-conversation). Kept as a named pure helper so
 # the stable-prefix byte-stability invariant is directly testable.
-# LOOP1 e: the prefix is built from one piece per rule in answer_rules.py (the version line too).
+# The prefix is built in answer_rules.py, one piece per section (the version line too).
 
 
 def _build_answer_system(*, route: str = ""):

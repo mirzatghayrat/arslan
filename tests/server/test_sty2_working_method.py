@@ -1,26 +1,27 @@
 """STY2 (v0.1.64): how Arslan does work, "deeper, not bigger" (docs/plans/0164/STY-reply-style.md § STY2).
 
-Four points go into the working method ("How you work", `_CAPABILITY_SELF`). Three extend K5's lines rather than
-start a second list (docs/sessions.md §12 rule 3); one is a new line. `BACKGROUND_SYSTEM` gets one line for points 1-3
-and a short "Suggestions, not done" part; STY's three-part ending already carries point 4. The chat paragraph stays
-exactly as STY left it. Whether runs get better is the 27-task bench and the "done without evidence" count
+Four points are in the answer prompt (answer_rules.py), each in the line that covers its subject rather than in a
+second list (docs/sessions.md §12 rule 3). `BACKGROUND_SYSTEM` gets one line for points 1-3 and a short "Suggestions,
+not done" part; STY's three-part ending already carries point 4. The lines about chatting carry none of them.
+Whether runs get better is the 27-task bench and the "done without evidence" count
 (scripts/kernel_bench/done_without_evidence.py), not something pytest can show.
 """
-import hashlib
 import re
 
-from server.orchestrator import arslan
+from server.orchestrator import answer_rules, arslan
 
-# v0.1.66 I3 folded "Go deeper, not bigger" into the intent line (WORK_INTENT): the extras-as-suggestions point stays.
-DEEPER = "Do it well, not big"
-RAW = "work from the raw material (the real file, the data, the original page), not from memory, a summary or someone's retelling"
-CITE = "each citation points back to the source itself"
-RUN = "run what can be run (the tests, the command, opening the file you produced) instead of reasoning that it should work"
-EVIDENCE = "Saying it is done needs evidence beyond your own word"
+DEEPER = "at the size they asked for"
+RAW = "open the file, the data or the page before you change it or make claims about it, not from memory or a summary"
+CITE = "Cite only pages you opened."
+RUN = "run it, open it, load it. Don't reason that it should work"
+EVIDENCE = "Say something is done, saved, sent or running only when a tool result in this conversation shows it."
 POINTS = (DEEPER, RAW, CITE, RUN, EVIDENCE)
 
-# _ARSLAN_SYSTEM as STY (#452) left it; STY2 must not touch the chat paragraph.
-STY_CHAT_SHA256 = "21334772d2debc5b3acb20c79f8533d5c7071b150c2e8f7462ee99a2701439ec"
+# The two lines about chatting: how to talk, and warm but not fake (STY, #452). STY2's points stay out of them.
+CHAT = "Chat: talk like a person, short and relaxed, no lists."
+WARM = ("Warmth is saving them effort, not stock sympathy. Don't guess or name their feelings, give life advice unasked, "
+        "or show off what you remember. No servile openers, and no closing offer unless there is a real next step. "
+        "Introduce yourself only when greeting or asked.")
 
 
 def _bullets(text: str) -> list[str]:
@@ -35,38 +36,36 @@ def _bullet_with(text: str, phrase: str) -> str:
 
 def test_the_four_points_are_in_how_you_work():
     for point in POINTS:
-        assert point in arslan._CAPABILITY_SELF, point
+        assert point in arslan._ANSWER_STABLE_PREFIX, point
 
 
 def test_three_points_extend_k5s_lines_and_one_is_new():
-    text = arslan._CAPABILITY_SELF
-    assert RAW in _bullet_with(text, "Read before you change: look at a file or the current state before editing it")
-    assert CITE in _bullet_with(text, "cite only sources you actually read in this turn")
-    check = _bullet_with(text, "Check after you change, when it matters: run what can be run")
-    assert RUN in check and EVIDENCE in check
-    assert _bullet_with(text, DEEPER).startswith("Before a task of several steps")
-    assert _bullet_with(text, "Questions about yourself")     # SMART-2's self-state line (#677), merged in from main
-    # K5 and STY's 13 lines, I3's intent line, SMART-2's line, and beta.4's "do what was asked" and parallel calls
-    assert len(_bullets(text)) == 17
+    text = arslan._ANSWER_STABLE_PREFIX
+    assert RAW in _bullet_with(answer_rules.HOW_YOU_WORK, "Work from the real thing")
+    assert CITE in _bullet_with(answer_rules.YOUR_TOOLS, "For anything current")
+    assert RUN in _bullet_with(answer_rules.HOW_YOU_WORK, "Check what you changed by using it")
+    assert EVIDENCE in _bullet_with(answer_rules.HONESTY, "Runtime budget and task-progress results")
+    assert _bullet_with(text, DEEPER).startswith('"Make", "fix", "change", "send": do it now')
+    assert "For questions about yourself" in answer_rules.ABOUT_YOURSELF     # SMART-2's self-state line (#677)
+    assert len(_bullets(answer_rules.HOW_YOU_WORK)) == 11
 
 
 def test_extras_are_suggested_at_the_end_not_built():
-    line = _bullet_with(arslan._CAPABILITY_SELF, DEEPER)
-    assert "list anything beyond the ask at the end as suggestions" in line
-    assert "a step the request names, on what it names, is just done" in line      # no widening by naming a step
+    line = _bullet_with(answer_rules.WHAT_THE_REQUEST_CALLS_FOR, DEEPER)
+    assert "Extras go at the end as suggestions, not done." in line
+    assert "A step they named is agreed." in line
 
 
 def test_the_evidence_line_names_what_counts_and_asks_for_what_was_not_checked():
-    check = _bullet_with(arslan._CAPABILITY_SELF, "Check after you change")
-    for evidence in ("a passing test", "a command's output", "the file existing", "the source matching"):
-        assert evidence in check, evidence
-    assert "say plainly what you did not verify" in check
+    assert "only when a tool result in this conversation shows it" in _bullet_with(answer_rules.HONESTY, EVIDENCE)
+    assert "Say what you did not check and what did not work." in answer_rules.HONESTY
 
 
-def test_the_chat_paragraph_is_exactly_as_sty_left_it():
-    assert hashlib.sha256(arslan._ARSLAN_SYSTEM.encode()).hexdigest() == STY_CHAT_SHA256
+def test_the_chat_lines_are_exactly_these_and_carry_no_working_point():
+    assert _bullets(answer_rules.WHAT_THE_REQUEST_CALLS_FOR)[0] == CHAT
+    assert _bullets(answer_rules.WHAT_YOU_WRITE)[-1] == WARM
     for point in POINTS:
-        assert point not in arslan._ARSLAN_SYSTEM, point
+        assert point not in CHAT + WARM, point
 
 
 def test_every_new_line_is_in_the_cached_stable_prefix():

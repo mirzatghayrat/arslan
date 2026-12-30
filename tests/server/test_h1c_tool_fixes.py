@@ -65,9 +65,9 @@ def test_the_prompt_calls_my_status_directly():
 
 
 #: The version line calls my_status, and is the one place that says what to do where it isn't offered.
-VERSION_CALL = ("When asked which version you are, your model or your state, call my_status and answer from what "
-                "it returns, and whats_new for what changed;")
-NOT_OFFERED = "Only when my_status isn't offered, say this line's version and that you can't look up the rest here."
+VERSION_CALL = ("For questions about yourself (version, model, settings, approvals, phones, recent failures, your own code "
+                "or plans), call my_status, whats_new for what changed,")
+NOT_OFFERED = "Only when my_status isn't offered, say this version and that you can't look up the rest here."
 
 
 # -- ON: each context's real prompt says "call it; where it isn't offered, say so" --------------------------------------
@@ -86,8 +86,8 @@ def _capture(monkeypatch) -> dict:
 
 
 def _says_call_or_say_so(system: str) -> None:
-    """One instruction for where my_status isn't offered: the version line's. The self line adds no second one (the
-    max review of #1301: "say you can't look it up" there contradicted "say this line's version")."""
+    """One instruction for where my_status isn't offered: the version line's, and no second one (the
+    max review of #1301: "say you can't look it up" contradicted "say this version")."""
     assert VERSION_CALL in system and system.count("isn't offered") == 1 and NOT_OFFERED in system
     assert "can't look it up here" not in system
     assert 'call each with use_tool' not in system and "as it isn't in your tool list" not in system
@@ -149,7 +149,7 @@ async def test_quick_question_prompt_carries_the_wording_but_the_question_has_no
 def test_the_prompts_route_matches_the_tool_table():
     """beta.4 (toolcall): both tools are resident, so the prompt calls them directly, with no use_tool route."""
     assert "my_status" in arslan.RESIDENT and "whats_new" in arslan.RESIDENT
-    assert "use_tool" not in answer_rules.WORK_SELF_FROM_LIVE_SOURCES
+    assert "call my_status, whats_new" in answer_rules.ABOUT_YOURSELF and "use_tool" not in answer_rules.ABOUT_YOURSELF
     # attach_file: the prompt names it only in the phone note; it is resident again (v0.1.64 fix), so no search
     assert "attach_file" not in arslan._ANSWER_STABLE_PREFIX and "attach_file" in arslan.RESIDENT
 

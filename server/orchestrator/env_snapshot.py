@@ -23,7 +23,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-#: Worth knowing up front; anything else, the model checks with `command -v` (How you work says so).
+#: Worth knowing up front; anything else, the model can check with `command -v`.
 CLI_TOOLS = ("git", "gh", "python3", "uv", "node", "npm", "brew", "ffmpeg", "pandoc", "jq", "rg", "sqlite3",
              "docker", "curl")
 #: File types named in the counts; the rest are summed as "other".

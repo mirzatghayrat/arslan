@@ -240,9 +240,12 @@ async def test_my_status_is_a_tool_arslan_can_call(client):
 
 
 def test_the_prompt_sends_self_questions_to_my_status_and_plan_questions_to_github():
+    """Plan and code questions go to my_status too, whose `source` names GitHub's main branch and the plans' folder."""
     from server.orchestrator import arslan
+    from server.services import self_status
     prefix = arslan._ANSWER_STABLE_PREFIX
     assert "my_status" in prefix and "whats_new" in prefix
-    assert "github.com/mirzatghayrat/arslan" in prefix and "docs/plans" in prefix
-    assert "older than your own version" in prefix
+    assert "your own code or plans), call my_status" in prefix
+    assert "github.com/mirzatghayrat/arslan" in self_status.SOURCE["repository"] and "docs/plans" in self_status.SOURCE["plans"]
     assert str(arslan._build_answer_system()) == str(arslan._build_answer_system()), "the prefix stays byte-stable (K3)"
+    assert "older than your own version" in prefix

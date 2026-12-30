@@ -59,10 +59,10 @@ def claims_done(reply: str) -> bool:
 
 
 def write_evidenced(frame: dict) -> bool:
-    """A write's `tool_result` frame shows the file existing: the answer prompt counts "the file existing" as
-    evidence (server/orchestrator/answer_rules.py WORK_CHECK_AFTER_CHANGE). Only an ok result whose artifact (the
-    run's snapshot of what was written) carries both the bytes written and their sha256; a failed write, or one
-    missing either field, is not."""
+    """A write's `tool_result` frame shows the file existing, which counts as evidence: the answer prompt lets a
+    reply say done "only when a tool result in this conversation shows it" (server/orchestrator/answer_rules.py
+    HONESTY). Only an ok result whose artifact (the run's snapshot of what was written) carries both the bytes
+    written and their sha256; a failed write, or one missing either field, is not."""
     artifact = frame.get("artifact")
     return (frame.get("tool") in WRITES and frame.get("ok") is True and isinstance(artifact, dict)
             and artifact.get("bytes") is not None and bool(artifact.get("sha256")))
