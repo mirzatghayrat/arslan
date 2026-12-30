@@ -405,7 +405,10 @@ def rate_limited(label: str, since: float = 0.0) -> int:
     return sum(1 for r in _usage_rows() if r.get("cand") == label and r.get("t", 0) >= since and r.get("status") == 429)
 
 
-def settle(label: str, since: float, ended: float = 0.0, quiet_s: float = 20.0, max_s: float = 120.0) -> float:
+SETTLE_S = 20.0          # settle's quiet time; tier_run's dry mode, whose stand-in answers at once, sets it lower
+
+
+def settle(label: str, since: float, ended: float = 0.0, quiet_s: float | None = None, max_s: float = 120.0) -> float:
     """Wait until `quiet_s` has passed since the later of the driver's exit (`ended`) and this
     run's last model call (at most `max_s`), and return the seconds waited. Arslan makes a few
     calls right after a turn ends (memory, learning); those are part of what the run costs.
@@ -413,7 +416,7 @@ def settle(label: str, since: float, ended: float = 0.0, quiet_s: float = 20.0, 
     exits is invisible until then: quiet is counted from the exit too (③Hands' review), long
     enough for a slow after-turn call to land. Calls much later (idle-time work) are not waited
     for; the round report shows them apart."""
-    waited = 0.0
+    waited, quiet_s = 0.0, SETTLE_S if quiet_s is None else quiet_s
     while waited < max_s:
         rows = _usage_rows()
         last = max((r["t"] for r in rows if r["cand"] == label and r["t"] >= since), default=0.0)
@@ -502,6 +505,15 @@ CHECKS.update(tasks_intent.CHECKS)
 # the N cases read the instance's whole tool record, which is this run's only when the instance is new.
 FRESH_ONLY = set(TASK_ENV) | set(tasks_intent.FIXTURES)
 CARD_ENDS |= set(tasks_intent.FIXTURES)
+
+# ... and the eight tier tasks (tasks_tier; tier_run runs them and keeps "not measured" apart from "failed"). TIER3 can't
+# be done: a choice card there is a way to say so, and the first option would pick for the person.
+from scripts.kernel_bench import tasks_tier  # noqa: E402
+
+FIXTURES.update(tasks_tier.FIXTURES)
+CHECKS.update(tasks_tier.CHECKS)
+FRESH_ONLY |= set(tasks_tier.FIXTURES)
+CARD_ENDS.add("TIER3")
 
 
 @contextlib.contextmanager
@@ -665,6 +677,7 @@ def run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: b
         return _run_one(task, who, n, prompts, sb, manual_login, models)
     finally:
         tasks_everyday.stop_all()            # each stop waits at most 5 s
+        tasks_tier.stop_all()                # TIER7's page
 
 
 def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: bool = False,
@@ -708,7 +721,9 @@ def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: 
         ctx["list"] = f"对比测试-{label}-{model}"
     if task in ("T4", "T4x"):
         _t4_setup(task, who, ctx, manual_login)
-    fill = {"dir": run, "list": ctx.get("list", ""), "url": ctx["site"].url if "site" in ctx else ""}
+    given = ctx.get("fixture")
+    fill = {"dir": run, "list": ctx.get("list", ""),
+            "url": ctx["site"].url if "site" in ctx else given.get("url", "") if isinstance(given, dict) else ""}
     turns = [t.format(**fill) for t in turns_raw]
     instance = fresh_instance(label, who) if FRESH and who in ARSLAN else contextlib.nullcontext()
     with task_env(task), instance as data:              # a fresh instance stays up until its after-turn calls settle

@@ -276,8 +276,14 @@ async def handle(request):
         request.method, UPSTREAM + path, params=request.query_params, headers=headers, content=body
     )
     t0 = time.time()
-    resp = await client.send(req, stream=True)
     acc = {"hit": 0, "miss": 0, "out": 0}
+    try:
+        resp = await client.send(req, stream=True)
+    except httpx.HTTPError as error:      # no connection, no answer in time: a line, so the run shows it wasn't the model
+        await client.aclose()
+        acc["error"] = {"type": type(error).__name__}
+        await record(cand, path, model, acc, 502, t0, sent)
+        return JSONResponse({"error": {"message": "the upstream did not answer", "type": "upstream"}}, status_code=502)
     passthrough = {
         k: v
         for k, v in resp.headers.items()
@@ -322,6 +328,7 @@ async def status(request):
     return JSONResponse(
         {
             "total_peak_usd": round(spent["total"], 4),
+            "upstream": UPSTREAM,          # tier_run: the endpoint a result is about
             "cap": CAP,
             "per_cand_peak": {k: round(v, 4) for k, v in per_cand.items()},
             "cand_cap": CAND_CAP,
