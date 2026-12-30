@@ -74,7 +74,7 @@ def clean(monkeypatch):
 def tight_history(monkeypatch):
     """Every local trim runs with a 1,500-character bound, so any path that trims shows it."""
     def tight(messages, max_chars=0, **kwargs):
-        return bounded_history(messages, max_chars=1_500, **kwargs)
+        return bounded_history(messages, max_chars=1_500, **{**kwargs, "size_of": model_step._rendered_size})
     monkeypatch.setattr(tool_loop, "bounded_history", tight)
     monkeypatch.setattr(model_step, "bounded_history", tight)
 

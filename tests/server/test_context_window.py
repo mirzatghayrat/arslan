@@ -31,8 +31,8 @@ def test_matching_ignores_case_and_provider_prefixes():
 
 
 def test_a_small_local_model_gets_a_small_budget_but_never_less_than_today():
-    window, source = cw.window_for("llama3.1:8b")
-    assert source == "table" and window <= 8192
+    window, source = cw.window_for("llama3.1:8b", provider="ollama")
+    assert source == "local" and window <= 8192
     assert cw.FLOOR <= cw.history_budget(window) < cw.history_budget(cw.DEFAULT_WINDOW)
     assert cw.history_budget(2048) == cw.FLOOR
 
@@ -46,9 +46,9 @@ def test_a_middle_window_gets_its_fraction():
     assert cw.FLOOR < cw.history_budget(32_000) < cw.CAP
 
 
-def test_the_default_window_is_small_and_the_cap_bounds_cost():
-    assert cw.DEFAULT_WINDOW <= 32_000
-    assert cw.history_budget(cw.DEFAULT_WINDOW) < cw.history_budget(128_000) <= cw.CAP
+def test_the_default_window_is_a_cloud_models_and_the_cap_bounds_cost():
+    assert cw.DEFAULT_WINDOW == 128_000
+    assert cw.history_budget(cw.DEFAULT_WINDOW) == 51_200 < cw.history_budget(1_048_576) == cw.CAP
 
 
 class _Adapter:
@@ -142,12 +142,12 @@ async def test_a_real_turn_carries_history_by_its_models_window(execution_db, mo
     for model in ("claude-sonnet-5-5", "some-unknown-model"):
         cid = f"window-{model}"
         for i in range(30):
-            await memory.add_message(cid, "user" if i % 2 == 0 else "arslan", f"{i} " + "word " * 400)
+            await memory.add_message(cid, "user" if i % 2 == 0 else "arslan", f"{i} " + "word " * 2_000)
         adapter = _Recording(model)
         monkeypatch.setattr(tool_loop, "_get_adapter", lambda adapter=adapter: adapter)
         await arslan.handle_user_message(cid, "and next?", lambda event: None)
         carried[model] = len(adapter.histories[0])
-    assert carried["claude-sonnet-5-5"] > carried["some-unknown-model"] > 0
+    assert carried["claude-sonnet-5-5"] > carried["some-unknown-model"] > 0        # 30 messages, about 75,000 tokens
 
 
 def test_a_model_served_by_ollama_gets_a_small_window_whatever_its_name():
