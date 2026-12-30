@@ -18,6 +18,7 @@ from PIL import Image
 from sqlalchemy import select
 
 from server.db.models import ArslanMessage, Run
+from server.orchestrator import agent_status
 from server.services import pasted_images, side_chats
 from tests.server.conftest import build_ws_client
 from tests.server.test_pasted_images_across_turns import (BLUE, GREEN, RED, _pictures, _wire, data_dir,  # noqa: F401
@@ -100,8 +101,9 @@ def _reload(app, cid: str) -> list[dict]:
 
 
 def _asked(body: dict) -> str:
-    """The text of the newest user message of a request."""
-    content = [m for m in body["messages"] if m["role"] == "user"][-1]["content"]
+    """The text of the newest user message of a request, not the host's status where that is a message of its own (#1311)."""
+    content = [m["content"] for m in body["messages"]
+               if m["role"] == "user" and not str(m["content"]).startswith(agent_status.OPEN)][-1]
     return content if isinstance(content, str) else "\n".join(p.get("text", "") for p in content)
 
 
