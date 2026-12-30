@@ -158,3 +158,14 @@ async def test_refused_the_turn_goes_on_with_one_status_a_request(talk):
         assert not any(m["role"] == "tool" for m in body["messages"])
         assert _statuses(body) == 1
         assert agent_status.OPEN in body["messages"][-1]["content"]
+
+
+async def test_a_step_shortened_after_a_refusal_keeps_its_results_not_only_its_status(monkeypatch):
+    """The status is the last message: were it a unit of its own, it alone would always be kept."""
+    from tests.server.test_window_learned import Cloud, _steps, _talk
+    searches = {"content": "", "tool_calls": [reply["tool_calls"][0] for reply in _steps(10)]}
+    cloud = Cloud(monkeypatch, 16_000, replies=[searches], base_url="https://api.deepseek.com", model="deepseek-v4-pro")
+    await cloud.turn(_talk(200), execute="word" * 9_000)
+    assert len(cloud.bodies) == 3 and cloud.bodies[1] not in cloud.answered
+    results = [m["content"] for m in cloud.bodies[2]["messages"] if m["role"] == "tool"]
+    assert len(results) == 10 and "wordword" in results[-1] and cloud.bodies[2]["messages"][-1]["role"] == "user"
