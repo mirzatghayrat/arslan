@@ -104,9 +104,10 @@ async def test_a_delete_takes_the_rows_of_what_still_runs(adding, check, monkeyp
 
 
 async def test_the_site_card_of_a_handed_back_command_is_of_the_run_that_read_its_end(adding):  # noqa: F811
-    """Asked once, by the turn that reads it (`net_policy.offer`), so its row names that turn's run."""
+    """Asked once, by the turn that reads it (`net_policy.offer`), so its row names that turn's run. The command failed:
+    after a success nobody is asked (v0.1.71)."""
     await app_events.start()
-    await _reply(adding, [("run_command", {"command": "sleep 2"})])
+    await _reply(adding, [("run_command", {"command": "sleep 2; exit 1"})])
     (await _ended("b1")).outcome["net_refused"] = ["zz.example"]
     before = await _rows()                  # without a sandbox (CI's Linux backend) the command had a card of its own
     assert "network" not in [row[1] for row in before]

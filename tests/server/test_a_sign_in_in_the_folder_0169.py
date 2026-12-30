@@ -93,7 +93,7 @@ async def _reached(run, hosts=BUILT_IN) -> list[str]:
 def test_a_built_in_site_that_takes_uploads_has_a_row_and_a_download_host_has_none():
     only_downloads = {"static.crates.io", "files.pythonhosted.org", "codeload.github.com", "objects.githubusercontent.com",
                       "release-assets.githubusercontent.com", "index.crates.io", "fonts.googleapis.com", "fonts.gstatic.com",
-                      "deno.land"}
+                      "deno.land", "cdn.playwright.dev", "releases.astral.sh"}
     rows = {host for site in folder_signins.SITES for host in site.hosts}
     under_one = {"api.github.com", "index.rubygems.org"}
     # a new host goes to one side or the other

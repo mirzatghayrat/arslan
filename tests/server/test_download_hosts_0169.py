@@ -1,5 +1,5 @@
-"""v0.1.69: the built-in hosts, each with where it comes from; ten more that installs and builds read from, by exact name,
-six for every command and four for one Arslan reads; and the tools' own usage reports off in the sandbox."""
+"""v0.1.69: the built-in hosts, each with where it comes from; ten more that installs and builds read from, by exact name
+(since v0.1.71 thirteen), seven for every command and six for one Arslan reads; and the tools' own usage reports off in the sandbox."""
 from __future__ import annotations
 
 import re
@@ -11,8 +11,8 @@ from tests.server.sbx.test_net_a_proxy import CONV, _fresh, _pin_to, _run, origi
 from tests.server.test_unread_proxy_0166 import _hello_body, _record, _tunnel, _unread_run
 
 EVERY = ["raw.githubusercontent.com", "download.pytorch.org", "download-r2.pytorch.org", "repo.yarnpkg.com",
-         "binaries.prisma.sh", "npm.jsr.io"]
-READ_ONLY = ["jsr.io", "fonts.googleapis.com", "fonts.gstatic.com", "deno.land"]
+         "binaries.prisma.sh", "npm.jsr.io", "sh.rustup.rs"]
+READ_ONLY = ["jsr.io", "fonts.googleapis.com", "fonts.gstatic.com", "deno.land", "cdn.playwright.dev", "releases.astral.sh"]
 #: Hosts beside them that aren't built in. Which hosts take packages is another question: jsr.io itself does.
 BESIDE = ["api.jsr.io", "camo.githubusercontent.com", "googleapis.com", "script.googleapis.com", "storage.googleapis.com",
           "yarnpkg.com", "pytorch.org", "someone.deno.land", "prisma.sh", *(f"cdn.{host}" for host in EVERY + READ_ONLY)]
@@ -54,7 +54,8 @@ async def test_a_command_arslan_cant_read_asks_for_these(execution_db, host):
         assert await net_policy.admits(run, host)
     [frame] = frames
     assert frame["target"] == f"network:{host}" and host in frame["always_label"]
-    assert (f"a command reaches {host} without this question" in told) == host.startswith("fonts.")     # no `deno` line is read
+    assert (f"a command reaches {host} without this question" in told) == (
+        host not in ("jsr.io", "deno.land"))                                               # no `deno` line is read
     async with execution_db() as db:
         await permission_store.add_rule(db, "network", f"network:{host}")
         await db.commit()

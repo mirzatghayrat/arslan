@@ -145,6 +145,13 @@ SILENT_TOOLS_CLOSED = ('(deny process-exec (literal "/usr/bin/mdfind") (literal 
                        '(literal "/usr/bin/mdimport") (literal "/usr/bin/lsappinfo") (literal "/usr/bin/say"))')
 
 
+def own_programs_read_only() -> str:
+    """v0.1.71: the folders of Arslan's `mktemp` and `pip`, read by every command and written or moved by none; after the
+    copies (`SANDBOX_BIN`, `SANDBOX_PYTHON`)."""
+    both = f'(subpath "{command_sandbox.SANDBOX_BIN}") (subpath "{command_sandbox.SANDBOX_PYTHON}")'
+    return f"(allow file-read* {both})\n(deny file-write* {both})\n"
+
+
 def _shared_caches_read_only(ws: Path | None = None) -> str:
     """SBX-5 §1c: the rule 3a's preset always adds after the base, then HR-1's run-later denies, the launchd gap's, and
     what a restore keeps beside the data folder closed, and the Trash closed last (#1162)."""
@@ -154,7 +161,7 @@ def _shared_caches_read_only(ws: Path | None = None) -> str:
     return ("(deny file-write* " + " ".join(f'(subpath "{p}")' for p in command_sandbox.shared_caches()) + ")\n"
             + RUN_LATER_TEXT + home_text() + startup_text()
             + '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))\n' + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
-            + SILENT_TOOLS_CLOSED + "\n"
+            + SILENT_TOOLS_CLOSED + "\n" + own_programs_read_only()
             + (sign_ins_closed(ws) if ws is not None else "") + temporary_items_closed() + restores_closed() + trash_closed(_own_cache(ws) if ws is not None else None))
 
 
@@ -238,7 +245,8 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
     # #1162: the Trash, last; #1188, #1190: the temp roots before it; v0.1.68: `TemporaryItems` before them
     # v0.1.69: the files that hold nothing but a sign-in before those, so after the reopen
-    last = sign_ins_closed(desk / "ws") + temporary_items_closed() + restores_closed() + trash_closed(_own_cache(desk / "ws"))
+    # v0.1.71: Arslan's own programs, read-only, before all of those
+    last = own_programs_read_only() + sign_ins_closed(desk / "ws") + temporary_items_closed() + restores_closed() + trash_closed(_own_cache(desk / "ws"))
     assert text.endswith(last)                              # then what is checked below
     shown = shown[:-len(last.splitlines())]
     tail = shown[len(shown) - 8 - len(later):]

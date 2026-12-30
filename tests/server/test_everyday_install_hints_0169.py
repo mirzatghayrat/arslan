@@ -1,13 +1,12 @@
 """v0.1.69: what a command in the sandbox is told when an everyday install or build fails for something the sandbox
-closes and the program's own words don't say so: macOS's account lookup, and its certificate service. The way inside
-comes first."""
+closes and the program's own words don't say so: macOS's account lookup (since v0.1.71 closed to run_python alone), and
+its certificate service. The way inside comes first."""
 import sys
 
 import pytest
 
-from server.orchestrator.recovery_hints import (ACCOUNT_LOOKUP_HINT, ACCOUNT_LOOKUP_OUTSIDE, SANDBOX_SWIFT_PACKAGE_HINT,
-                                                hint_for)
-from server.services import command_sandbox, terminal_exec
+from server.orchestrator.recovery_hints import ACCOUNT_LOOKUP_HINT, SANDBOX_SWIFT_PACKAGE_HINT, hint_for
+from server.services import code_sandbox, command_sandbox, terminal_exec
 
 NODE = """node:os:123
     throw new ERR_SYSTEM_ERROR(ctx);
@@ -39,13 +38,14 @@ def _ran(stderr="", stdout="", *, sandbox="workspace", exit_code=1, **more) -> d
 @pytest.mark.parametrize("output", [NODE, NODE_INFO, PYTHON], ids=["node", "node's fields", "python"])
 def test_a_closed_account_lookup_is_named_with_the_way_inside_first(output):
     for result in (_ran(output), _ran(stdout=output), _ran(stdout=output, exit_code=0)):        # the last: `2>&1 | tail`
-        hint = hint_for("run_command", result)
-        assert hint == f"{ACCOUNT_LOOKUP_HINT} {ACCOUNT_LOOKUP_OUTSIDE}"
-    assert "outside" not in ACCOUNT_LOOKUP_HINT and "Only if" in ACCOUNT_LOOKUP_OUTSIDE
+        assert hint_for("run_python", {**result, "sandboxed": True}) == ACCOUNT_LOOKUP_HINT
+        assert ACCOUNT_LOOKUP_HINT not in (hint_for("run_command", result) or "")             # it has the lookup
+    assert "outside" not in ACCOUNT_LOOKUP_HINT and "run_command" in ACCOUNT_LOOKUP_HINT
 
 
 def test_plan_mode_is_told_the_way_inside_alone():
-    assert hint_for("run_command", _ran(NODE, read_only=True)) == ACCOUNT_LOOKUP_HINT
+    assert hint_for("run_python", {**_ran(NODE, read_only=True), "sandboxed": True}) == ACCOUNT_LOOKUP_HINT
+    assert hint_for("run_command", _ran(NODE, read_only=True)) is None
 
 
 @pytest.mark.parametrize("result", [
@@ -55,16 +55,19 @@ def test_plan_mode_is_told_the_way_inside_alone():
     _ran("  # KeyError: 'getpwuid(): uid not found: 501' was fixed\n"),
 ])
 def test_other_failures_get_no_word_of_it(result):
-    assert ACCOUNT_LOOKUP_HINT not in (hint_for("run_command", result) or "")
+    for tool in ("run_command", "run_python"):
+        assert ACCOUNT_LOOKUP_HINT not in (hint_for(tool, {**result, "sandboxed": result["sandbox"] == "workspace"}) or "")
 
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(), reason="seatbelt is macOS-only")
 async def test_the_real_sandbox_fails_with_those_words_and_leaves_the_named_ways_open(tmp_path):
     asks = "import getpass, os, pathlib, pwd; print(getpass.getuser(), pathlib.Path.home()); pwd.getpwuid(os.getuid())"
+    result = await code_sandbox.run_python("import os, pwd; pwd.getpwuid(os.getuid())")
+    assert result["exit_code"] == 1, result
+    assert hint_for("run_python", result) == ACCOUNT_LOOKUP_HINT
     result = await terminal_exec.run(f"'{sys.executable}' -I -c '{asks}'", cwd=tmp_path, sandbox=True, offline=True)
-    assert result["exit_code"] == 1 and len(result["stdout"].split()) == 2, result
-    assert hint_for("run_command", result) == f"{ACCOUNT_LOOKUP_HINT} {ACCOUNT_LOOKUP_OUTSIDE}"
+    assert result["ok"] and len(result["stdout"].split()) == 2, result                         # the way the hint names
 
 
 # ── a connection that failed after the proxy let it through ──────────────────────────────────────────────────────────

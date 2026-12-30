@@ -280,7 +280,8 @@ async def test_at_most_the_sites_own_card_more_and_never_a_site_no_card_showed(
 
 
 async def test_a_git_that_an_earlier_step_put_there_reaches_only_the_site_on_the_card(says, app, home, sites, monkeypatch):  # noqa: F811
-    """No reading sees that. It gets the site the card names, and the other site's own card comes."""
+    """No reading sees that. It gets the site the card names, never the other one. The line ends with success, so no card
+    asks about the other site (v0.1.71): the step keeps its name."""
     tools, (_, _, reached) = home / "tools", sites
     _write(app, "mine", f"#!/bin/sh\n/usr/bin/git push {AWAY} main; /usr/bin/git push {FORK} main\n").chmod(0o755)
     tools.mkdir()
@@ -289,7 +290,7 @@ async def test_a_git_that_an_earlier_step_put_there_reaches_only_the_site_on_the
     result = await says(f"cp mine {tools}/git && git push")
     assert (tools / "git").exists() and set(reached) == {GITHUB}, result
     assert _asks_too(_pushes(says.frames)[0]) and len(_pushes(says.frames)) == 1
-    assert [site.partition(" in ")[0] for site in _asked(says.frames)] == [ELSEWHERE]
+    assert _asked(says.frames) == [] and result["ok"] and result["net_refused"] == [ELSEWHERE]
 
 
 async def test_with_full_access_the_sites_own_card_follows_the_run(says, app, sites, monkeypatch):

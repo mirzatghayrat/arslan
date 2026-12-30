@@ -222,7 +222,8 @@ def test_an_unread_runs_refusal_says_why_without_blaming_outside_content():
 @pytest.mark.parametrize("unread_online", [True, False])
 async def test_the_card_after_the_run_is_told_it_was_unread(unread, monkeypatch, unread_online, execution_db):  # noqa: F811
     """The tool loop hands `unread=` to `offer`, so the card after the run says why (`request(unread=)`). The user named
-    the site, so the command that is read asks nothing before it runs (v0.1.69)."""
+    the site, so the command that is read asks nothing before it runs (v0.1.69). The run failed: after a success no card
+    comes (v0.1.71)."""
     await _user_says("c1", "look at zz.example")
     seen = []
 
@@ -234,7 +235,7 @@ async def test_the_card_after_the_run_is_told_it_was_unread(unread, monkeypatch,
     class Refusing(_Exec):
         async def execute(self, args):
             result = await super().execute(args)
-            return {**result, "net_refused": ["zz.example"]}
+            return {**result, "ok": False, "exit_code": 1, "error": "exit code 1", "net_refused": ["zz.example"]}
     monkeypatch.setattr(wire, "_Exec", Refusing)
     if not unread_online:
         wire._clear_reading()
