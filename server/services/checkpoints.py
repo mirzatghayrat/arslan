@@ -1580,6 +1580,9 @@ def diff(run_id: int, not_before: float, folder: str, rel: str, readable: list[P
 def line_diff(before: bytes | None, after: bytes | None) -> dict:
     """Two sides as lines with their op (" ", "-", "+") and old and new numbers, and the counts: DIFF1's shape,
     which DIFF2 (git_changes) shares so one reader draws both. None is an absent side. Raises NoDiff."""
+    from server.services.workspace_paths import is_key_json
+    if is_key_json(before or b"") or is_key_json(after or b""):
+        raise NoDiff("hidden")
     old, new = _text_lines(before), _text_lines(after)
     lines: list[list] = []
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():

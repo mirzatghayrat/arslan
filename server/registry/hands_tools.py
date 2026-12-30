@@ -1782,7 +1782,8 @@ def _look(path: Path) -> str:
     """#1138: what is at `path`, through a descriptor opened with no link on the path and non-blocking (round 2 P2: a
     FIFO read on the event loop hung the server), as `workspace_paths.open_checked` opens: "file" (regular, no execute
     bit, not an alias), "absent", "executes" (an execute bit, an alias, a bundle), "folder" (a plain one), "package"
-    (a folder with an extension, which macOS may treat as one item), "other" (a FIFO, a device, a link, unreadable).
+    (a folder with an extension, which macOS may treat as one item), "key" (a service account's key, whatever its name),
+    "other" (a FIFO, a device, a link, unreadable).
     Blocking I/O: run it off the event loop."""
     from server.services import workspace_paths
     try:
@@ -1807,7 +1808,7 @@ def _look(path: Path) -> str:
             return "executes"                           # opened, it runs in Terminal
         if os.pread(fd, len(_ALIAS_MAGIC), 0) == _ALIAS_MAGIC:
             return "executes"                           # a Finder alias: opened, LaunchServices follows it
-        return "file"
+        return "key" if workspace_paths.holds_key_json(fd) else "file"
     except OSError:
         return "other"
     finally:
@@ -1820,6 +1821,8 @@ def _verdict(path: Path, seen: str) -> dict | None:
                          "error": f"There is nothing at {path}. Check the path (list_dir shows a folder)."})
     if seen == "executes":
         return _runs_code(path)
+    if seen == "key":
+        return _path_refused(str(path))
     if seen == "package":
         return _not_openable(path, " (a package: macOS treats such a folder as one item)")
     if seen == "other":

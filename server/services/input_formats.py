@@ -32,6 +32,13 @@ def kind(filename: str) -> str | None:
     return next((key for key, values in REGISTRY.items() if isinstance(values, list) and extension in values), None)
 
 
+def refuse_key(filename: str, data: bytes) -> None:
+    """#1330: what read_file refuses isn't attached or kept as a material either: a key by its name, or by what it holds."""
+    from server.services.workspace_paths import is_key_json, is_refused_name
+    if is_refused_name(Path(filename).name) or is_key_json(data):
+        raise InputError("inputs.unsupported")
+
+
 def _xml(archive: zipfile.ZipFile, name: str) -> ET.Element:
     try:
         info = archive.getinfo(name)
