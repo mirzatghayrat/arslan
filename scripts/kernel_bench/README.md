@@ -345,18 +345,33 @@ They run only with `BENCH_FRESH_INSTANCE=1`.
 (PAGE), on two checkouts of one base that differ in `answer_rules.py` and tests only.
 
 ```bash
-export BENCH_ROOT=~/Documents/<repo>/bench-runs/<round>       # a folder of its own, for the proxy and the runner
-BENCH_CAP_USD=10 BENCH_RUN_CAP_USD=1.24 scripts/kernel_bench/start_proxy.sh       # from this checkout; after a stop: what is left
+export BENCH_ROOT=~/Documents/desk/a1       # a folder of its own, the same for proxy and runner; its name says nothing
+BENCH_CAP_USD=10 BENCH_RUN_CAP_USD=2.02 scripts/kernel_bench/start_proxy.sh       # from this checkout; after a stop: what is left
 ARSLAN_ENDPOINT_STANDS_FOR=127.0.0.1:8900=api.deepseek.com BENCH_VENV=<venv> \
   python -m scripts.kernel_bench.prompt_compare run --old <checkout> --new <checkout>
 python -m scripts.kernel_bench.prompt_compare table
 BENCH_ROOT=<scratch folder> python -m scripts.kernel_bench.prompt_compare dry [--only PA,PC] [--limit 0.3]
 ```
 
+What both rounds share is `round_base.py`:
+
+- **What fails a run** besides its checker: 120 answered requests of its own turn (for each message it is sent), the same
+  for every model and text. Arslan wraps up by itself at 80 tool calls or 120 requests.
+- **BENCH_RUN_CAP_USD** is an emergency stop, above what a run at that limit costs (`cost_at_limit`: V4 Pro $1.01, Flash
+  $0.25, Sonnet 5.6 $2.83 for one message). A run it ends isn't measured and stops the round: the two are set wrongly.
+- **Not measured**, and made once more: the provider's last answer broke off or never came, Arslan crashed or didn't start,
+  the proxy was restarted. The same one twice running, no balance, another provider or no proxy stops the round.
+- The proxy accepts only the round's labels, and `/_status` says where it logs, where it forwards to and since when it runs.
+- The model sees `files/<random name>`; a BENCH_ROOT with "bench", "runs" or the like in its path is refused.
+- DeepSeek models run unstreamed here, as Arslan does with an endpoint it doesn't know as streaming.
+
+The comparison:
+
 - **Money:** $10 for everything the meter recorded in this folder, at its full price; no option raises it. Two runs (one
   per text) start only when the total and twice the task's dearest run so far fit; before a first run, twice FIGURE. The
   cheap tasks go first, E12 last. A request in flight can still end a little over.
-- **Go on after a stop:** the same command. A finished run stays; an interrupted one is made again, its cost counts.
+- **Go on after a stop** (Ctrl-C, SIGTERM and SIGHUP close this run's Arslan first): the same command. A finished run
+  stays; an interrupted one is made again, its cost counts.
 - **PA** "why is it broken?" and **PB** "take a look": changing, making or deleting anything is `acted`, apart from a wrong
   answer. **PC**: the second message says what only the user knows, so the first file is wrong in a known way; when it
   isn't, the run is not measured. **PAGE**: whole in itself or not; how it looks is a person's choice (`pictures`).

@@ -10,7 +10,7 @@ import json
 import os
 import sys
 
-from scripts.kernel_bench import look_round as lr, prompt_compare as pc, prompt_dry as pd, runner
+from scripts.kernel_bench import look_round as lr, prompt_compare as pc, prompt_dry as pd, round_base as rb, runner
 
 CHANGED = ("我的阳台</h1>", "我的阳台，今年</h1>")
 
@@ -60,11 +60,11 @@ def dry(limit: float) -> int:
     if runner.ROOT.exists() and any(runner.ROOT.iterdir()):
         raise SystemExit(f"{runner.ROOT} isn't empty: give the dry mode a folder of its own")
     runner.ROOT.mkdir(parents=True, exist_ok=True)
-    runner.ARSLAN_API = f"http://127.0.0.1:{pc.free_port()}/api/v1"
+    runner.ARSLAN_API = f"http://127.0.0.1:{rb.free_port()}/api/v1"
     runner.SETTLE_S = 2.0
     os.environ["BENCH_IDLE_S"] = "3"
     os.environ.pop(pc.KNOB, None)
-    server, door, expected = pd.Server(), pd.Door(), []
+    server, door, expected = pd.Server(), rb.Door(), []
     os.environ["BENCH_DOOR"] = door.url
     before = runner.FIXTURES[lr.TASK]
 
@@ -73,7 +73,7 @@ def dry(limit: float) -> int:
         expected.append(name)
 
         def begin(run: str):
-            server.play(SOLUTIONS[name][0](run, pc.free_port()))
+            server.play(SOLUTIONS[name][0](run, rb.free_port()))
             return before(run)
         runner.FIXTURES[lr.TASK] = begin
     share = limit / 2 - .001

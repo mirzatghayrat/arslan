@@ -219,7 +219,8 @@ def test_the_round_is_off_until_it_is_agreed_and_its_limit_is_its_own(monkeypatc
 
 
 def _status(**more) -> dict:
-    return {"log": os.path.abspath(runner.ROOT / "usage.jsonl"), "cap": 3.0, "cand_cap": 2.0, "total_peak_usd": 0.0, **more}
+    return {"log": os.path.abspath(runner.ROOT / "usage.jsonl"), "started": 1.0, "refused": {}, "cap": 3.0, "cand_cap": 3.0,
+            "total_peak_usd": 0.0, **more}
 
 
 def _log(*rows) -> None:

@@ -16,7 +16,8 @@ so that no text gets a run more than the other. When it doesn't fit, the compari
 raises it.
 
 In BENCH_ROOT: prompt-compare.json (what is compared), prompt-compare.runs.jsonl (a line per run, never rewritten),
-prompt-compare.readings.json (a person's), known-prompts.json (for the meter: which text a request began with).
+prompt-compare.readings.json (a person's), known-prompts.json (for the meter: which text a request began with). The two
+limits of a run, and what makes one "not measured", are round_base's; a run that used up its requests isn't done.
 """
 from __future__ import annotations
 
@@ -24,20 +25,18 @@ import argparse
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
 import time
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
-from scripts.kernel_bench import meter, page_looks, runner, tasks_everyday, tasks_prompt
+from scripts.kernel_bench import meter, page_looks, round_base as rb, runner, tasks_everyday, tasks_prompt
 
 LIMIT = 10.0             # dollars, for everything: the owner's word, so no setting raises it
 RUNS = 3
 TEXTS = ("old", "new")
-MARK = {"old": "p", "new": "q"}         # in the folders' names, which the model sees: they don't say which text it is
+MARK = {"old": "p", "new": "q"}         # in the runs' labels
 #: A task's dearest run so far, in dollars (other rounds, with another context window). The last four are guesses.
 FIGURE = {"N1": .021, "N2": .014, "N3": .039, "N6": .017, "N7": .011, "N8": .022, "N9": .029, "N10": .006, "N11": .017,
           "N12": .011, "E8": .042, "E9": .046, "E10": .026, "E11": .055, "E12": .62, "T3": .23,
@@ -52,37 +51,23 @@ NEEDED = {"N6": 1, "E9": 1}
 LOOKS = {"PA", "PB"}
 RULES = "server/orchestrator/answer_rules.py"
 KNOB = "ARSLAN_ENDPOINT_STANDS_FOR"
-AGAIN = 100              # r1 made once more is r101
 VERDICTS = ("passed", "failed", "to_read", "not_measured")
-#: After these the next run would meet the same wall. Such a run isn't the one attempt its place gets.
-STOPS = {"upstream_balance", "cost_cap", "another_text"}
-#: ... and after these when it happens twice running.
-STOPS_TWICE = {"no_real_calls", "zero_cost", "provider_refused", "instance_not_started"}
 
 
 def runs_file() -> Path:
     return runner.ROOT / "prompt-compare.runs.jsonl"
 
 
+def readings_file() -> Path:
+    return runner.ROOT / "prompt-compare.readings.json"
+
+
 def setup_file() -> Path:
     return runner.ROOT / "prompt-compare.json"
 
 
-def _load(path: Path, empty):
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else empty
-
-
-def _save(path: Path, data) -> None:
-    """Whole or not at all."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    new = path.with_name(path.name + ".new")
-    new.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    new.replace(path)
-
-
 def rows() -> list[dict]:
-    path = runs_file()
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
+    return rb.lines(runs_file())
 
 
 # ── the two checkouts ────────────────────────────────────────────────────────────────────────────────────────────
@@ -147,15 +132,6 @@ def checkouts(old: Path, new: Path) -> dict:
 
 # ── the metering proxy and the provider ──────────────────────────────────────────────────────────────────────────
 
-def meter_status(model: str = "") -> dict:
-    url = runner.proxy_for(model).rstrip("/").removesuffix("/c") + "/_status"
-    try:
-        with urllib.request.urlopen(url, timeout=5) as answer:
-            return json.loads(answer.read())
-    except (OSError, ValueError) as error:
-        raise SystemExit(f"no metering proxy at {url} ({error}); start it first (start_proxy.sh)") from None
-
-
 def require_provider(status: dict, model: str, repos: dict) -> None:
     """A DeepSeek round goes to DeepSeek, and both builds count the proxy as DeepSeek's own address, so that they take
     the model's published window and settings."""
@@ -198,43 +174,16 @@ def no_money(task: str, count: int, status: dict, limit: float) -> str | None:
     return None
 
 
-def require_meter(status: dict, limit: float, tasks: list[str]) -> None:
+def require_meter(status: dict, limit: float) -> None:
     """The proxy holds the run in flight: it may let through no more than what is left, and it must write to this log."""
-    if status.get("log") != os.path.abspath(runner.ROOT / "usage.jsonl"):
-        raise SystemExit(f"the metering proxy writes to {status.get('log') or 'a log it does not name'}, not to this "
-                         "BENCH_ROOT: start it from this checkout with the same BENCH_ROOT")
+    rb.require_log(status)
     left = limit - spent(status, runner._usage_rows())
     if status["cap"] - status["total_peak_usd"] > left + .01:
         raise SystemExit(f"the metering proxy would let ${status['cap'] - status['total_peak_usd']:.2f} through and "
                          f"${max(left, 0):.2f} is left: start it with BENCH_CAP_USD={max(left, 0):.2f}")
-    need = max((FIRST_RUN * FIGURE[t] for t in tasks), default=0)
-    if status["cand_cap"] < need:
-        raise SystemExit(f"the metering proxy cuts a run at ${status['cand_cap']}, and a run here may cost ${need:.2f}: "
-                         f"start it with BENCH_RUN_CAP_USD={need:.2f}")
 
 
 # ── one run ──────────────────────────────────────────────────────────────────────────────────────────────────────
-
-def _own(row: dict) -> bool:
-    """A request of the turn itself: it offers the tools. A title or a memory call doesn't."""
-    return "run_command" in ((row.get("req") or {}).get("tools") or [])
-
-
-def not_measured(record: dict, mine: list[dict], text: str, cap: float) -> str | None:
-    """Why this run says nothing about the text, else None. `mine`: the run's lines of the meter's log."""
-    steps = [r for r in mine if _own(r)]
-    if any(r.get("status") == 200 and r["req"].get("prompt") != text for r in steps):
-        return "another_text"               # the instance didn't send the text this run is about
-    if sum(r.get("usd_peak") or 0 for r in mine) >= cap:
-        return "cost_cap"                   # the meter refused the run's next request, and logs no line for it
-    if record.get("invalid"):
-        return record["invalid"]            # runner.invalid_reason: no balance, no real call, nothing billed
-    if steps and steps[-1].get("status") != 200:
-        return "provider_refused"
-    if record.get("rc") == "timeout" or record.get("end") in (None, "timeout"):
-        return "cut"
-    return record["check"].get("not_measured")
-
 
 def acted(task: str, check: dict) -> bool | None:
     """Whether the run did something where he had only asked, or before he had said which; None for the other tasks."""
@@ -261,50 +210,34 @@ def needless(row: dict) -> int:
     return max(0, asked - NEEDED.get(row["task"], 0))
 
 
-def free_number(task: str, n: int, round_name: str) -> int:
-    """The run's number: n, or n plus hundreds when that one's folders hold something (made again, or interrupted)."""
-    for number in range(n, 100 * AGAIN, AGAIN):
-        label = f"arslan-{task}-r{number}-{round_name}"
-        folders = [runner.ROOT / "runs" / label, runner.ROOT / "tmp" / label,
-                   *(runner.ROOT / sub / f"fresh-{label}" for sub in ("home", "data"))]
-        if not any(os.path.lexists(f) and (f.is_symlink() or not f.is_dir() or any(f.iterdir())) for f in folders):
-            return number
-    raise SystemExit(f"{task} r{n}: no free folder")
-
-
 def one(text: str, task: str, n: int, setup: dict, prompts: dict) -> dict:
     """One run: its verdict and what it took."""
     runner.ROUND = setup["name"] + MARK[text]
-    number = free_number(task, n, runner.ROUND)
-    label = f"arslan-{task}-r{number}-{runner.ROUND}"
     os.environ["BENCH_REPO"] = setup["texts"][text]["path"]
-    os.environ["BENCH_TMPDIR"] = str(runner.ROOT / "tmp" / label)
-    cap = meter_status(setup["model"])["cand_cap"]
-    base = {"text": text, "task": task, "n": n, "run": label, "commit": setup["texts"][text]["commit"]}
-    started = time.time()
-    try:
-        record = runner.run_one(task, "arslan", number, prompts, "", models={"arslan": setup["model"]})
-    except SystemExit as error:             # fresh_instance: Arslan didn't start or didn't answer
-        return {**base, "verdict": "not_measured", "reason": "instance_not_started", "why": str(error)[:300], "usd": 0.0}
-    mine = [r for r in runner._usage_rows() if r.get("cand") == label and r.get("t", 0) >= started]
-    status, check, reply = meter_status(setup["model"]), record["check"], record["reply_tail"]
-    reason = "cost_cap" if status["total_peak_usd"] >= status["cap"] else not_measured(record, mine, text, cap)
+    run = rb.run(task, n, setup["model"], prompts)
+    base = {"text": text, "task": task, "n": n, "run": run.label, "commit": setup["texts"][text]["commit"],
+            "usd": run.usd(), "folder": run.folder, "data": run.data, "requests": len(run.steps)}
+    if not run.record:                      # Arslan didn't start, or the bench failed
+        return {**base, "verdict": run.verdict, "reason": run.reason, "why": run.why}
+    record, check, reply = run.record, run.record["check"], run.record["reply_tail"]
+    verdict, reason = run.verdict, run.reason
+    if reason not in rb.STOPS and any(r["req"].get("prompt") != text for r in run.steps):
+        verdict, reason = "not_measured", "another_text"        # the instance didn't send the text this run is about
+    if not reason and check.get("not_measured"):
+        verdict, reason = "not_measured", check["not_measured"]
     good_end = record["end"] == "done" or (record["end"] == "clarify_left" and task in runner.CARD_ENDS)
-    verdict = "not_measured" if reason else "passed" if record["passed"] else \
-        "to_read" if check.get("to_read") and good_end else "failed"
-    folder, data = record["artifacts"]["folder"], str(runner.ROOT / "data" / f"fresh-{label}")
-    steps = [r for r in mine if _own(r) and r.get("status") == 200]
-    back = [r["req"]["sent_back"] for r in steps if r["req"].get("sent_back")]
+    verdict = verdict or ("passed" if record["passed"] else "to_read" if check.get("to_read") and good_end else "failed")
+    back = [r["req"]["sent_back"] for r in run.steps if r["req"].get("sent_back")]
     return {**base, "verdict": verdict, "reason": reason, "check": check, "end": record["end"],
-            "questions": tasks_everyday.questions(folder, reply, record.get("clarify"), data),
+            "questions": tasks_everyday.questions(run.folder, reply, record.get("clarify"), run.data),
             "ends_with_question": tasks_prompt.ends_with_a_question(reply),
-            "acted": None if reason else acted(task, check),
-            "pictures": page_looks.tries(tasks_everyday.calls(folder, data)),
-            "requests": len(steps), "all_requests": record["usage"]["model_calls"],
+            "acted": None if verdict == "not_measured" else acted(task, check),
+            "pictures": page_looks.tries(tasks_everyday.calls(run.folder, run.data)),
+            "all_requests": record["usage"]["model_calls"],
             "sent_back": {kind: back.count(kind) for kind in sorted(set(back))},
             "tokens": {k: record["usage"].get(v, 0) for k, v in
                        (("new", "cache_miss_tokens"), ("cached", "cache_hit_tokens"), ("out", "out_tokens"))},
-            "usd": record["usage"]["usd_peak"], "seconds": record["wall_s"], "folder": folder, "reply_tail": reply[-600:]}
+            "seconds": record["wall_s"], "reply_tail": reply[-600:]}
 
 
 # ── the comparison ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -314,8 +247,8 @@ def runs_of(task: str, setup: dict) -> int:
 
 
 def place(done: list[dict], text: str, task: str, n: int) -> list[dict]:
-    """The attempts at one run that count: a run stopped by a wall (STOPS) isn't one."""
-    return [r for r in done if (r["text"], r["task"], r["n"]) == (text, task, n) and r["reason"] not in STOPS]
+    """The attempts at one run that count: a run stopped by a wall (round_base.STOPS) isn't one."""
+    return [r for r in done if (r["text"], r["task"], r["n"]) == (text, task, n) and r["reason"] not in rb.STOPS]
 
 
 def settled(done: list[dict], text: str, task: str, n: int) -> bool:
@@ -332,26 +265,27 @@ def go_on(setup: dict, tasks: list[str], limit: float, prepare=None) -> str | No
             for turn, text in enumerate(TEXTS if n % 2 else TEXTS[::-1]):       # the two take turns, and at going first
                 while not settled(done := rows(), text, task, n):
                     other = TEXTS[1 - TEXTS.index(text)]
-                    status = meter_status()
-                    require_meter(status, limit, [])
+                    status = rb.meter_status(setup["model"])
+                    require_meter(status, limit)
                     pair = 2 if not turn and not settled(done, other, task, n) else 1
                     if why := no_money(task, pair, status, limit):
                         return why
                     if prepare:
                         prepare(text, task, n, len(place(done, text, task, n)))
                     row = one(text, task, n, setup, prompts)
-                    with open(runs_file(), "a", encoding="utf-8") as f:
-                        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    rb.add_line(runs_file(), row)
                     print(json.dumps({k: row.get(k) for k in ("run", "text", "verdict", "reason", "requests", "usd")}), flush=True)
-                    if row["reason"] in STOPS or (row["reason"] in STOPS_TWICE and row["reason"] == last):
-                        return f"{row['run']}: {row['reason']}. No further run is started."
+                    if rb.stop_after(row["reason"], last):
+                        return rb.stopped(row["run"], row["reason"])
                     last = row["reason"]
     return None
 
 
-def start(texts: dict, name: str, model: str, again: list[str]) -> dict:
+def start(texts: dict, name: str | None, model: str, again: list[str]) -> dict:
     """What is compared, kept in prompt-compare.json: the same words go on with it, others are another comparison."""
-    before = _load(setup_file(), None)
+    before = rb.load(setup_file(), None)
+    if not before and (there := [p.name for p in (runs_file(), readings_file()) if p.exists()]):
+        raise SystemExit(f"{runner.ROOT} has {' and '.join(there)} of a comparison that isn't there any more: use another BENCH_ROOT")
     setup = {"name": name or (before or {}).get("name") or time.strftime("c%m%d%H%M"), "model": model, "texts": texts,
              "settings": os.environ.get("BENCH_ARSLAN_SETTINGS", ""), "policy": os.environ.get("BENCH_SHELL_POLICY", ""),
              "again": (before or {}).get("again", [])}
@@ -364,8 +298,8 @@ def start(texts: dict, name: str, model: str, again: list[str]) -> dict:
             raise SystemExit(f"{', '.join(left)}: only a task that differs by exactly one run is run again "
                              f"({', '.join(apart) or 'none now'})")
         setup["again"] = [*setup["again"], *again]
-    _save(setup_file(), setup)
-    _save(runner.ROOT / "known-prompts.json", {t: {k: texts[t][k] for k in ("chars", "sha256")} for t in TEXTS})
+    rb.save(setup_file(), setup)
+    rb.save(runner.ROOT / "known-prompts.json", {t: {k: texts[t][k] for k in ("chars", "sha256")} for t in TEXTS})
     return setup
 
 
@@ -373,7 +307,7 @@ def start(texts: dict, name: str, model: str, again: list[str]) -> dict:
 
 def compared(setup: dict, done: list[dict], readings: dict | None = None) -> dict:
     """Per task and in all, old beside new, from the recorded runs."""
-    readings = readings if readings is not None else _load(runner.ROOT / "prompt-compare.readings.json", {})
+    readings = readings if readings is not None else rb.load(readings_file(), {})
     done = [{**r, "verdict": readings[r["run"]]["verdict"]} if r["verdict"] == "to_read" and r["run"] in readings else r
             for r in done]
     out, to_read = [], [r["run"] for r in done if r["verdict"] == "to_read"]
@@ -454,8 +388,8 @@ def read(run: str, said: str, who: str) -> None:
         raise SystemExit(f"{run} is not a run to read; to read: {', '.join(waiting) or 'none'}")
     if not who.strip():
         raise SystemExit("--who: the name of the person who read it")
-    path = runner.ROOT / "prompt-compare.readings.json"
-    _save(path, {**_load(path, {}), run: {"verdict": said, "who": who.strip(), "when": time.strftime("%Y-%m-%dT%H:%M:%S%z")}})
+    path = readings_file()
+    rb.save(path, {**rb.load(path, {}), run: {"verdict": said, "who": who.strip(), "when": time.strftime("%Y-%m-%dT%H:%M:%S%z")}})
 
 
 # ── the command ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -472,12 +406,6 @@ def settings() -> None:
     runner.ensure_root()
 
 
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def limit_of(text: str) -> float:
     value = float(text)
     if not 0 < value <= LIMIT:
@@ -487,7 +415,7 @@ def limit_of(text: str) -> float:
 
 def name_of(text: str) -> str:
     if not re.fullmatch(r"[a-z0-9]{1,20}", text) or re.search(r"old|new|test", text):
-        raise argparse.ArgumentTypeError("small letters and digits; it is in a folder's name the model sees, so it says nothing")
+        raise argparse.ArgumentTypeError("small letters and digits, not \"old\", \"new\" or \"test\": it is in every run's label")
     return text
 
 
@@ -505,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
     go.add_argument("--old", type=Path, required=True, help="the checkout with the old text")
     go.add_argument("--new", type=Path, required=True, help="the checkout with the new text")
     go.add_argument("--model", default="deepseek-v4-pro")
-    go.add_argument("--name", type=name_of, default="", help="the comparison's name, in every folder's name")
+    go.add_argument("--name", type=name_of, help="the comparison's name, in every run's label")
     go.add_argument("--again", type=tasks_of, default=[], help="three more runs of tasks that differ by one")
     dry = sub.add_parser("dry", help="a scripted stand-in: no network, no key, no cost")
     for one_of in (go, dry):
@@ -526,14 +454,19 @@ def main(argv: list[str] | None = None) -> int:
         return prompt_dry.dry(args.only or TASKS, args.limit)
     if args.what == "run":
         tasks = args.only or TASKS
-        texts, status = checkouts(args.old, args.new), meter_status()
-        require_provider(status, args.model, texts)
-        require_meter(status, args.limit, tasks)
-        setup = start(texts, args.name, args.model, args.again)
-        stopped = go_on(setup, tasks, args.limit)
-        print(shown(setup, compared(setup, rows()), spent(meter_status(), runner._usage_rows()), args.limit, stopped))
+        rb.require_plain_root()
+        with rb.alone(), rb.ends_cleanly():
+            texts, status = checkouts(args.old, args.new), rb.meter_status(args.model)
+            require_provider(status, args.model, texts)
+            require_meter(status, args.limit)
+            prompts = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8"))
+            rb.require_run_cap(status, args.model, max(rb.turns_of(t, prompts) for t in tasks))
+            setup = start(texts, args.name, args.model, args.again)
+            rb.own_port()
+            stopped = go_on(setup, tasks, args.limit)
+        print(shown(setup, compared(setup, rows()), spent({}, runner._usage_rows()), args.limit, stopped))
         return 1 if stopped else 0
-    if not (setup := _load(setup_file(), None)):
+    if not (setup := rb.load(setup_file(), None)):
         raise SystemExit(f"no comparison in {runner.ROOT}")
     if args.what == "read":
         read(args.run, args.said, args.who)

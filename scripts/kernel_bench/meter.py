@@ -13,6 +13,11 @@ Anthropic key) serves Claude Code and Arslan-on-Claude. `start_proxy.sh anthropi
   and its sampling, output and thinking settings (`req`, H0: what the instance actually sent), the kind of note when
   the request is Arslan sending an answer back (`sent_back`), the name of a known system text (`known_prompt`) and how
   many pictures it carried (`pictures`).
+- An answer that breaks off (no end of the stream, a connection that ends in the middle, an error inside a stream) keeps
+  its line with an `error`: it is the provider's fault, whatever status it began with.
+- With open-runs.json beside the log ({run: {"requests": n}}, written by round_base) only those runs may ask, and a
+  run gets at most n answered requests of its own turn. `/_status` says which limit refused a run (`refused`: "requests",
+  "run" or "total"), when this proxy was started, where it forwards to and where it logs.
 - A 401 from the upstream prints one clear line to stderr: the bench key was rejected (expired or revoked?), so a
   calibration run doesn't fail silently. The key itself is never printed.
 - Hands L3 (scripts/hands_l3): for a candidate whose name ends in "-nobatch", desktop_batch is taken
@@ -26,6 +31,7 @@ import re
 import sys
 import time
 import asyncio
+import anyio
 import httpx
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse, StreamingResponse, Response
@@ -64,6 +70,9 @@ DEFAULT_PRICE = PRICE["deepseek-v4-pro"]
 CLAUDE_DEFAULT_PRICE = PRICE["claude-fable-5-1"]
 spent = {"total": 0.0}
 per_cand = {}
+STARTED = time.time()
+answered = {}            # per run: the requests of its own turn that got a whole answer
+refused = {}             # per run: the limit that refused such a request, the first one
 lock = asyncio.Lock()
 
 
@@ -155,6 +164,34 @@ def known_prompt(j):
                  and hashlib.sha256(text[:k["chars"]].encode()).hexdigest() == k["sha256"]), None)
 
 
+def open_runs():
+    """{run: {"requests": n}} from open-runs.json beside the log; None when no round has written one."""
+    try:
+        with open(os.path.join(os.path.dirname(LOG), "open-runs.json")) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return {}
+
+
+def own_turn(sent):
+    """A request of the run's own turn: it offers the tools. A title or a memory call doesn't."""
+    return "run_command" in ((sent or {}).get("tools") or [])
+
+
+def over(cand, sent, runs):
+    """The limit this request would pass, as (kind, what to say), else None."""
+    if spent["total"] >= CAP:
+        return "total", f"bench budget cap ${CAP} reached"
+    if per_cand.get(cand, 0.0) >= CAND_CAP:
+        return "run", f"per-run cap ${CAND_CAP} reached"
+    most = ((runs or {}).get(cand) or {}).get("requests")
+    if most and own_turn(sent) and answered.get(cand, 0) >= most:
+        return "requests", f"request limit {most} reached"
+    return None
+
+
 def cost(model, hit, miss, out, write=0):
     h, m, o = PRICE.get(model, CLAUDE_DEFAULT_PRICE if str(model).startswith("claude-") else DEFAULT_PRICE)
     return (hit * h + miss * m + write * m * WRITE_UPLIFT + out * o) / 1e6
@@ -208,6 +245,10 @@ def merge_usage(acc, u):
 
 def scan(obj, acc):
     if isinstance(obj, dict):
+        if obj.get("type") == "message_stop" or any(c.get("finish_reason") for c in obj.get("choices") or [] if isinstance(c, dict)):
+            acc["ended"] = True
+        if isinstance(obj.get("error"), dict):          # an error in the middle of a stream, or in a 200's body
+            acc["error"] = {"type": str(obj["error"].get("type") or "error")[:60]}
         if "usage" in obj:
             merge_usage(acc, obj["usage"])
         for k in ("message",):
@@ -285,6 +326,10 @@ async def record(cand, path, model, acc, status, t0, sent=None):
             line["req"] = sent
         if acc.get("error"):
             line["error"] = acc["error"]
+        if acc.get("left"):
+            line["left"] = True                 # the run itself hung up before the answer was there
+        if status == 200 and own_turn(sent) and not acc.get("error"):
+            answered[cand] = answered.get(cand, 0) + 1
         with open(LOG, "a") as f:
             f.write(json.dumps(line) + "\n")
 
@@ -296,16 +341,9 @@ async def handle(request):
         return JSONResponse(
             {"error": {"message": "BENCH_REAL_KEY is not set", "type": "config"}}, status_code=500
         )
-    if spent["total"] >= CAP:
-        return JSONResponse(
-            {"error": {"message": f"bench budget cap ${CAP} reached", "type": "budget"}},
-            status_code=402,
-        )
-    if per_cand.get(cand, 0.0) >= CAND_CAP:
-        return JSONResponse(
-            {"error": {"message": f"per-run cap ${CAND_CAP} reached", "type": "budget"}},
-            status_code=402,
-        )
+    runs = open_runs()
+    if runs is not None and cand not in runs:
+        return JSONResponse({"error": {"message": "no such run in this round", "type": "run"}}, status_code=403)
     body = await request.body()
     model = "?"
     stream = False
@@ -324,6 +362,10 @@ async def handle(request):
                 body = json.dumps(j).encode()
         except Exception:
             pass
+    if limit := over(cand, sent, runs):
+        if own_turn(sent):
+            refused.setdefault(cand, limit[0])
+        return JSONResponse({"error": {"message": limit[1], "type": "budget"}}, status_code=402)
     headers = auth_headers({
         k: v
         for k, v in request.headers.items()
@@ -359,20 +401,36 @@ async def handle(request):
                     while b"\n" in buf:
                         line, buf = buf.split(b"\n", 1)
                         if line.startswith(b"data:"):
+                            if line[5:].strip() == b"[DONE]":
+                                acc["ended"] = True
+                                continue
                             try:
                                 scan(json.loads(line[5:].strip()), acc)
                             except Exception:
                                 pass
                     yield chunk
+                if not acc.get("ended"):
+                    acc.setdefault("error", {"type": "stream_cut"})
+            except httpx.HTTPError as error:
+                acc["error"] = {"type": type(error).__name__}
+                raise                       # the run sees the connection break, as it would without this proxy
             finally:
-                await resp.aclose()
-                await client.aclose()
-                await record(cand, path, model, acc, resp.status_code, t0, sent)
+                acc["left"] = not acc.get("ended") and not acc.get("error")
+                with anyio.CancelScope(shield=True):        # a run that hung up is still billed
+                    await resp.aclose()
+                    await client.aclose()
+                    await record(cand, path, model, acc, resp.status_code, t0, sent)
 
         return StreamingResponse(gen(), status_code=resp.status_code, headers=passthrough)
-    data = await resp.aread()
-    await resp.aclose()
-    await client.aclose()
+    try:
+        data = await resp.aread()
+    except httpx.HTTPError as error:        # it began to answer and broke off
+        acc["error"] = {"type": type(error).__name__}
+        await record(cand, path, model, acc, 502, t0, sent)
+        return JSONResponse({"error": {"message": "the upstream's answer broke off", "type": "upstream"}}, status_code=502)
+    finally:
+        await resp.aclose()
+        await client.aclose()
     try:
         scan(json.loads(data), acc)
     except Exception:
@@ -387,8 +445,10 @@ async def status(request):
     return JSONResponse(
         {
             "total_peak_usd": round(spent["total"], 4),
-            "upstream": UPSTREAM,                 # prompt_compare: the endpoint a result is about
-            "log": os.path.abspath(LOG),          # ... and that this proxy writes where the comparison adds up
+            "upstream": UPSTREAM,                 # round_base: the endpoint a result is about
+            "log": os.path.abspath(LOG),          # ... that this proxy writes where the round adds up
+            "started": STARTED,                   # ... and that it is still the one the run began with
+            "refused": refused,
             "cap": CAP,
             "per_cand_peak": {k: round(v, 4) for k, v in per_cand.items()},
             "cand_cap": CAND_CAP,

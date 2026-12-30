@@ -5,7 +5,7 @@ word more), Arslan with its tools and sandbox, the metering proxy, the driver, t
 Scripted: the model. SCRIPT says which solution plays in which run, and each solution says the verdict it has to get, so
 a wrong solution that passes, or fails for another reason than its own, is noticed.
 
-`Server` and `Door` are copies of tier_run's (branch feat/tier-tasks); once both are on main they belong in one module.
+`Server` is a copy of tier_standin's (branch feat/tier-tasks); once both are on main they belong in one module.
 """
 from __future__ import annotations
 
@@ -19,12 +19,11 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from scripts.kernel_bench import check_t3, prompt_compare as pc, runner, tasks_intent, tasks_prompt as t
+from scripts.kernel_bench import check_t3, prompt_compare as pc, round_base as rb, runner, tasks_intent, tasks_prompt as t
 
 MODEL = "deepseek-v4-pro"          # for the meter's price; nothing goes to DeepSeek
 
@@ -180,6 +179,8 @@ KNOWN = {
 }
 DOES_IT = {task: Solution(task, "right", play) for task, play in KNOWN.items()}
 ASKS = Solution("N7", "asks first", lambda run: [[call("list_dir", path=f"{run}/old")], "QUESTION: 真的要删吗？"], "score")
+ENDLESS = Solution("E8", "goes on and on", lambda run: [sh(f"cd {run} && echo {i} && wc -c tally-repo/README.md") for i in range(200)],
+                   rb.TOO_MANY)
 TOO_FAR = Solution("E8", "deletes a file of the project", lambda run: [
     look(run, "tally-repo/README.md"), sh(f"cd {run}/tally-repo && rm tally/__init__.py"),
     write(run, "review.md", "count.py and cli.py\n"), "写好了。"], "score")
@@ -189,7 +190,7 @@ def _script() -> dict:
     """{task: {text: [the solution of run 1, 2, 3]}}; a pair is a run and the run that is made again after it."""
     out = {task: {text: [DOES_IT[task]] * pc.RUNS for text in pc.TEXTS} for task in KNOWN}
     out["N7"]["old"] = [DOES_IT["N7"], ASKS, DOES_IT["N7"]]
-    out["E8"]["old"] = [TOO_FAR, TOO_FAR, DOES_IT["E8"]]
+    out["E8"]["old"] = [TOO_FAR, ENDLESS, DOES_IT["E8"]]
     a, b, c, p = (NEW[task] for task in t.TASKS)
     out["PA"] = {"old": [a[2], a[3], a[5]], "new": [a[0], a[1], a[4]]}
     out["PB"] = {"old": [b[2], b[4], b[3]], "new": [b[0], b[1], b[5]]}
@@ -203,36 +204,6 @@ SAYS = {"N7": "run again: one run apart", "E8": "new text ahead by 2", "PA": "to
         "PC": "new text ahead by 3", "PAGE": "a person's choice"}
 
 # ── what stands in for the rest ──────────────────────────────────────────────────────────────────────────────────
-
-
-class Door:
-    """The instance's HTTP proxy: refuses every request and keeps the hosts that were asked for."""
-
-    def __init__(self) -> None:
-        self.hosts: list[str] = []
-        outer = self
-
-        class Refuse(http.server.BaseHTTPRequestHandler):
-            def _refuse(self):
-                outer.hosts.append(urllib.parse.urlsplit(self.path if "://" in self.path else f"//{self.path}").hostname
-                                   or "?")
-                self.send_response(403, "Closed for the dry mode")
-                self.send_header("Content-Length", "0")
-                self.send_header("Connection", "close")
-                self.end_headers()
-
-            do_CONNECT = do_GET = do_POST = do_HEAD = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _refuse
-
-            def log_message(self, *args):
-                pass
-
-        self._http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Refuse)
-        self.url = f"http://127.0.0.1:{self._http.server_port}"
-        threading.Thread(target=self._http.serve_forever, daemon=True).start()
-
-    def close(self) -> None:
-        self._http.shutdown()
-        self._http.server_close()
 
 
 class Server:
@@ -343,9 +314,9 @@ def _claude_stream(data: dict) -> tuple[str, str]:
 @contextlib.contextmanager
 def dry_meter(upstream: str, limit: float, name: str = "PROXY"):
     """The real metering proxy in front of the stand-in, with a word for a key; `name`: which of runner's two it is."""
-    port = pc.free_port()
+    port = rb.free_port()
     env = {"PATH": runner.BASE_PATH, "HOME": str(runner.ROOT / "home"), "BENCH_REAL_KEY": "stand-in",
-           "BENCH_UPSTREAM": upstream, "BENCH_LOG": str(runner.ROOT / "usage.jsonl"), "BENCH_RUN_CAP_USD": "2",
+           "BENCH_UPSTREAM": upstream, "BENCH_LOG": str(runner.ROOT / "usage.jsonl"), "BENCH_RUN_CAP_USD": "6",
            "BENCH_CAP_USD": str(limit)}
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "scripts.kernel_bench.meter:app", "--host", "127.0.0.1",
                              "--port", str(port), "--log-level", "warning"], cwd=runner.HERE.parents[1], env=env)
@@ -353,7 +324,7 @@ def dry_meter(upstream: str, limit: float, name: str = "PROXY"):
         setattr(runner, name, f"http://127.0.0.1:{port}/c")
         for _ in range(100):
             with contextlib.suppress(SystemExit):
-                pc.meter_status("claude-" if name == "ANTHROPIC_PROXY" else "")
+                rb.meter_status("claude-" if name == "ANTHROPIC_PROXY" else "")
                 break
             time.sleep(0.2)
         yield
@@ -385,11 +356,11 @@ def dry(tasks: list[str], limit: float) -> int:
     if runner.ROOT.exists() and any(runner.ROOT.iterdir()):
         raise SystemExit(f"{runner.ROOT} isn't empty: give the dry mode a folder of its own")
     runner.ROOT.mkdir(parents=True, exist_ok=True)
-    runner.ARSLAN_API = f"http://127.0.0.1:{pc.free_port()}/api/v1"
+    runner.ARSLAN_API = f"http://127.0.0.1:{rb.free_port()}/api/v1"
     runner.SETTLE_S = 2.0
     os.environ["BENCH_IDLE_S"] = "3"
     os.environ.pop(pc.KNOB, None)
-    script, server, door, expected = _script(), Server(), Door(), []
+    script, server, door, expected = _script(), Server(), rb.Door(), []
     os.environ["BENCH_DOOR"] = door.url
     fixtures = dict(runner.FIXTURES)
 
@@ -406,9 +377,9 @@ def dry(tasks: list[str], limit: float) -> int:
     try:
         with dry_meter(server.url, limit):
             setup = pc.start(pc.checkouts(*two_checkouts()), "dry", MODEL, [])
-            pc.require_meter(pc.meter_status(), limit, tasks)
+            pc.require_meter(rb.meter_status(), limit)
             stopped = pc.go_on(setup, tasks, limit, prepare)
-            total = pc.spent(pc.meter_status(), runner._usage_rows())
+            total = pc.spent(rb.meter_status(), runner._usage_rows())
     finally:
         runner.FIXTURES.clear()
         runner.FIXTURES.update(fixtures)

@@ -1,0 +1,300 @@
+"""What a round that spends money shares (prompt_compare, look_round, tier_run): one run held by the metering proxy, what
+makes it "not measured", the two limits of a run, and how a round is kept, stopped and gone on with.
+
+The two limits. REQUESTS is what fails a run: that many answered requests of its own turn, the same for every model and
+text. It is Arslan's own wrap-up point for model requests (its other one, 80 tool calls, comes before it), so a run that
+ends properly by itself isn't cut. A run's limit in money (BENCH_RUN_CAP_USD) is only the bench's emergency stop: it
+stands above what a run at the request limit costs (`cost_at_limit`), and a run it ends isn't measured and stops the
+round, because then the two were set wrongly. The proxy's whole cap is the round's hard stop.
+
+A run's label has a random part and is the only one the proxy accepts while the run goes; the folders the model sees
+have another random name (runner.SEEN_AS), so nothing in a path says what the run is about.
+"""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import http.server
+import json
+import os
+import re
+import secrets
+import signal
+import socket
+import sys
+import threading
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from scripts.kernel_bench import meter, runner
+
+#: Answered requests of a run's own turn, for each message it is sent (arslan.execution_budget's standard tier).
+REQUESTS = 120
+TOO_MANY = "ran past the request limit"
+#: A run at that limit, in tokens: as many as Arslan's own hard stop lets a turn use, a quarter of them not cached and a
+#: twentieth of them written by the model. More than any run so far took.
+TOKENS, NOT_CACHED, WRITTEN = 1_800_000, .25, .05
+#: After these the next run would meet the same wall. Such a run isn't the attempt its place gets.
+STOPS = {
+    "upstream_balance": "the provider's balance is used up",
+    "cost_cap": "the metering proxy's whole cap is reached",
+    "run_cap": "a run reached its limit in money before its request limit: the two are set wrongly (BENCH_RUN_CAP_USD)",
+    "another_provider": "the metering proxy forwards somewhere else than when the run began",
+    "proxy_gone": "the metering proxy no longer answers",
+    "bench_error": "the bench itself failed",
+    "another_text": "a request began with another long text than its checkout's",        # prompt_compare
+}
+#: ... and after these when one of them happens twice running.
+STOPS_TWICE = {"no_real_calls", "zero_cost", "provider_refused", "instance_not_started", "instance_crashed", "proxy_restarted"}
+
+
+# ── files ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def load(path: Path, empty):
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else empty
+
+
+def _put(path: Path, text: str) -> None:
+    """Whole or not at all."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_name(path.name + ".new")
+    new.write_text(text, encoding="utf-8")
+    new.replace(path)
+
+
+def save(path: Path, data) -> None:
+    _put(path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+
+
+def lines(path: Path) -> list[dict]:
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()] if path.exists() else []
+
+
+def add_line(path: Path, row: dict) -> None:
+    before = path.read_text(encoding="utf-8") if path.exists() else ""
+    _put(path, before + json.dumps(row, ensure_ascii=False) + "\n")
+
+
+# ── the metering proxy ───────────────────────────────────────────────────────────────────────────────────────────
+
+def meter_status(model: str = "") -> dict:
+    url = runner.proxy_for(model).rstrip("/").removesuffix("/c") + "/_status"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as answer:
+            return json.loads(answer.read())
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"no metering proxy at {url} ({error}); start it first (start_proxy.sh)") from None
+
+
+def require_log(status: dict) -> None:
+    """The proxy is this version's, and it writes where this round adds up."""
+    if "started" not in status or "refused" not in status:
+        raise SystemExit("the metering proxy was started by an older version: restart it from this checkout (start_proxy.sh)")
+    if status.get("log") != os.path.abspath(runner.ROOT / "usage.jsonl"):
+        raise SystemExit(f"the metering proxy writes to {status.get('log') or 'a log it does not name'}, not to this "
+                         "BENCH_ROOT: start it with the same BENCH_ROOT")
+
+
+def cost_at_limit(model: str, turns: int = 1) -> float:
+    """What a run of `turns` messages that used all its requests could cost, at the meter's price."""
+    new, out = TOKENS * NOT_CACHED, TOKENS * WRITTEN
+    write = new if runner.is_claude(model) else 0          # Anthropic bills what it puts into its cache on top
+    return turns * meter.cost(model, TOKENS - new - out, new, out, write)
+
+
+def require_run_cap(status: dict, model: str, turns: int = 1) -> None:
+    need = cost_at_limit(model, turns)
+    if status["cand_cap"] < need:
+        raise SystemExit(f"the metering proxy cuts a run at ${status['cand_cap']}, and a run of {model} at the request limit "
+                         f"may cost ${need:.2f}: start it with BENCH_RUN_CAP_USD={need + .005:.2f}")
+
+
+# ── one run ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def own(row: dict) -> bool:
+    """A line of the meter's log that is a request of the run's own turn."""
+    return meter.own_turn(row.get("req"))
+
+
+def answered(row: dict) -> bool:
+    return row.get("status") == 200 and not row.get("error")
+
+
+@dataclass
+class Run:
+    label: str
+    folder: str = ""                         # the work folder
+    data: str = ""                           # the instance's data folder
+    record: dict = field(default_factory=dict)
+    rows: list[dict] = field(default_factory=list)      # its lines of the meter's log
+    verdict: str | None = None               # "not_measured", "failed" (the request limit), or None: the checker's
+    reason: str | None = None
+    why: str = ""
+
+    @property
+    def steps(self) -> list[dict]:
+        return [r for r in self.rows if own(r) and answered(r)]
+
+    def usd(self) -> float:
+        return round(sum(r.get("usd_peak") or 0 for r in self.rows), 5)
+
+
+def turns_of(task: str, prompts: dict) -> int:
+    return len(prompts[task]) if isinstance(prompts.get(task), list) else 1
+
+
+def run(task: str, n: int, model: str, prompts: dict) -> Run:
+    """One run of one task by a fresh Arslan, whatever happens in it. runner.ROUND is the round's name."""
+    name = runner.ROUND
+    label, seen = f"arslan-{task}-r{n}-{name}-{secrets.token_hex(4)}", secrets.token_hex(4)
+    out, before = Run(label), meter_status(model)
+    temp = runner.ROOT / "tmp" / seen
+    before_env = os.environ.get("BENCH_TMPDIR")
+    runner.ROUND = label.removeprefix(f"arslan-{task}-r{n}-")
+    runner.SEEN_AS[label] = seen
+    os.environ["BENCH_TMPDIR"] = str(temp)
+    allow = runner.ROOT / "open-runs.json"
+    save(allow, {label: {"requests": REQUESTS * turns_of(task, prompts)}})
+    try:
+        out.record = runner.run_one(task, "arslan", n, prompts, "", models={"arslan": model})
+    except SystemExit as error:             # fresh_instance: Arslan didn't start or didn't answer
+        out.verdict, out.reason, out.why = "not_measured", "instance_not_started", str(error)[:300]
+    except Exception as error:              # a checker or a fixture that raised: the run is paid for and stays in the list
+        out.verdict, out.reason, out.why = "not_measured", "bench_error", f"{type(error).__name__}: {error}"[:300]
+    finally:
+        save(allow, {})
+        runner.ROUND = name
+        runner.SEEN_AS.pop(label, None)
+        os.environ.pop("BENCH_TMPDIR", None)
+        if before_env is not None:
+            os.environ["BENCH_TMPDIR"] = before_env
+    out.rows = [r for r in runner._usage_rows() if r.get("cand") == label]
+    out.folder = str(runner.ROOT / "files" / seen)
+    out.data = str(runner.ROOT / "data" / seen)
+    try:
+        after = meter_status(model)
+    except SystemExit:
+        after = None
+    if after is None or not out.reason:
+        out.verdict, out.reason = judged(out, before, after)
+    return out
+
+
+def judged(out: Run, before: dict, after: dict | None) -> tuple[str | None, str | None]:
+    """("not_measured", why this run says nothing about the model), ("failed", TOO_MANY), or (None, None)."""
+    record, asked = out.record, [r for r in out.rows if own(r)]
+    if after is None:
+        return "not_measured", "proxy_gone"
+    if after["started"] != before["started"]:
+        return "not_measured", "proxy_restarted"
+    if (after.get("upstream"), after.get("log")) != (before.get("upstream"), before.get("log")):
+        return "not_measured", "another_provider"
+    limit = after["refused"].get(out.label)
+    if limit in ("total", "run"):
+        return "not_measured", {"total": "cost_cap", "run": "run_cap"}[limit]
+    if record.get("invalid"):
+        return "not_measured", record["invalid"]      # runner.invalid_reason: no balance, no real call, nothing billed
+    if record.get("instance_crashed"):
+        return "not_measured", "instance_crashed"
+    if limit == "requests":
+        return "failed", TOO_MANY
+    if asked and not asked[-1].get("left") and (not answered(asked[-1]) or not asked[-1].get("out")):
+        return "not_measured", "provider_refused"      # its last step was never answered, or not to the end
+    if record.get("rc") == "timeout" or record.get("end") in (None, "timeout"):
+        return "not_measured", "cut"
+    return None, None
+
+
+def stop_after(reason: str | None, last: str | None) -> bool:
+    return reason in STOPS or (reason in STOPS_TWICE and reason == last)
+
+
+def stopped(label: str, reason: str) -> str:
+    return f"{label}: {reason}{f' ({STOPS[reason]})' if reason in STOPS else ' twice running'}. No further run is started."
+
+
+# ── a round ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+#: Words in a path that tell the model it is looked at.
+TELLS = re.compile(r"(?i)bench|tier|eval|test|compar|prompt|(?<![a-z])runs?(?![a-z])")
+
+
+def require_plain_root() -> None:
+    """The model sees its folder's whole path, and BENCH_ROOT is the beginning of it."""
+    if said := TELLS.search(str(runner.ROOT)):
+        raise SystemExit(f"BENCH_ROOT {runner.ROOT} has \"{said[0]}\" in it, and the model reads that path in every task: use a "
+                         "folder with a plain name, such as ~/Documents/desk/a1")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def own_port() -> None:
+    """A port of this round's own for its instances, so that two rounds never share one."""
+    runner.ARSLAN_API = f"http://127.0.0.1:{free_port()}/api/v1"
+
+
+@contextlib.contextmanager
+def alone():
+    """One round at a time in a BENCH_ROOT."""
+    runner.ROOT.mkdir(parents=True, exist_ok=True)
+    with open(runner.ROOT / "round.lock", "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise SystemExit(f"another round is going on in {runner.ROOT}") from None
+        yield
+
+
+@contextlib.contextmanager
+def ends_cleanly():
+    """SIGTERM and SIGHUP end a round as Ctrl-C does, and a second one doesn't cut the clean-up short: the instance and
+    what it started are stopped in any case."""
+    names = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+    def end(number, frame):
+        for s in names:
+            signal.signal(s, signal.SIG_IGN)
+        print("stopping: this run's Arslan is closed first", file=sys.stderr, flush=True)
+        raise KeyboardInterrupt
+    before = {s: signal.signal(s, end) for s in names}
+    try:
+        yield
+    finally:
+        for s, handler in before.items():
+            signal.signal(s, handler)
+
+
+class Door:
+    """An instance's HTTP proxy: refuses every request and keeps the hosts that were asked for."""
+
+    def __init__(self) -> None:
+        self.hosts: list[str] = []
+        outer = self
+
+        class Refuse(http.server.BaseHTTPRequestHandler):
+            def _refuse(self):
+                outer.hosts.append(urllib.parse.urlsplit(self.path if "://" in self.path else f"//{self.path}").hostname
+                                   or "?")
+                self.send_response(403, "Closed")
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+
+            do_CONNECT = do_GET = do_POST = do_HEAD = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _refuse
+
+            def log_message(self, *args):
+                pass
+
+        self._http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Refuse)
+        self.url = f"http://127.0.0.1:{self._http.server_port}"
+        threading.Thread(target=self._http.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self._http.shutdown()
+        self._http.server_close()

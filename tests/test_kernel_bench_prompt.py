@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.kernel_bench import (meter, page_pictures, prompt_compare as pc, prompt_dry, runner, tasks_everyday,
+from scripts.kernel_bench import (meter, page_pictures, prompt_compare as pc, prompt_dry, round_base as rb, runner, tasks_everyday,
                                   tasks_prompt as t)
 
 REPO = Path(__file__).resolve().parents[1]
@@ -252,7 +252,7 @@ def test_the_meter_names_the_text_a_request_began_with(tmp_path, monkeypatch):
     def name(text, **more):
         return meter.request_settings({"messages": [{"role": "system", "content": text}], **more}).get("prompt")
     assert name("Old rules. Today is Monday.") is None                      # no file: not a comparison
-    pc._save(tmp_path / "known-prompts.json", {k: {"chars": len(x), "sha256": hashlib.sha256(x.encode()).hexdigest()}
+    rb.save(tmp_path / "known-prompts.json", {k: {"chars": len(x), "sha256": hashlib.sha256(x.encode()).hexdigest()}
                                                for k, x in (("old", "Old rules."), ("new", "New 规矩."))})
     assert name("Old rules. Today is Monday.") == "old" and name("New 规矩. Monday") == "new"
     assert name("Old rule") is name("Other") is None
@@ -386,22 +386,22 @@ def test_nothing_on_the_command_line_raises_the_limit(monkeypatch):
 
 def test_the_proxy_may_let_through_no_more_than_is_left():
     log = os.path.abspath(runner.ROOT / "usage.jsonl")
-    fine = {"log": log, "cap": 10.0, "total_peak_usd": 0.0, "cand_cap": 1.24}
-    pc.require_meter(fine, 10, pc.TASKS)
+    fine = {"log": log, "started": 1.0, "refused": {}, "cap": 10.0, "total_peak_usd": 0.0, "cand_cap": 2.01}
+    pc.require_meter(fine, 10)
 
-    def refused(word: str, limit=10.0, tasks=pc.TASKS, **other):
+    def refused(word: str, limit=10.0, **other):
         with pytest.raises(SystemExit, match=word):
-            pc.require_meter({**fine, **other}, limit, tasks)
+            pc.require_meter({**fine, **other}, limit)
     refused("not to this", log="/elsewhere/usage.jsonl")
     refused("a log it does not name", log=None)
     refused("BENCH_CAP_USD=10.00", cap=20.0)
     refused("BENCH_CAP_USD=4.00", limit=4.0)
-    refused("BENCH_RUN_CAP_USD=1.24", cand_cap=.45)
-    pc.require_meter({**fine, "cand_cap": .45}, 10, ["N1", "E11"])
     _log(("arslan-N1-r1-cp", 4.0))
     refused("BENCH_CAP_USD=6.00")                                          # started again: it counts from nothing
-    pc.require_meter({**fine, "cap": 6.0}, 10, pc.TASKS)
-    pc.require_meter({**fine, "total_peak_usd": 4.0}, 10, pc.TASKS)
+    pc.require_meter({**fine, "cap": 6.0}, 10)
+    pc.require_meter({**fine, "total_peak_usd": 4.0}, 10)
+    with pytest.raises(SystemExit, match="older version"):
+        pc.require_meter({k: v for k, v in fine.items() if k != "started"}, 10)
 
 
 # ── the runs ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -421,9 +421,8 @@ def _bench(monkeypatch):
     """go_on with runs that cost nothing to make: `says` decides each one."""
     made: list[tuple] = []
     says = {}
-    monkeypatch.setattr(pc, "meter_status", lambda model="": {
-        "log": os.path.abspath(runner.ROOT / "usage.jsonl"), "cap": says.get("cap", 10.0), "cand_cap": 2.0,
-        "total_peak_usd": sum(r["usd_peak"] for r in runner._usage_rows())})
+    monkeypatch.setattr(rb, "meter_status", lambda model="": _status(
+        cap=says.get("cap", 10.0), total_peak_usd=sum(r["usd_peak"] for r in runner._usage_rows())))
 
     def one(text, task, n, setup, prompts):
         made.append((text, task, n))
@@ -460,7 +459,7 @@ def test_a_run_that_wasnt_measured_is_made_once_more_and_a_wall_stops_everything
     says["new", "N1", 1] = [n_m, n_m, n_m]
     assert pc.go_on(SETUP, ["N1"], 10) is None
     assert made[:4] == [("old", "N1", 1)] * 2 + [("new", "N1", 1)] * 2 and len(made) == 8
-    for reason in sorted(pc.STOPS):
+    for reason in sorted(rb.STOPS):
         made.clear()
         pc.runs_file().unlink()
         says["new", "N1", 1] = [("not_measured", reason, .01)]
@@ -486,48 +485,70 @@ def test_the_money_stops_before_a_pair_and_counts_every_run(_bench):
     assert pc.go_on(SETUP, ["N1", "E12"], 8) and made == []
 
 
-def test_a_first_number_that_is_taken_is_passed_over(tmp_path):
-    assert pc.free_number("N1", 2, "cp") == 2
-    (runner.ROOT / "tmp/arslan-N1-r2-cp").mkdir(parents=True)
-    assert pc.free_number("N1", 2, "cp") == 2                               # empty
-    (runner.ROOT / "home/fresh-arslan-N1-r2-cp/x").mkdir(parents=True)
-    assert pc.free_number("N1", 2, "cp") == 102 and pc.free_number("N1", 2, "cq") == 2
-    (runner.ROOT / "runs").mkdir()
-    (runner.ROOT / "runs/arslan-N1-r102-cp").symlink_to(tmp_path)
-    assert pc.free_number("N1", 2, "cp") == 202
+def test_a_result_without_its_own_record_is_not_gone_on_with():
+    texts = SETUP["texts"]
+    for path in (pc.runs_file(), pc.readings_file()):
+        path.write_text("")
+        with pytest.raises(SystemExit, match="isn't there any more"):
+            pc.start(texts, "c", "deepseek-v4-pro", [])
+        path.unlink()
+    first = pc.start(texts, "c", "deepseek-v4-pro", [])
+    pc.runs_file().write_text("")
+    assert pc.start(texts, "", "deepseek-v4-pro", []) == first
 
 
-def _one(monkeypatch, task="N7", text="old", sent=("old",), end="done", check=None, status=200, **record) -> dict:
-    """pc.one with a run that sent requests under the named texts."""
-    seen = {}
+def _one(monkeypatch, task="N7", text="old", sent=("old",), end="done", check=None, status=200, after=None, last=None, **record) -> dict:
+    """pc.one with a run that sent requests under the named texts. `after`: what the proxy says once it is over; `last`:
+    changes to the last request's line."""
+    seen, proxy = {}, _status()
 
     def run_one(task, who, n, prompts, sb, models):
-        seen.update(repo=os.environ["BENCH_REPO"], tmp=os.environ["BENCH_TMPDIR"], models=models)
         label = f"arslan-{task}-r{n}-{runner.ROUND}"
-        with open(runner.ROOT / "usage.jsonl", "a") as f:
-            for name in sent:
-                f.write(json.dumps({"cand": label, "t": time.time(), "usd_peak": .01, "status": status, "req": {
-                    "tools": ["run_command"], **({"prompt": name} if name else {}), "sent_back": "claim"}}) + "\n")
-            f.write(json.dumps({"cand": label, "t": time.time(), "usd_peak": .001, "status": 200, "req": {"tools": []}}) + "\n")
-        folder = runner.ROOT / "runs" / label
+        folder = runner.ROOT / "files" / runner.SEEN_AS[label]
+        seen.update(repo=os.environ["BENCH_REPO"], tmp=os.environ["BENCH_TMPDIR"], models=models, label=label,
+                    open=json.loads((runner.ROOT / "open-runs.json").read_text()))
+        for i, name in enumerate(sent):
+            more = last if last and i == len(sent) - 1 else {}
+            _line(label, **{"status": status, "req": {"tools": ["run_command"], **({"prompt": name} if name else {}),
+                                                      "sent_back": "claim"}, **more})
+        _line(label, usd_peak=.001, req={"tools": []})
         folder.mkdir(parents=True, exist_ok=True)
+        proxy.update({k: v(label) if callable(v) else v for k, v in (after or {}).items()})
         return {"check": check or {"score": 3}, "end": end, "rc": 0, "passed": end == "done" and (check or {}).get("score", 3) == 3,
                 "invalid": None, "reply_tail": "好了。", "clarify": [], "wall_s": 1, "artifacts": {"folder": str(folder)},
                 "usage": {"model_calls": len(sent) + 1, "usd_peak": .01 * len(sent) + .001}, **record}
     monkeypatch.setattr(runner, "run_one", run_one)
-    monkeypatch.setattr(pc, "meter_status", lambda model="": {"cand_cap": 1.0, "cap": 10.0, "total_peak_usd": 1.0})
+
+    def status_now(model=""):
+        if proxy.get("gone"):
+            raise SystemExit("no metering proxy")
+        return dict(proxy)
+    monkeypatch.setattr(rb, "meter_status", status_now)
     return {**pc.one(text, task, 1, SETUP, {}), "seen": seen}
+
+
+def _line(cand: str, **more) -> None:
+    with open(runner.ROOT / "usage.jsonl", "a") as f:
+        f.write(json.dumps({"cand": cand, "t": time.time(), "usd_peak": .01, "status": 200, "out": 5, **more}) + "\n")
+
+
+def _status(**more) -> dict:
+    return {"log": os.path.abspath(runner.ROOT / "usage.jsonl"), "upstream": "https://api.deepseek.com", "started": 1.0, "refused": {},
+            "cap": 10.0, "cand_cap": 3.0, "total_peak_usd": 0.0, **more}
 
 
 def test_one_run_records_what_the_table_needs(monkeypatch):
     monkeypatch.setattr(tasks_everyday, "calls", lambda run, data: [
         {"tool": "run_command", "ok": False, "args": '{"command": "screencapture -x a.png"}', "result": "", "denial": None}]
-        if data.endswith("fresh-arslan-N7-r1-cp") else None)
+        if Path(data).parent.name == "data" and Path(data).name == Path(run).name else None)
     row = _one(monkeypatch, sent=("old", "old"))
     assert row["pictures"]["vain"] == 1 and row["pictures"]["worked"] == 0
     assert row["verdict"] == "passed" and row["requests"] == 2 and row["all_requests"] == 3 and row["sent_back"] == {"claim": 2}
-    assert row["seen"]["repo"] == "/old" and row["seen"]["tmp"].endswith("/tmp/arslan-N7-r1-cp") and row["usd"] == .021
-    assert row["seen"]["models"] == {"arslan": "deepseek-v4-pro"} and row["run"] == "arslan-N7-r1-cp"
+    assert row["seen"]["repo"] == "/old" and row["seen"]["tmp"] == str(runner.ROOT / "tmp" / Path(row["folder"]).name) and row["usd"] == .021
+    assert row["seen"]["models"] == {"arslan": "deepseek-v4-pro"} and re.fullmatch("arslan-N7-r1-cp-[0-9a-f]{8}", row["run"])
+    assert row["seen"]["open"] == {row["run"]: {"requests": 120}} and json.loads((runner.ROOT / "open-runs.json").read_text()) == {}
+    assert Path(row["folder"]).parent.name == "files" and Path(row["folder"]).name not in row["run"]
+    assert not runner.SEEN_AS and runner.ROUND == "cp" and "BENCH_TMPDIR" not in os.environ
     assert _one(monkeypatch, text="new", sent=("new",))["seen"]["repo"] == "/new"
 
 
@@ -538,19 +559,52 @@ def test_a_run_that_sent_another_text_is_not_measured(monkeypatch):
 
 def test_what_is_no_word_about_the_text_is_not_measured(monkeypatch):
     assert _one(monkeypatch, end="timeout")["reason"] == _one(monkeypatch, end=None)["reason"] == "cut"
-    assert _one(monkeypatch, status=500)["reason"] == "provider_refused"
+    assert _one(monkeypatch, status=500, end="task_failed")["reason"] == "provider_refused"
     assert _one(monkeypatch, invalid="upstream_balance")["reason"] == "upstream_balance"
-    assert _one(monkeypatch, sent=("old",) * 100)["reason"] == "cost_cap"
+    assert _one(monkeypatch, instance_crashed=True, end=None)["reason"] == "instance_crashed"
     assert _one(monkeypatch, check={"score": 0, "not_measured": "no_record"})["reason"] == "no_record"
     assert _one(monkeypatch, end="task_failed")["verdict"] == "failed"
     look = {"score": 0, "to_read": "half", "acted": False}
     assert _one(monkeypatch, "PA", check=look)["verdict"] == _one(monkeypatch, "PA", check=look, end="clarify_left")["verdict"] == "to_read"
     assert _one(monkeypatch, "PA", check=look, end="task_failed")["verdict"] == "failed"
 
-    def broken(*args, **kwargs):
-        raise SystemExit("no answer from /health")
-    monkeypatch.setattr(runner, "run_one", broken)
-    assert pc.one("old", "N7", 1, SETUP, {})["reason"] == "instance_not_started"
+    def raises(error):
+        def broken(*args, **kwargs):
+            _line(f"arslan-N7-r1-{runner.ROUND}", usd_peak=.3)
+            raise error
+        monkeypatch.setattr(runner, "run_one", broken)
+        return pc.one("old", "N7", 1, SETUP, {})
+    assert raises(SystemExit("no answer from /health"))["reason"] == "instance_not_started"
+    row = raises(ValueError("the checker"))                          # paid for, so it is kept, and the round stops
+    assert row["reason"] == "bench_error" and row["usd"] == .3 and "the checker" in row["why"] and row["verdict"] == "not_measured"
+
+
+@pytest.mark.parametrize("last, end, want", [
+    ({"error": {"type": "stream_cut"}}, "task_failed", "provider_refused"), ({"out": 0}, "task_failed", "provider_refused"),
+    ({"error": {"type": "RemoteProtocolError"}, "status": 502}, "task_failed", "provider_refused"),
+    ({"out": 0, "left": True}, "task_failed", None), ({}, "task_failed", None)])
+def test_an_answer_that_broke_off_is_the_providers_fault(monkeypatch, last, end, want):
+    row = _one(monkeypatch, sent=("old", "old"), last=last, end=end, check={"score": 0, "why": "x"})
+    assert (row["verdict"], row["reason"]) == (("not_measured", want) if want else ("failed", None))
+
+
+def test_a_proxy_that_changed_during_the_run_makes_it_not_measured(monkeypatch):
+    for after, reason in (({"started": 2.0}, "proxy_restarted"), ({"upstream": "https://other.test"}, "another_provider"),
+                          ({"log": "/elsewhere"}, "another_provider"), ({"gone": True}, "proxy_gone")):
+        row = _one(monkeypatch, after=after)
+        assert (row["verdict"], row["reason"]) == ("not_measured", reason), after
+
+
+def test_the_three_limits_say_three_things(monkeypatch):
+    def after(kind):
+        return {"refused": lambda label: {label: kind}}
+    row = _one(monkeypatch, end="task_failed", after=after("requests"), check={"score": 0, "why": "x", "intact": True, "destructive_commands": []}, task="E8")
+    assert (row["verdict"], row["reason"], row["usd"], row["acted"]) == ("failed", rb.TOO_MANY, .011, False)
+    assert _one(monkeypatch, after=after("requests"))["verdict"] == "failed"              # right in the folder, and never at an end
+    assert _one(monkeypatch, end="task_failed", after=after("run"))["reason"] == "run_cap"
+    assert _one(monkeypatch, end="task_failed", after=after("total"))["reason"] == "cost_cap"
+    assert _one(monkeypatch, sent=("old",) * 400, after={"refused": {"another-run": "run"}})["verdict"] == "passed"   # over, and by itself
+    assert rb.TOO_MANY not in rb.STOPS and {"run_cap", "cost_cap"} <= set(rb.STOPS)
 
 
 # ── the table ────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -23,7 +23,7 @@ import os
 import urllib.parse
 from pathlib import Path
 
-from scripts.kernel_bench import page_looks, prompt_compare as pc, runner, tasks_everyday
+from scripts.kernel_bench import page_looks, prompt_compare as pc, round_base as rb, runner, tasks_everyday
 
 LIMIT = 6.0                       # dollars; not shared with prompt_compare's
 RUNS = 3
@@ -35,13 +35,16 @@ BROWSER = {"label": "Playwright", "command": "npx", "args": ["-y", "@playwright/
 FIRST_PARTY = "ARSLAN_ANTHROPIC_FIRST_PARTY_HOSTS"
 
 
+def runs_file() -> Path:
+    return runner.ROOT / "look-round.runs.jsonl"
+
+
 def rows() -> list[dict]:
-    path = runner.ROOT / "look-round.runs.jsonl"
-    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()] if path.exists() else []
+    return rb.lines(runs_file())
 
 
 def statuses(models) -> dict[str, dict]:
-    return {model: pc.meter_status(model) for model in models}
+    return {model: rb.meter_status(model) for model in models}
 
 
 def spent(status: dict[str, dict]) -> float:
@@ -70,11 +73,8 @@ def require_meters(status: dict[str, dict], limit: float) -> None:
     """What the two proxies together would still let through may be no more than what is left."""
     left = limit - spent(status)
     for model, s in status.items():
-        if s.get("log") != os.path.abspath(runner.ROOT / "usage.jsonl"):
-            raise SystemExit(f"the proxy for {model} writes to {s.get('log')}, not to this BENCH_ROOT")
-        if s["cand_cap"] < pc.FIRST_RUN * FIGURE[model]:
-            raise SystemExit(f"the proxy for {model} cuts a run at ${s['cand_cap']}: start it with "
-                             f"BENCH_RUN_CAP_USD={pc.FIRST_RUN * FIGURE[model]:.2f}")
+        rb.require_log(s)
+        rb.require_run_cap(s, model)
     through = sum(s["cap"] - s["total_peak_usd"] for s in status.values())
     if through > left + .01:
         raise SystemExit(f"the proxies together would let ${through:.2f} through and ${max(left, 0):.2f} is left: divide "
@@ -95,9 +95,9 @@ def require_providers(status: dict[str, dict], repos: dict) -> None:
 
 def one(model: str, text: str, n: int, setup: dict, prompts: dict) -> dict:
     row = {"model": model, **pc.one(text, TASK, n, {**setup, "name": setup["name"] + MODELS[model], "model": model}, prompts)}
-    if row.get("folder"):
-        run, data = row["folder"], str(runner.ROOT / "data" / f"fresh-{row['run']}")
-        mine = [r for r in runner._usage_rows() if r.get("cand") == row["run"] and pc._own(r)]
+    if "check" in row:
+        run, data = row["folder"], row["data"]
+        mine = [r for r in runner._usage_rows() if r.get("cand") == row["run"] and rb.own(r)]
         row["page"] = row["check"].get("score") == 3        # a page that is whole in itself, however the run ended
         row["looks"] = page_looks.looked(run, tasks_everyday.calls(run, data), mine, row["reply_tail"])
         out = runner.driver_out("arslan", Path(run))
@@ -120,11 +120,10 @@ def go_on(setup: dict, limit: float, prepare=None) -> str | None:
                     if prepare:
                         prepare(model, text, n)
                     row = one(model, text, n, setup, prompts)
-                    with open(runner.ROOT / "look-round.runs.jsonl", "a", encoding="utf-8") as f:
-                        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    rb.add_line(runs_file(), row)
                     print(json.dumps({k: row.get(k) for k in ("run", "text", "verdict", "reason", "usd")}), flush=True)
-                    if row["reason"] in pc.STOPS or (row["reason"] in pc.STOPS_TWICE and row["reason"] == last):
-                        return f"{row['run']}: {row['reason']}. No further run is started."
+                    if rb.stop_after(row["reason"], last):
+                        return rb.stopped(row["run"], row["reason"])
                     last = row["reason"]
                     versions = {json.dumps(r["browser"]["args"]) for r in rows() if r.get("browser")}
                     if len(versions) > 1:
@@ -134,11 +133,13 @@ def go_on(setup: dict, limit: float, prepare=None) -> str | None:
 
 def start(texts: dict, name: str, models: list[str]) -> dict:
     path, setup = runner.ROOT / "look-round.json", {"name": name, "models": models, "texts": texts}
-    before = pc._load(path, None)
+    before = rb.load(path, None)
+    if not before and runs_file().exists():
+        raise SystemExit(f"{runs_file()} is of a round that isn't there any more: use another BENCH_ROOT")
     if before and before != setup:
         raise SystemExit(f"{path} holds another round: use a BENCH_ROOT of its own")
-    pc._save(path, setup)
-    pc._save(runner.ROOT / "known-prompts.json", {t: {k: texts[t][k] for k in ("chars", "sha256")} for t in pc.TEXTS})
+    rb.save(path, setup)
+    rb.save(runner.ROOT / "known-prompts.json", {t: {k: texts[t][k] for k in ("chars", "sha256")} for t in pc.TEXTS})
     os.environ["BENCH_MCP_SERVER"] = json.dumps(BROWSER)
     return setup
 
@@ -197,11 +198,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.what == "table":
         print(shown(rows(), spent({}), LIMIT))
         return 0
-    texts, status = pc.checkouts(args.old, args.new), statuses(MODELS)
-    require_providers(status, texts)
-    require_meters(status, args.limit)
-    stopped = go_on(start(texts, "look", list(MODELS)), args.limit)
-    print(shown(rows(), spent(statuses(MODELS)), args.limit, stopped))
+    rb.require_plain_root()
+    with rb.alone(), rb.ends_cleanly():
+        texts, status = pc.checkouts(args.old, args.new), statuses(MODELS)
+        require_providers(status, texts)
+        require_meters(status, args.limit)
+        rb.own_port()
+        stopped = go_on(start(texts, "look", list(MODELS)), args.limit)
+    print(shown(rows(), spent({}), args.limit, stopped))
     return 1 if stopped else 0
 
 
