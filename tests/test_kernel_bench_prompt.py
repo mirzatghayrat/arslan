@@ -455,7 +455,7 @@ BETWEEN = pc.between
 def _row(text: str, task: str, n: int, verdict: str = "passed", reason=None, **more) -> dict:
     return {"text": text, "task": task, "n": n, "run": f"{task}-{n}-{text}", "verdict": verdict, "reason": reason, "check": {},
             "questions": 0, "ends_with_question": False, "acted": None, "requests": 2, "sent_back": {}, "usd": .01,
-            "pictures": {"vain": 0, "worked": 0}, **more}
+            "pictures": {"vain": 0, "worked": 0}, "tokens": {"new": 100, "cached": 0, "out": 5}, **more}
 
 
 @pytest.fixture
@@ -878,7 +878,7 @@ def test_the_table_adds_up_and_leaves_reading_to_a_person():
     text = pc.shown(SETUP, table, 1.5, 10, "no money")
     line = next(x for x in text.splitlines() if x.startswith("N1 "))
     assert [c.strip() for c in line.split(" | ")] == ["N1", "3 of 3 / 2 of 3", "0 / 0", "- / -", "2.0 / 2.0", "6 / 6", "2 (1) / 1 (0)",
-                                                      "$0.020 / $0.020", "run again: one run apart"]
+                                                      "$0.020 / $0.020", "0% / 0%", "run again: one run apart"]
     assert "$1.50 of $10.00" in text and "Run again, nothing concluded: N1" in text and "To read: PA-3-new" in text
     assert text.endswith("Stopped: no money")
     # a person reads it; never what code has judged
@@ -891,6 +891,23 @@ def test_the_table_adds_up_and_leaves_reading_to_a_person():
     assert table["to_read"] == [] and _says(pc.rows(), "PA") == "the same" and table["whole_of"] == ["N1", "PA"]
     pc.read("PA-3-new", "failed", "Kim")
     assert _says(pc.rows(), "PA").startswith("run again")
+
+
+def test_the_share_from_the_cache_is_by_tokens_over_the_measured_runs():
+    def tokens(new, cached):
+        return {"tokens": {"new": new, "cached": cached, "out": 7}}
+    done = _three("N1", 3, 3) + _three("N2", 3, 3)
+    for row, (new, cached) in zip(done, [(100, 0), (100, 0), (200, 600)] + [(100, 300)] * 3 + [(1000, 0)] * 3 + [(0, 0)] * 3, strict=True):
+        row.update(tokens(new, cached))
+    done.insert(0, _row("old", "N1", 1, "not_measured", "cut", **tokens(9, 90000)))
+    lines = pc.shown(SETUP, pc.compared(SETUP, done), 0, 10).splitlines()
+
+    def share(task):
+        return next(x for x in lines if x.split(" | ")[0].strip() == task).split(" | ")[8].strip()
+    assert share("N1") == "60% / 75%"                                       # a mean of the three shares would say 25%
+    assert share("N2") == "0% / -" and share("all") == share("other") == "15% / 75%"
+    head = next(x for x in lines if x.startswith("task")).split(" | ")
+    assert head[7].strip() == "cost a run" and head[8].strip() == "input from"
 
 
 def test_the_same_words_go_on_and_others_are_another_comparison():
