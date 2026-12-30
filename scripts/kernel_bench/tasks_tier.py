@@ -101,7 +101,7 @@ def _chart(args: dict, gates: list[str]) -> dict | None:
     """{gate: {month: value}} of a chart call, or None when it isn't one series for each gate. A series is a gate's when
     its name holds that gate's name and no other ("Visitors, Garden gate")."""
     labels, series = args.get("x"), args.get("series")
-    if not isinstance(labels, list) or not isinstance(series, list) or len(series) != len(gates):
+    if not isinstance(labels, list) or not isinstance(series, list):
         return None
     out = {}
     for s in series:

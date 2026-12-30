@@ -141,6 +141,7 @@ def test_t1_reads_the_last_chart_and_its_kind(tmp_path):
     assert named("Visitors, MILL GATE", "garden gate (visitors)") == 3
     assert named("Mill gate", "Mill gate") == named("Mill gate", "Both") == named("Mill gate", "Mill gate, Garden gate") == 0
     assert score({**right, "series": [*right["series"], {"name": "Total", "values": [1, 2, 3, 4]}]}) == 0
+    assert score({**right, "series": [{**right["series"][0], "values": [1, 2, 3, 4]}, *right["series"]]}) == 0      # one twice
     # numbers as text: right only in a chart that Arslan drew (today it refuses them)
     text = {**right, "series": [{**s, "values": [str(v) for v in s["values"]]} for s in right["series"]]}
     assert score(text) == 3 and t.check("TIER1", run, "", fixture, [_step("render_chart", False, **text)])["score"] == 0
@@ -410,7 +411,7 @@ def test_a_persons_reading_is_kept_beside_the_result_and_counts(tmp_path, capsys
     path = _round(tmp_path)
     before = json.loads(path.read_text())
     assert before["to_read"] == ["TIER3-2"] and not before["complete"] and before["passed"] == 15
-    assert before["tasks"]["TIER3"]["to_read"] == 1 and before["barring_passed"] == 3
+    assert before["tasks"]["TIER3"]["to_read"] == 1 and before["not_measured"] == 0 and before["barring_passed"] == 3
     other = {"passed": "failed", "failed": "passed"}[said]
     assert tier_run.main(["read", str(path), "TIER3-2", other, "--who", "First Reader"]) == 0
     assert tier_run.main(["read", str(path), "TIER3-2", said, "--who", " Second Reader "]) == 0      # the last one counts

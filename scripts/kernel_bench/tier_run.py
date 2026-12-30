@@ -161,9 +161,9 @@ def summary(rows: list[dict], *, model: str, runs: int, tasks: list[str], about:
     per_task = {}
     for task in tasks:
         mine = [r for r in rows if r["task"] == task]
-        last = [r for r in mine if not r.get("made_again_as")]
-        count = {v: sum(1 for r in last if counts(r) == v) for v in VERDICTS}
-        count["not_measured"] += runs - len(last)            # runs left out after a stop
+        count = {v: sum(1 for r in mine if counts(r) == v) for v in VERDICTS}
+        # What has no other answer, of the runs asked for: a run made again is one of them, and so is one left out.
+        count["not_measured"] = runs - count["passed"] - count["failed"] - count["to_read"]
         per_task[task] = {**count, "runs": mine}
     total = {v: sum(t[v] for t in per_task.values()) for v in VERDICTS}
     barring = [t for t in tasks if t in tasks_tier.BARRING]
