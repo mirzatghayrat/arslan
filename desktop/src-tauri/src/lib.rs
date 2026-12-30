@@ -46,6 +46,7 @@ mod recovery_shutdown;
 #[cfg(target_os = "macos")]
 #[allow(dead_code)]
 mod recovery_trial;
+mod speech_server;
 mod voice;
 use std::sync::Mutex;
 
@@ -273,6 +274,13 @@ fn start_sidecar(app: &tauri::AppHandle) -> Result<(u16, NormalChild), StartupFa
         child.stdin.is_some(),
         "stdin pipe is the sidecar's lifeline"
     );
+    // A speech server of the owner's own, if he said yes to one. The line waits in the pipe until the backend reads it. If it
+    // cannot be written the backend has none, and a call speaks with another voice.
+    if let (Some(folder), Some(pipe)) = (data_folder(), child.stdin.as_mut()) {
+        if speech_server::at_start(&folder, pipe).is_err() {
+            eprintln!("voice: the backend was not told of the speech server");
+        }
+    }
 
     let stdout = child
         .stdout
@@ -397,8 +405,7 @@ fn wait_for_health(port: u16) -> Result<(), String> {
 /// alphabet `secrets.token_urlsafe` produces rather than escaped: a value that
 /// is not [A-Za-z0-9_-] is not our token, and refusing it beats quoting it.
 fn read_api_token() -> Option<String> {
-    let home = std::env::var_os("HOME")?;
-    let path = std::path::Path::new(&home).join("Library/Application Support/Arslan/api_token");
+    let path = data_folder()?.join("api_token");
     let token = std::fs::read_to_string(path).ok()?.trim().to_string();
     if !token.is_empty()
         && token
@@ -409,6 +416,12 @@ fn read_api_token() -> Option<String> {
     } else {
         None
     }
+}
+
+/// Where the packaged backend keeps its data.
+fn data_folder() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(std::path::Path::new(&home).join("Library/Application Support/Arslan"))
 }
 
 /// Update lifecycle, shared with the SPA over the two IPC commands below.
@@ -1074,7 +1087,8 @@ pub fn run() {
             island::island_shape,
             island::island_open_conversation,
             cat::get_desktop_cat,
-            cat::set_desktop_cat
+            cat::set_desktop_cat,
+            speech_server::voice_speech_server
         ])
         .on_menu_event(|app, event| {
             refresh_update_menu(app);

@@ -1022,6 +1022,20 @@ markers = 1
 cases = 1
 xfail = 0
 
+# Voice: the file with what he said to a speech server of his own, 15 ways to change it, each from a command in the
+# sandbox and from one outside it on a card, under Full access and under a stored grant (60 cases). Counted on a Mac.
+["server/voice/test_own_server_file.py"]
+markers = 1
+cases = 60
+xfail = 0
+
+# Voice: the socket of that speech server and its folder, 17 ways to put another there from a command, with one there, with none
+# and without the folder, in the sandbox in five ways and outside it in three. Counted on a Mac.
+["server/voice/test_own_server_place.py"]
+markers = 1
+cases = 24
+xfail = 0
+
 # Voice: the second ear, the real program in the real macOS sandbox with a stand-in for its library, and the call's side of it
 # compiled with its checks. One test has two cases.
 ["server/voice/test_second_ear.py"]

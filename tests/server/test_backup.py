@@ -65,6 +65,19 @@ def test_restored_language_hint_is_derived_without_changing_backup_or_source(tmp
         assert "ui_language" not in packed.namelist()
 
 
+def test_what_he_said_to_a_speech_server_is_in_no_backup_nor_is_its_folder(tmp_path):
+    data = source(tmp_path)
+    (data / "speech-server").write_text("yes Made Up")
+    (data / "speech").mkdir(mode=0o700)
+    (data / "speech" / "s").write_text("Made Up")
+    archive = tmp_path / "speech.zip"
+    backup.create(data, archive)
+    with zipfile.ZipFile(archive) as packed:
+        assert not [n for n in packed.namelist() if "speech" in n or b"Made Up" in packed.read(n)]
+    backup.restore(archive, tmp_path / "restored")
+    assert not list((tmp_path / "restored").glob("speech*"))
+
+
 def test_hint_write_failure_does_not_install_candidate(tmp_path, monkeypatch):
     data = source(tmp_path)
     archive = tmp_path / "locale.zip"
