@@ -200,7 +200,8 @@ QUESTIONS = [
     "API key是放在哪里的？", "API key 是什么意思？能解释一下吗", "我的 api key 是不是过期了？", "帮我看看 DeepSeek 的 API key是不是填错了",
     "password为空时登录页会报错，帮我修一下", "登录接口的 password 是明文传的吗", "为什么 password 是必填的？", "把 password 为空的情况也处理一下",
     "access token为什么半小时就过期？", "refresh token是做什么用的", "access token 是存在钥匙串里还是文件里？", "如果 api_key 为空就用本地模型",
-    "password为null时会怎样？",
+    "password为null时会怎样？", "密码是放在哪里的？", "令牌为什么会过期？", "密码是放在哪里的？我忘了。", "密码是放在哪里的?我忘了,帮我找找.", "密码是苹果",
+    "验证码是六位数字", "密码是芝麻开门", "密码是芝麻开门！", "密码是“芝麻开门”（不是真的）", "把 cookie 为空的情况也处理一下", "密码为null！怎么办", "The cookie is HTTP2-only",
     "The API key is stored where?", "The password is required, show an error"]
 
 
@@ -211,7 +212,7 @@ def test_a_question_about_a_password_is_no_credential(words):
 
 
 async def test_a_question_about_a_password_reaches_the_model_and_is_kept(runtime, execution_db):  # noqa: F811
-    for n, words in enumerate((QUESTIONS[0], QUESTIONS[4], QUESTIONS[12], QUESTIONS[13])):
+    for n, words in enumerate((QUESTIONS[0], QUESTIONS[4], QUESTIONS[12], QUESTIONS[13], QUESTIONS[14], QUESTIONS[-2])):
         asked = await runtime(f"question-{n}", words)
         assert any(words in str(request["user"]) for request in asked), words
         async with execution_db() as db:
@@ -221,14 +222,14 @@ async def test_a_question_about_a_password_reaches_the_model_and_is_kept(runtime
 
 @pytest.mark.parametrize("words", [
     "密码是hunter22", "密码：sunshine", "密码: sunshine", "令牌为 Tp886612", "cookie是letmein!", "password是hunter22", "API key 是 Tp886612",
-    "password为 letmein!", "my password is hunter22", "the api key is Tp886612", "password: sunshine", "api_key=sunshine"])
+    "password为 letmein!", "my password is hunter22", "the api key is Tp886612", "password: sunshine", "api_key=sunshine",
+    "密码是abc123", "密码是 abc123", "密码是小明123456", "密码是苹果@home", "密码是苹果_家", "密码是大苹果树€", "密码为ａｂｃ１２３", "验证码是6位数字", "密码：苹果树下", "密码是abc?1"])
 def test_a_value_a_person_says_is_still_a_credential(words):
     assert content_policy.contains_credential(words) and "[secret removed]" in content_policy.without_credentials(words)
 
 
 def test_what_a_message_does_not_tell_apart_on_purpose():
-    for words in ("密码是base64编码的吗", "access token 是 OAuth2 的吗", "密码：在哪里改？", "密码是小明123456",       # still held back
-                  "密码是放在哪里的？", "令牌为什么会过期？"):       # after a Chinese name everything is
+    for words in ("密码是base64编码的吗", "access token 是 OAuth2 的吗", "密码：在哪里改？", "密码是什么？我有3个账号"):      # still held back
         assert content_policy.contains_credential(words), words
     for words in ("my password is sunshine", "password is synthetic-private-value"):      # no longer
         assert not content_policy.contains_credential(words), words
@@ -261,7 +262,8 @@ def test_memory_and_masks_keep_the_rule_they_had():
 #: Starts a pattern could try again and again, repeated to 1 MB, and as many labels as fit.
 _HOSTILE = ["password: ", "password:f(", "password: {", "password= x ", "password: f(a, b=1) ", "password: a.b.", "password: String(8)",
             "password: ::a", "password: " + "(a,b=1" * 60 + " ", "password: getenv(x" + "y" * 70 + ",", 'getenv("x_password', "password:" + "\n" * 300,
-            "password: " + "test-" * 58 + "\n", "password", "密码：天 ", "a", " ", "1", "passwordis", "api_key为", "密码是", "model/"]
+            "password: " + "test-" * 58 + "\n", "password", "密码：天 ", "a", " ", "1", "passwordis", "api_key为", "密码是", "model/", "密码是" + "天" * 79, "cookie是a!天",
+            "cookie是" + "a" * 199]
 
 
 @pytest.mark.parametrize("text", [(start * (1_000_000 // len(start) + 1))[:1_000_000] for start in _HOSTILE]

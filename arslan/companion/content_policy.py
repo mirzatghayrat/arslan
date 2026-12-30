@@ -21,12 +21,15 @@ _LABELLED_KIND = "a value after a label such as password, API key or token"
 #: A credential's label and what follows it. The value group is what `_secret_value` judges for tool arguments.
 _LABELS = (r"(?:password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|session[_ -]?cookie)",
            r"(?:密码|密钥|验证码|令牌|Cookie)")
-#: After "is" a sentence goes on ("API key是放在哪里的？"), so only a word of its own with a digit or a symbol counts there
-#: (for the English names; after a Chinese one everything does).
-_IS_VALUE = r"(?:is|是|为)\s*(?=[!-~]{0,200}[\d!@#$%^&*])[!-~]{4,}"
+#: After "is" a sentence goes on ("API key是放在哪里的？"), so only what holds a digit or a symbol counts there: after an English
+#: name an ASCII word, after a Chinese one any run ("验证码是6位数字"). A sentence's punctuation is no symbol, but for the `!`
+#: of a run that is all ASCII ("cookie是letmein!").
+_IS_VALUE = (r"(?:is|是|为)\s*(?=[!-~]{0,200}[\d!@#$%^&*])[!-~]{4,}",
+             r"(?:是|为)\s*(?:(?=[^\s，。]{0,80}(?:[\d_]|[^\w\s.,?!;:'\"()。，、？！；：（）“”‘’「」『』《》〈〉【】…—]))[^\s，。]{4,}"
+             r"|(?=[!-~]*!)[!-~]{4,}+(?![^\s，。]))")
 _LABELLED = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    _LABELS[0] + rf"[\"']?\s*(?:[=:]\s*[^\s]{{4,}}|{_IS_VALUE})",
-    _LABELS[1] + r"\s*(?:是|为|=|:|：)\s*[^\s，。]{4,}",
+    _LABELS[0] + rf"[\"']?\s*(?:[=:]\s*[^\s]{{4,}}|{_IS_VALUE[0]})",
+    _LABELS[1] + rf"\s*(?:[=:：]\s*[^\s，。]{{4,}}|{_IS_VALUE[1]})",
 ))
 _SECRET_PATTERNS = _SECRET_SHAPES + _LABELLED
 _LABELLED_VALUE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
