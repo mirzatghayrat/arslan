@@ -240,6 +240,52 @@ async def test_a_window_the_answers_limit_would_fill_gets_a_smaller_limit(monkey
     assert [b["max_tokens"] for b in cloud.bodies] == [32_768, output_fallback.REFUSED_CAP_FALLBACK]
 
 
+@pytest.mark.parametrize("words", [STATED, "maximum context length is {window} tokens"], ids=["with its count", "without"])
+@pytest.mark.parametrize("earlier", [0, 4_000])
+async def test_where_nothing_more_can_go_the_repeat_asks_for_an_answer_that_fits(monkeypatch, words, earlier):
+    """One long message on a model with 128,000: it fits, but not beside an answer of 32,768. The provider counts a twentieth
+    more than Arslan."""
+    from server.orchestrator import model_step
+    cloud = Cloud(monkeypatch, 128_000, words, counts_output=True, inflated=1.05, **RELAY)
+    assert (await cloud.turn(_talk(earlier), question="word" * 100_000))["final"] == "done" and len(cloud.bodies) == 2
+    asked = [body["max_tokens"] for body in cloud.bodies]
+    assert asked[0] == 32_768 and asked[1] > (20_000 if words == STATED else 12_000)
+    assert model_step._output_cap(cloud.adapter) == 32_768                          # for this turn only
+
+
+async def test_an_answer_that_fits_once_the_oldest_went_is_not_made_shorter(monkeypatch):
+    cloud = Cloud(monkeypatch, 128_000, counts_output=True, inflated=1.5, replies=_steps(2), **RELAY)
+    assert (await cloud.turn(_talk(70_000)))["final"] == "done"
+    assert [body["max_tokens"] for body in cloud.bodies] == [32_768] * 4
+
+
+@pytest.mark.parametrize("size", [100_000, 114_500])                                # with room by our estimate, and without
+async def test_the_turns_later_steps_ask_for_what_fits_too(monkeypatch, size):
+    cloud = Cloud(monkeypatch, 128_000, counts_output=True, replies=_steps(3), **RELAY)
+    assert (await cloud.turn(question="word" * size))["final"] == "done"
+    assert len(cloud.answered) == 4 and len(cloud.bodies) == 5                     # refused once
+    assert min(body["max_tokens"] for body in cloud.bodies) >= 1_024
+
+
+@pytest.mark.parametrize("earlier", [0, 4_000])
+@pytest.mark.parametrize("size, words", [(126_500, STATED), (140_000, STATED),
+                                         (140_000, STATED.replace("{asked}", "140300"))])     # its count is of the input alone
+async def test_where_no_answer_fits_it_says_so_and_the_same_is_not_sent_again(monkeypatch, size, words, earlier):
+    cloud = Cloud(monkeypatch, 128_000, words, counts_output=True, **RELAY)
+    with pytest.raises(model_call.ModelCallError) as refused:
+        await cloud.turn(_talk(earlier), question="word" * size)
+    assert refused.value.kind == "context" and len(cloud.bodies) == 1 and not model_windows._learned
+    assert (await llm_errors.error_frame(refused.value))["message_i18n"]           # in words, not only the provider's
+
+
+async def test_nor_where_the_answers_limit_is_not_what_was_too_much(monkeypatch):
+    """Without the provider's count, and by Arslan's it fits: nothing in the request would change."""
+    cloud = Cloud(monkeypatch, 128_000, "maximum context length is {window} tokens", counts_output=True, inflated=2, **RELAY)
+    with pytest.raises(model_call.ModelCallError):
+        await cloud.turn(question="word" * 50_000)
+    assert len(cloud.bodies) == 1
+
+
 # ── what the user already saw ──────────────────────────────────────────────────────────────────────────────────────
 
 SAID = [f"Sentence number {i} is here and long enough to be shown at once. " for i in range(80)]
@@ -700,6 +746,22 @@ async def test_where_the_window_is_full_a_cut_answer_stays_as_it_is(room, asked)
     done = await model_step._recover_truncation(adapter, cut, request, model_call.TurnRecovery(), None,
                                                 left=lambda written: room)
     assert sent == asked and done.finish_reason == ("stop" if asked else "length")
+
+
+@pytest.mark.parametrize("room, asked", [(3_000, [3_000]), (90_000, [90_000]), (None, [65_536])])
+async def test_the_limit_is_raised_only_where_the_window_holds_it(room, asked):
+    from types import SimpleNamespace
+
+    from server.orchestrator import model_step
+    sent = []
+
+    async def request(extra=None, max_tokens=None):
+        sent.append(max_tokens)
+        return SimpleNamespace(content="end", finish_reason="stop", tool_calls=[])
+    cut = SimpleNamespace(content="begun", finish_reason="length", tool_calls=[])
+    adapter = SimpleNamespace(_provider=SimpleNamespace(max_tokens=8_192, output_ceiling=65_536 if room != 90_000 else 100_000))
+    await model_step._recover_truncation(adapter, cut, request, model_call.TurnRecovery(), None, left=lambda written: room)
+    assert sent == asked
 
 
 async def test_claude_and_the_users_own_server_have_no_such_room(monkeypatch):
