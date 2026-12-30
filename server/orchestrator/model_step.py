@@ -728,7 +728,7 @@ async def _shortened(call: _Call, exc, *, again: bool = False) -> bool:
         # one, by our estimate and a tenth of the window more.
         counted = min(asked, asked - opened, key=lambda count: abs(count - sent)) if asked else sent + holds // 10
         room = holds * 99 // 100 - counted * (overhead + _rendered_tokens(call.messages)) // sent
-        if room < MIN_CONTINUED or (not shorter and room >= opened):         # or it would be the same request again
+        if room < MIN_CONTINUED or (not shorter and 0 < opened <= room):     # or it would be the same request again
             return False
         if room < _output_cap(a):
             call.change = {**call.change, "max_tokens": room}
