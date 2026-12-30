@@ -202,10 +202,116 @@ async def test_yarns_own_at_home_is_on_no_list_and_reads_as_a_projects(home):  #
 @pytest.mark.parametrize("line", [
     "registry=https://a.example/?key=FAKE", "registry=https://npm.example/Ab1Cd2Ef/me/", "x=ghp" + "_" + "a1" * 12,
     "registry=//someone@a.example", 'registry="https://a.example', "acme: {npmAuthToken: FAKE}", "key=FAKE", "cafile=-----BEGIN",
-    "otp=123456", "a=b=FAKE", "registry=https://a.example # FAKE", "cookie: FAKE", "npmPublishRegistry: ${A:-FAKE}"])
+    "otp=123456", "a=b=FAKE", "registry=https://a.example # FAKE", "cookie: FAKE", "npmPublishRegistry: ${A:-FAKE}",
+    "apikey=FAKE", "//a.example/:accessKey=FAKE", "pwd=FAKE", "acme: x, npmAuthToken: FAKE", "node-options=--token=FAKE",
+    *(f"httpProxy=http://someone:FAKE{end}@a.example/" for end in ",'\"[*!/"), "httpProxy: \"http://someone:FAKE,/@a.example\"",
+    '"npm\\u0041uth": FAKE', "password:FAKE=", "FAKE", "registry=https://FAKE,@a.example/", "  - https://a.example/?key=FAKE", "  - password FAKE", "  token FAKE"])
 def test_a_value_that_could_hold_a_sign_in_is_hidden(line):
     view = masked_view.mask(f"a=true\n{line}\nb=true\n", registry=True)
     assert view.lines[1].hidden and "FAKE" not in view.text and "someone" not in view.text
+
+
+#: Files as people have them, with no sign-in: (name, text, a line in it, what it becomes).
+ORDINARY = [
+    (".npmrc", "public-hoist-pattern[]=*@heroui/*\n", "*@heroui/*", "*@acme/*"),
+    (".npmrc", "shamefully-hoist=false\npublic-hoist-pattern[]=*eslint*\npublic-hoist-pattern[]=!*types*\n", "hoist=false", "hoist=true"),
+    (".npmrc", "# keep the versions exact, see https://docs.example/npm/config\n# (Node 22.1.0 and up)\nsave-exact=true\n", "exact=true", "exact=false"),
+    (".npmrc", "; hoist as npm does # for React\nnode-linker=hoisted # until all of them can do without\n", "=hoisted", "=isolated"),
+    (".npmrc", "# \u4f7f\u7528\u56fd\u5185\u955c\u50cf\nregistry=https://registry.example/\n", "registry.example", "npm.example"),
+    (".npmrc", "node-options=--max-old-space-size=8192\n@acme:registry=https://x.example/npm/@acme/\n", "8192", "4096"),
+    (".yarnrc.yml", "nodeLinker: node-modules\n\nsupportedArchitectures:\n  os:\n    - current\n    - linux\n  cpu:\n  - x64\n  - arm64\n  - ia32\n  - s390x\n", "- linux", "- darwin"),
+    (".yarnrc.yml", "catalog:\n  next-auth: ^5.0.0\n  passport: 0.7.0\n  zod: \">=3 <5 || ^6\"\n", "^5.0.0", "^5.1.0"),
+    (".yarnrc.yml", "packageExtensions:\n  \"react-dom@*\":\n    dependencies:\n      lodash: ^4.0.0\n", "lodash", "ramda"),
+    (".pypirc", "[distutils]\nindex-servers =\n    pypi\n    acme\n\n[acme]\nrepository = https://x.example/\n", "    acme\n", "    acme\n    test\n"),
+    (".pypirc", "[acme]\nrepository = https://x.example:8443/\n", "[acme]", "[test]")]
+
+
+@pytest.mark.parametrize("name, text, old, new", ORDINARY)
+async def test_a_file_without_a_sign_in_is_read_edited_and_written_whole(home, name, text, old, new):  # noqa: F811
+    (home / "app").mkdir()
+    (at := home / "app" / name).write_text(text)
+    out = await file_tools.ReadFileExecutor().execute({"path": str(at)})
+    assert out["ok"] is True and out["content"] == text
+    file_tools.approve_run_later(at)
+    out = await file_tools.EditFileExecutor().execute({"path": str(at), "old_string": old, "new_string": new})
+    assert out["ok"] is True and at.read_text() == text.replace(old, new), out
+    file_tools.approve_run_later(at)
+    out = await file_tools.WriteFileExecutor().execute({"path": str(at), "content": text})
+    assert out["ok"] is True and at.read_text() == text, out
+
+
+@pytest.mark.parametrize("comment", [
+    "# old: FAKE", "# FAKE", "#FAKE", "# npm login as FAKE", "# the pin is FAKE", "# password\n# sunny FAKE day", "# sunny FAKE day\n# for the token",
+    "# https://someone:FAKE@a.example", "# https://a.example/?q=FAKE", "; //a.example/:_authToken=FAKE", "# use FAKE1330aaaa now",
+    "# kQzWvTnRbYpLmXcHsJgF and FAKE", "# QwErTyUi and FAKE", "# room 482139 for FAKE", "# \u5bc6\u7801 FAKE"])
+async def test_a_comment_that_could_hold_a_sign_in_is_hidden_whole_and_the_refusal_says_so(home, comment):  # noqa: F811
+    (home / "app").mkdir()
+    text = f"save-exact=true\n{comment}\nfund=false\n"
+    (at := home / "app" / ".npmrc").write_text(text)
+    out = await file_tools.ReadFileExecutor().execute({"path": str(at)})
+    assert out["content"] == "save-exact=true\n" + "<hidden line>\n" * (comment.count("\n") + 1) + "fund=false\n"
+    file_tools.approve_run_later(at)
+    out = await file_tools.WriteFileExecutor().execute({"path": str(at), "content": "x"})
+    assert out["ok"] is False and "a comment that Arslan can't tell from a sign-in" in out["error"], out
+    file_tools.approve_run_later(at)
+    out = await file_tools.EditFileExecutor().execute({"path": str(at), "old_string": "fund=false", "new_string": "fund=true"})
+    assert out["ok"] is True and at.read_text() == text.replace("fund=false", "fund=true"), out
+
+
+#: A value under its key: (text, an edit that parts the two).
+PARTS = [("[pypi]\nusername = bob\npassword =\n    FAKE\n", "password =\n", ""),
+         ("[pypi]\nusername = bob\npassword =\n    FAKE\n", "password =\n", "password =\ncomment =\n"),
+         ("[pypi]\npassword =\n# from the site\n    FAKE=x\n", "password =\n", "comment =\n"),
+         ("nodeLinker: pnp\nnpmAuthToken:\n  FAKE\n", "npmAuthToken:\n", "npmAuthToken: x\nnpmRegistryServer:\n"),
+         ("nodeLinker: pnp\nnpmAuthToken:\n  FAKE\n", "npmAuthToken:\n", "npmPublishToken:\n"),
+         ("nodeLinker: pnp\nnpmTokens:\n- FAKE\n- FAKE\n", "npmTokens:\n", "npmPublishTokens:\n")]
+
+
+@pytest.mark.parametrize("text, old, new", PARTS)
+def test_a_hidden_line_keeps_the_key_above_it(text, old, new):
+    view = masked_view.mask(text, registry=True)
+    assert "FAKE" not in view.text and old in view.text
+    assert isinstance(masked_view.edit(view, text, old, new), str)
+    assert isinstance(masked_view.edit(view, text, old, old.replace("\n", " \n")), tuple)        # the key stays
+
+
+def test_a_hidden_comment_belongs_to_no_key():
+    text = "npmRegistries:\n  a:\n    # old: FAKE\n    npmAlwaysAuth: true\nnpmAuthToken: ${TOKEN}\n# old: FAKE\n"
+    view = masked_view.mask(text, registry=True)
+    assert "FAKE" not in view.text and view.only_comments_hidden
+    assert isinstance(masked_view.edit(view, text, "  a:", "  b:"), tuple)
+    assert isinstance(masked_view.edit(view, text, "${TOKEN}", "${OTHER}"), tuple)
+
+
+def test_a_hidden_line_of_the_users_own_file_keeps_its_key_too():
+    text = "[pypi]\npassword =\n    FAKE\n"
+    assert isinstance(masked_view.edit(masked_view.mask(text), text, "password =\n", ""), str)
+
+
+@pytest.mark.parametrize("link, target", [(".npmrc", ".env"), (".yarnrc.yml", ".env.local"), (".env", ".npmrc")])
+async def test_a_file_that_is_a_env_by_either_name_hides_every_value(home, link, target):  # noqa: F811
+    (home / "app").mkdir()
+    (home / "app" / target).write_text("ADMIN_PIN=4821\nDB_HOST=db.example\n")
+    (home / "app" / link).symlink_to(home / "app" / target)
+    out = await file_tools.ReadFileExecutor().execute({"path": str(home / "app" / link)})
+    assert out["content"] == "ADMIN_PIN=<hidden>\nDB_HOST=<hidden>\n" and "every value hidden" in out["note"]
+    assert (await tool_loop._read_saved(f"app/{link}")).startswith("ADMIN_PIN=<hidden>")
+
+
+@pytest.mark.parametrize("name, says", [(".npmrc", "sandboxed ones included"), (".yarnrc.yml", "sandboxed ones included"), (".pypirc", ".pypirc too")])
+async def test_the_note_says_which_commands_read_it(folder, name, says):
+    out = await file_tools.ReadFileExecutor().execute({"path": str(folder / name)})
+    assert says in out["note"]
+
+
+def test_one_line_of_two_megabytes_is_read_in_time():
+    import time
+    for line in ("# " + "a " * 10**6, "# " + "Aa" * 10**6, "# https://" + "a/" * 10**6, "a=" + "--a" * 700_000, "a=" + "://" * 700_000,
+                 "a=" + "token" * 400_000, "a=" + "token_" * 330_000, "a=" + "token " * 330_000,
+                 "a=://" + ":" * 2 * 10**6, "a=://" + ":1" * 10**6, "a=" + "@" * 2 * 10**6, "\"a@" + "." * 90 + "=" * 2 * 10**6, "# a\n" * 500_000, "  - a\n" * 330_000):
+        began = time.process_time()
+        masked_view.mask(line, registry=True)
+        assert time.process_time() - began < 12, line[:12]
 
 
 def test_the_other_masked_files_are_as_they_were():

@@ -450,7 +450,10 @@ def _read_inside(pin: root_pin.Pin, path: Path, limit: int = -1, version: list |
         if version is not None:
             version.append(last_read.version(fd))
         with os.fdopen(fd, "rb", closefd=False) as f:
-            return f.read(limit)
+            data = f.read(limit)
+        if workspace_paths.is_key_json(data):       # written into it since
+            raise SecretFile(f"refusing to touch a service account's key: {path.name}")
+        return data
     finally:
         os.close(fd)
 
@@ -1056,23 +1059,24 @@ def _masked_note(path: Path, *, shown: bool, asked=None, too_large: bool = False
     """What the model is told about a masked file: what is hidden, and what still reads the file (the owner's words
     rule, property 7). A file reached as a `.env` (by its name or the name asked for: a link named `.env`) is told as one:
     any command can read it, sandboxed ones included."""
-    name, registry = path.name, False
-    if not workspace_paths.is_masked_name(name) and isinstance(asked, str) and workspace_paths.is_masked_name(Path(asked).name):
-        name = Path(asked).name
+    names, registry = [path.name, *([Path(asked).name] if isinstance(asked, str) else [])], False
+    name = next(filter(workspace_paths.is_env_name, names), None) or next(filter(workspace_paths.is_masked_name, names), path.name)
     if workspace_paths.is_env_name(name):
         kind, readers = (f"{name} is a project's environment file",
                          "Commands, sandboxed ones included, can still read a project's .env")
     elif registry := workspace_paths.own_registry_file(path, path.with_name(name)):
-        kind, readers = (f"{name} is a project's package registry file", "Commands outside the sandbox can still read it")
+        kind, readers = (f"{name} is a project's package registry file", "Commands, sandboxed ones included, can still read "
+                         "a project's .npmrc and .yarnrc.yml; one outside the sandbox reads its .pypirc too")
     else:
         kind, readers = (f"{name} is one of the user's credential files",
                          "Commands run outside the sandbox (after the user's yes on a card, or under Full access) can "
                          "still read it; sandboxed commands can't")
     if shown:
-        hidden = (f"its tokens, passwords and other sign-ins hidden ({masked_view.HIDDEN})" if registry else
-                  f"every value hidden ({masked_view.HIDDEN}) except empty and true/false-style ones")
-        what = (f"so read_file shows it with {hidden}, and lines it can't read as settings, comments included, hidden whole "
-                f"({masked_view.HIDDEN_LINE}). edit_file can change only lines shown in full")
+        hidden = (f"its tokens, passwords and other sign-ins hidden ({masked_view.HIDDEN}), and lines and comments it can't "
+                  f"tell from one" if registry else
+                  f"every value hidden ({masked_view.HIDDEN}) except empty and true/false-style ones, and lines it can't read as "
+                  "settings, comments included,")
+        what = f"so read_file shows it with {hidden} hidden whole ({masked_view.HIDDEN_LINE}). edit_file can change only lines shown in full"
     elif too_large:
         what = f"and {_TOO_LARGE}"
     else:
@@ -2099,10 +2103,12 @@ def _overwrites_hidden(pin: root_pin.Pin, path: Path, root: Path, asked=None) ->
         return {"ok": False, "code": "masked",
                 "error": f"{_rel(path, root)} can't be written whole: {_TOO_LARGE}. Ask the user to make this change",
                 "note": _masked_note(path, shown=False, asked=asked, too_large=True)}
-    if data and _masked_of(data, path, workspace_paths.as_asked(asked, root)).any_hidden:
+    view = _masked_of(data, path, workspace_paths.as_asked(asked, root)) if data else None
+    if view is not None and view.any_hidden:
+        what = ("a comment that Arslan can't tell from a sign-in, so it is" if view.only_comments_hidden else "values that are")
         return {"ok": False, "code": "masked",
-                "error": f"{_rel(path, root)} holds values that are hidden from you, and writing the whole file would "
-                         "replace them; Arslan never changes or removes a hidden value. Use edit_file on lines "
+                "error": f"{_rel(path, root)} holds {what} hidden from you, and writing the whole file would "
+                         "replace what is hidden; Arslan never changes or removes that. Use edit_file on lines "
                          "read_file shows in full, or ask the user to make this change",
                 "note": _masked_note(path, shown=True, asked=asked)}
     return None

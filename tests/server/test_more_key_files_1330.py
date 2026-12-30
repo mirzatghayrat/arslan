@@ -13,6 +13,7 @@ from server.registry import file_tools, hands_tools
 from server.services import (artifact_store, checkpoints, execution_context, extract, file_reader, ingest,
                              task_validation, workspace_paths)
 from server.services.input_formats import InputError
+from tests.server.test_desktop_open_paths_1138 import _open, asks, hands, home, in_job, opener  # noqa: F401
 from tests.server.test_file_tools import ws  # noqa: F811, F401 — the workspace fixture
 
 MARK = "made-up-1330"
@@ -189,6 +190,40 @@ def test_no_app_is_given_one_to_show(tmp_path, text, is_key):
     seen = hands_tools._look(path)
     assert seen == ("key" if is_key else "file")
     assert (hands_tools._verdict(path, seen) or {}).get("code") == ("path_refused" if is_key else None)
+
+
+@pytest.mark.parametrize("tool", ["read_file", "search_files", "edit_file"])
+async def test_a_key_written_into_the_file_after_the_look_isnt_given_on(ws, monkeypatch, tool):  # noqa: F811
+    (path := ws / "robot.json").write_text(ORDINARY["package.json"])
+    look, looks = workspace_paths.holds_key_json, []
+
+    def then_written(fd):
+        looks.append(look(fd))
+        if len(looks) == 1:
+            path.write_text(KEYS["indented"])
+        return looks[-1]
+    monkeypatch.setattr(workspace_paths, "holds_key_json", then_written)
+    monkeypatch.setattr(file_tools, "_rg_binary", lambda: None)
+    if tool == "read_file":
+        _refused(await _read("robot.json"))
+    elif tool == "edit_file":
+        _refused(await file_tools.EditFileExecutor().execute({"path": "robot.json", "old_string": "BEGIN", "new_string": "x"}))
+    else:
+        out = await file_tools.SearchFilesExecutor().execute({"query": "BEGIN", "path": "robot.json"})
+        assert not out.get("matches") and "BEGIN" not in str({**out, "query": ""}), out
+    assert looks[0] is False and path.read_text() == KEYS["indented"]
+
+
+@pytest.mark.parametrize("name", [".env", ".env.local", ".npmrc", ".pypirc", ".yarnrc.yml"])
+async def test_no_app_is_given_a_masked_file_outside_the_readable_folders(home, hands, asks, in_job, opener, name):  # noqa: F811
+    (home["home"] / "Movies" / name).write_text("A=1\n")
+    (home["home"] / "Movies" / "plain.txt").symlink_to(home["home"] / "Movies" / name)
+    (home["home"] / "Movies" / "real").mkdir()
+    (home["home"] / "Movies" / "real" / "notes.txt").write_text("A=1\n")
+    (home["home"] / "Movies" / "real" / name).symlink_to(home["home"] / "Movies" / "real" / "notes.txt")
+    for asked in (name, "plain.txt", f"real/{name}"):
+        out = await _open(f"~/Movies/{asked}")
+        assert out["code"] == "path_refused" and asks[0] == [] and opener == [], out
 
 
 # ── what stays as it was ────────────────────────────────────────────────────────────────────────────────────────

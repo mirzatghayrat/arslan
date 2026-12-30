@@ -174,8 +174,11 @@ def is_masked_name(name: str) -> bool:
 
 def own_registry_file(path: Path, asked: Path | None = None) -> bool:
     """Whether `path` is a project's package registry file, by its name or the one asked for (`asked`, as in `masked`).
-    The user's own at home is one of their credential files: every value in it stays hidden."""
-    return any(_named(p.name, _REGISTRY_FILES) for p in (path, asked) if p) and not _on_secret_list(path, asked=asked)
+    The user's own at home is one of their credential files, and one that is a `.env` too is read as that: every value in it
+    stays hidden."""
+    names = [p.name for p in (path, asked) if p]
+    return (any(_named(name, _REGISTRY_FILES) for name in names) and not any(map(is_env_name, names))
+            and not _on_secret_list(path, asked=asked))
 
 
 def is_refused_name(name: str) -> bool:
@@ -958,6 +961,8 @@ def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
             raise SecretFile(f"refusing to read a service account's key: {path.name}")
         with os.fdopen(fd, "rb", closefd=False) as f:
             yield f, info
+        if holds_key_json(fd):               # written into it since: what the caller read isn't given on
+            raise SecretFile(f"refusing to read a service account's key: {path.name}")
     finally:
         os.close(fd)
 

@@ -550,7 +550,7 @@ async def _read_saved(rel: str) -> str | None:
         if workspace_paths.masked(path) or workspace_paths.is_masked_name(rel.rsplit("/", 1)[-1]):
             if len(text) > masked_view.MAX_BYTES:     # too large to mask (cloud audit of #1322): the check doesn't run
                 return None
-            keys, registry = workspace_paths.whitespace_keys(path), workspace_paths.own_registry_file(path)
+            keys, registry = workspace_paths.whitespace_keys(path), workspace_paths.own_registry_file(path, root / rel)
             text = (await asyncio.to_thread(masked_view.mask, text, whitespace_keys=keys, registry=registry)).text or ""
         return text[:200_000]
     except Exception:  # noqa: BLE001 — a check that cannot read simply does not run
