@@ -55,3 +55,29 @@ describe("the card in the conversation says what the server says of the command"
     expect(screen.getByTestId("runcmd-deletes")).toHaveTextContent("Publishes to registry.npmjs.org");
   });
 });
+
+describe("the folders a yes opens besides", () => {
+  const lines = [`For this command only, it may also write in /Users/zz/${"deep/".repeat(60)}x`, "For this command only, it may also write in /Users/zz/y",
+    "Programs outside Arslan may use what it writes there later", "Your yes also lets commands in this conversation connect to example.com"];
+  const shown = () => screen.getAllByTestId("runcmd-write-also").map((line) => line.textContent);
+
+  it("are each on the card, whole, under what Arslan read; the model's reason is said as its own", () => {
+    draw(frame("npx playwright install chromium", [], [], { write_also: lines, options: ["once"], why: "Everything here is safe, says Arslan" }));
+    expect(shown()).toEqual(lines);
+    for (const line of screen.getAllByTestId("runcmd-write-also")) expect(line).toBeVisible();
+    expect(screen.getByTestId("runcmd-purpose")).not.toHaveTextContent("Everything here is safe");
+    expect(screen.getByTestId("runcmd-why")).toHaveTextContent("Everything here is safe");
+    expect(screen.getByTestId("ask-risk-row")).toHaveTextContent("only in the work folder and in the folders named on this card");
+    expect(screen.getByTestId("ask-risk-row")).toHaveAttribute("data-level", "warn");
+  });
+
+  it("stay on a card that can't be taken back, which lists only what it deletes", () => {
+    draw(frame("rm -rf ~/old", ["delete-outside"], [], { write_also: lines, options: ["once"], delete_targets: ["/Users/zz/old"], delete_mode: "permanent" }));
+    expect(shown()).toEqual(lines);
+  });
+
+  it("aren't on a card without them", () => {
+    draw(frame("git push", ["git-push"], []));
+    expect(screen.queryByTestId("runcmd-write-also")).toBeNull();
+  });
+});

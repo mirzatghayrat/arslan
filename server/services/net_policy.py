@@ -1939,6 +1939,45 @@ def _no_stands(sites) -> str:
             + "in Settings › Permissions › Sites commands may always reach." if sites else "")
 
 
+async def _due(command: str, conversation_id: str | None, *, clicked: frozenset[str] = frozenset(),
+               folder: Path | None = None, unread: bool = False) -> tuple[set, list, set, set]:
+    """The sites `command` will connect to, those of its text that ask before it runs (`preflight`), and of these the
+    ones a text the user pasted named and the ones only outside content did."""
+    from server.orchestrator import untrusted
+    from server.services import folder_signins, permissions
+    asks, seen = permissions.current_asker() is not None, untrusted.external_seen()
+    held_in = folder_signins.for_turn(folder)
+    connects, due, pasted, read = _connects_to(command) - clicked, [], set(), set()
+    for site in sorted(command_hosts(command) - clicked):
+        host, port = split_port(site)
+        verdict, *_, his_paste = await _judged(host, conversation_id, turn_seen=seen, asks=asks, port=port,
+                                               unread=unread and site in connects)
+        if (verdict == "outside_only" or verdict == "unknown" and site in connects and not _refused_anyway(host)) \
+                and not (asks and await _grant(conversation_id, site) is not None) \
+                and (port is not None or await held_in.place(host) is None):
+            due.append(site)
+            if verdict == "outside_only":
+                read.add(site)
+            if his_paste:
+                pasted.add(site)
+    return connects, due, pasted, read
+
+
+async def asked_with_a_card(command: str, conversation_id: str | None, *, folder: Path | None = None,
+                            unread: bool = False) -> tuple[str, ...]:
+    """The sites a command's own card asks about too, so that one card asks once: those `preflight` would ask about next
+    because the line connects there and nobody approved them. Not one that only outside content or a pasted text named:
+    its own card says so. None with nobody to ask."""
+    from server.services import permissions
+    if permissions.current_asker() is None or _in_sub_session():
+        return ()
+    connects, due, pasted, read = await _due(command, conversation_id, folder=folder, unread=unread)
+    sites = [site for site in due if site in connects and site not in pasted | read]
+    sites = (await _still_to_ask(sites, conversation_id))[0] if sites else []
+    useless = await _none_can_open(command, sites) if sites else ()
+    return tuple(_each_once(site for site in sites if site not in useless))[:3]
+
+
 async def preflight(command: str, conversation_id: str | None, *, clicked: frozenset[str] = frozenset(),
                     folder: Path | None = None, unread: bool = False) -> dict:
     """NET-b: before a sandboxed command runs (command_gate), NET-a's card up front for each host its text names
@@ -1958,23 +1997,9 @@ async def preflight(command: str, conversation_id: str | None, *, clicked: froze
 
     At most three sites, those only outside content named first: their card says so. `unread`: the proxy holds this line
     to fewer sites (`_judged`), so a site it will connect to is judged that way here too."""
-    from server.orchestrator import untrusted
-    from server.services import background_jobs, folder_signins, permissions
-    asks, seen = permissions.current_asker() is not None, untrusted.external_seen()
-    held_in = folder_signins.for_turn(folder)
-    connects, due, pasted, read = _connects_to(command) - clicked, [], set(), set()
-    for site in sorted(command_hosts(command) - clicked):
-        host, port = split_port(site)
-        verdict, *_, his_paste = await _judged(host, conversation_id, turn_seen=seen, asks=asks, port=port,
-                                               unread=unread and site in connects)
-        if (verdict == "outside_only" or verdict == "unknown" and site in connects and not _refused_anyway(host)) \
-                and not (asks and await _grant(conversation_id, site) is not None) \
-                and (port is not None or await held_in.place(host) is None):
-            due.append(site)
-            if verdict == "outside_only":
-                read.add(site)
-            if his_paste:
-                pasted.add(site)
+    from server.services import background_jobs, permissions
+    asks = permissions.current_asker() is not None
+    connects, due, pasted, read = await _due(command, conversation_id, clicked=clicked, folder=folder, unread=unread)
     if not due:
         return {}
     due, stands = await _still_to_ask(due, conversation_id) if asks else (due, [])

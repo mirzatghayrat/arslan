@@ -846,6 +846,7 @@
       "outside": "Se ejecuta fuera del entorno aislado, esta vez",
       "unsandboxed": "Se ejecuta sin entorno aislado",
       "network": "Usa la red, esta vez",
+      "writeAlso": "Se ejecuta en el entorno aislado: solo puede cambiar archivos de la carpeta de trabajo y de las carpetas que indica esta tarjeta; lo que cambie en estas últimas no se recupera con Deshacer",
       "rule": {
         "delete-outside": "Borra archivos fuera de la carpeta de trabajo; no van a la Papelera",
         "send-mail": "Envía un correo en tu nombre; no se puede deshacer",

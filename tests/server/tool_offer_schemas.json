@@ -229,7 +229,8 @@
   "outside_sandbox: boolean",
   "run_in_background: boolean",
   "timeout_s: integer",
-  "why: string"
+  "why: string",
+  "write_also: array of string"
  ],
  "scan_local_network": [],
  "schedule_task": [

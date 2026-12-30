@@ -16,7 +16,7 @@ const _arrived = (firstAt: number) => ({ receivedAt: Date.now(), firstAt, seq: +
 /** A card waiting on the user in this window, by kind (0.1.61 §A4). Each kind is a list, oldest first, keyed by `callId`: a
  *  second card of a kind (a window's own run-command card and a job's) waits behind the first and never replaces it. */
 export type PendingCommand = { callId: string; pretty: string; reason: string; remoteHost: string; fingerprints: string[]; background?: boolean;
-  sandbox?: "outside"; why?: string; rule?: string; rules?: string[]; summary: CommandSummary; unreadable?: string; deleteMode?: string; deleteTargets?: string[]; network?: boolean; unsandboxed?: boolean; receivedAt?: number; firstAt?: number;
+  sandbox?: "outside"; why?: string; rule?: string; rules?: string[]; summary: CommandSummary; unreadable?: string; deleteMode?: string; deleteTargets?: string[]; network?: boolean; unsandboxed?: boolean; writeAlso?: string[]; receivedAt?: number; firstAt?: number;
   seq?: number } & CardV2;
 export type PendingEnrollNode = { callId: string; name: string; host: string; user: string; fingerprints: string[]; receivedAt?: number; firstAt?: number; seq?: number;
   /** A background job's card (approvals adds `background` to every frame it opens): not the running turn's wait. */
@@ -948,6 +948,9 @@ function makeActions(set: SetState, get: GetState) {
                                     ? frame.delete_targets.filter((x: unknown): x is string => typeof x === "string") : undefined,
                                   network: frame.network === true,
                                   unsandboxed: frame.unsandboxed === true,
+                                  // The folders (and sites) the yes opens too, each a line in the server's words.
+                                  writeAlso: Array.isArray(frame.write_also)
+                                    ? frame.write_also.filter((x: unknown): x is string => typeof x === "string") : undefined,
                                   ..._cardV2(frame),
                                   ..._arrived(at) }) });
           _place(state, frame.call_id, frame);

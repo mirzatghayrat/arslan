@@ -37,7 +37,7 @@ UNREAD_LEFT_NOTE = ("What this command left running in the background was stoppe
                     "read it, so nothing it started outlives it. Run a job that must keep going in the foreground, "
                     "within this command.")
 #: v0.1.69: the same for a command under a once-only app-data card (`OPEN_ONCE`), or with a protected place its own card
-#: opened (`OPENS`): what is open is open to it alone.
+#: opened (`OPENS`, `WRITE_ALSO`): what is open is open to it alone.
 APP_DATA_LEFT_NOTE = ("What this command left running was stopped when it ended: what the user opened for it was "
                       "open to this command only.")
 #: #1194: what the model is told when a command left a process running; the user sees it on the step (run_process).
@@ -80,6 +80,8 @@ OPEN_ONCE: contextvars.ContextVar[Path | None] = contextvars.ContextVar("termina
 # The protected places the user's click on this command's own card opened for it, in the sandbox only, for writing
 # (`command_gate._protected`, `command_sandbox.commands_profile(opens=...)`).
 OPENS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar("terminal_opens", default=())
+# The folders of this command's `write_also` card (`write_also.Folder`), opened by the yes to it, in the sandbox only.
+WRITE_ALSO: contextvars.ContextVar[tuple] = contextvars.ContextVar("terminal_write_also", default=())
 #: v0.1.69: set by the tool loop only, for one call whose own card said that it publishes, pushes or uploads, and which
 #: the user clicked: the sites that card was about (`sent_to.sites`), which the click opens to it, whatever sign-in the
 #: work folder holds (`net_policy.Run.sends`).
@@ -525,12 +527,15 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
                 copies=copies, proxy_port=proxy_port, trust_service=trust, git_config_ok=git_config_ok,
                 walk_root=walk_root, open_once=open_once, read_only=read_only,
                 unread=UNREAD.get(), decided=decided, private=private, closed_again=closed_again,
-                opens=() if read_only else OPENS.get()) or []
+                opens=() if read_only else OPENS.get(), also=() if read_only else WRITE_ALSO.get()) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "workspace", command_sandbox.links_note(cwd))
         except ValueError as exc:                       # SBX-5b: the profile refused the folder to reopen
             if open_once is None:
-                raise
+                if not WRITE_ALSO.get():
+                    raise
+                return {**_not_started(cwd, "workspace", "A folder its card named can't be opened now. Tell the user."),
+                        "code": "write_also_refused", "error": f"not started: {exc}"}
             return {**_not_started(cwd, "workspace", f"The sandbox can't reopen {open_once} for this command "
                                    f"({exc}). Tell the user."), "code": "app_data_refused",
                     "error": "not started: the folder its card allowed can't be reopened read-only here"}
@@ -691,7 +696,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     pending: set = set()
     # What a permission or a reason holds for this command alone ends with it, however it ends and wherever it ran by
     # then (v0.1.69: it may have been handed back), so its whole group does.
-    app_data = OPEN_ONCE.get() is not None or bool(OPENS.get())
+    app_data = OPEN_ONCE.get() is not None or bool(OPENS.get() or WRITE_ALSO.get())
     ends_group = git_config_ok or end_group or UNREAD.get() or HOST_CHECK.get() or app_data
     try:
         # #1252: the shell's own exit ends the wait (`timeout_s` None: no limit, a background task's), then its output
@@ -984,7 +989,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     proxy closed for what an unread command sent, by case; named after the refused ones, with no card. `net_denied`
     (v0.1.66-beta.4): the destinations the proxy refused outright (a local or non-public one, plain http behind fake-IP
     DNS), by case; named first, with no card, whether or not the command printed the refusal."""
-    from server.services import command_sandbox, net_policy
+    from server.services import command_sandbox, net_policy, settings_service, write_also
     net = " ".join(filter(None, (net_policy.refusal_note(net_refused, unread=UNREAD.get(), pasted=net_pasted) if net_refused else "",
                                  net_policy.closed_note(net_closed, unread=UNREAD.get()))))
     denied = net_policy.denied_note(net_denied)
@@ -1028,12 +1033,16 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         if git or proxy or not trust:
             from server.orchestrator import run_trace
             run_trace.note_denial("proxy" if proxy else "eperm")
+        output = f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"
+        # a sub-session's command and plan mode's open no folder
+        offered = (None if read_only or proxy or settings_service.run_sub_folder() != () else
+                   write_also.offer(output, cwd, opened=[f.path for f in WRITE_ALSO.get()], closed=closed))
         result["note"] = (command_sandbox.CANT_START_NOTE.format(program=stuck) if stuck
                           else command_sandbox.git_note(git_config=offer) if git else net if net and proxy
                           else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer,
                                                     read_only=read_only, temp=temp,
                                                     terminal=command_sandbox.pty_refused(result), opens=OPENS.get(),
-                                                    refused=f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
+                                                    refused=output, offered=offered))
         if _launchctl_refused(command, result):   # v0.1.66: the kernel refused launchctl here; the other notes stay
             from server.orchestrator import command_gate      # B5: plan mode can't leave the sandbox, so no way out
             result["note"] = (f"{result.get('note') or ''} {command_gate.LAUNCHCTL_RAN_NOTE} "
@@ -1093,7 +1102,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click); added
         result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()
     if command_sandbox.sign_in_kept(result, cwd):   # v0.1.69: also at exit 0; the stop note says the way out already
-        from server.services import settings_service        # a sub-session never leaves the sandbox: no way out there
+        # a sub-session never leaves the sandbox: no way out there
         stays = read_only or result.get("sandbox_denied") or settings_service.run_sub_folder() != ()
         way = "" if stays else command_sandbox.SIGN_IN_KEPT_WAY
         result["note"] = f"{result.get('note') or ''} {command_sandbox.SIGN_IN_KEPT_NOTE} {way}".strip()

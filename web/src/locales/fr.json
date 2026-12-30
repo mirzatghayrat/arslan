@@ -846,6 +846,7 @@
       "outside": "S’exécute hors du bac à sable, cette fois",
       "unsandboxed": "S’exécute sans bac à sable",
       "network": "Utilise le réseau, cette fois",
+      "writeAlso": "S’exécute dans le bac à sable : ne peut modifier que les fichiers du dossier de travail et des dossiers indiqués sur cette carte ; ce qui change dans ces derniers ne peut pas être annulé",
       "rule": {
         "delete-outside": "Supprime des fichiers hors du dossier de travail ; ils ne vont pas dans la Corbeille",
         "send-mail": "Envoie un e-mail en votre nom ; impossible de l’annuler",

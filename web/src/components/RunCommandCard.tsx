@@ -41,6 +41,8 @@ interface Props {
    *  delete can't be read, and the card reads them itself). On the Mac's frame only. */
   deleteMode?: string;
   deleteTargets?: string[];
+  /** What a yes opens besides, one line each in the server's words: the folders this command asks to write too, and sites. */
+  writeAlso?: string[];
   network?: boolean;
   unsandboxed?: boolean;
   expiresAt?: number | null;
@@ -74,7 +76,7 @@ interface Props {
  * and takes a note on No. (S4a deleted the old "remember" tick: every command card carries choices.)
  */
 export default function RunCommandCard({ callId, pretty, remoteHost, fingerprints, background,
-                                         sandbox, why, rule, rules, summary, unreadable, deleteMode, deleteTargets, network, unsandboxed, expiresAt, options, alwaysLabel,
+                                         sandbox, why, rule, rules, summary, unreadable, deleteMode, deleteTargets, network, unsandboxed, writeAlso, expiresAt, options, alwaysLabel,
                                          permKind, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: Props) {
   const { t } = useTranslation();
   // 0.1.66-final D3: in the window's conversation the command sits in its own one-line box (whole when it must be, D7).
@@ -94,7 +96,8 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   const outside = sandbox === "outside";
   // v0.1.66 (the user's decision of 2026-12-02): a command already let out of the sandbox (the setting off: the frame's
   // `unsandboxed`) reads the same way, its reason under "Arslan says".
-  const leadsWithReading = outside || Boolean(unsandboxed);
+  // So does one that asks to write other folders too (the frame's `write_also`).
+  const leadsWithReading = outside || Boolean(unsandboxed) || Boolean(writeAlso?.length);
   // #1080 review: the server always sends a summary, and for a line it can't read that is `run <first word>`. On the
   // card to leave the sandbox such a line says it wasn't read whole. The user's decision (2026-12-02): that card
   // always shows the whole command, never folded, since the click on it is the boundary.
@@ -113,7 +116,7 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   const whole = unfolded || leadsWithWhy;
   const touched = [...new Set([...(remoteHost ? [remoteHost] : []), ...(deleteTargets?.length ? deleteTargets : summary.touches)])];
   const risk = commandRisk({ rules: matched, unreadable, network, sandbox, remoteHost, unsandboxed, unsure: summary.unsure,
-                             deleteMode });
+                             deleteMode, writeAlso: Boolean(writeAlso?.length) });
   // D7: a step that cannot be taken back names its button for its action (the owner, 2026-12-14) and lists the action's
   // own targets whole; the machine it runs on is said apart. "Run" only when no action applies.
   const irreversible = step && (risk.level === "irreversible" || permKind === "money");
@@ -142,6 +145,9 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
     ...(background && !step ? [{ icon: lineIcon(Terminal), text: <span data-testid="runcmd-background">{t("jobs.askingBadge")}</span> }] : []),
     ...(sandbox ? [{ icon: lineIcon(ShieldAlert), text: <span data-testid="runcmd-sandbox-note">
       {t("runcmd.sandboxOutsideNote")}</span> }] : []),
+    // The folders and sites a yes opens besides, always whole and in both looks: the click rests on them.
+    ...(writeAlso ?? []).map((line) => ({ icon: lineIcon(ShieldAlert),
+      text: <span data-testid="runcmd-write-also" className="[overflow-wrap:anywhere]"><Escaped text={line} /></span> })),
     // What the server says of the command and the command itself doesn't show: where a push goes and which CI files it changes, what a
     // click opens, which secret is set. On a card that can't be taken back they are in its lists.
     ...(step && !irreversible ? rest.filter((line) => /\s/.test(line) || !pretty.includes(line)).map((line) => ({ icon: lineIcon(Globe2),

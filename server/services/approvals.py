@@ -189,7 +189,7 @@ def _window_lines(frame: dict, shell: str) -> bool:
     doesn't send), decided by `command_confirm`'s own deciders so the two can't drift: a publish, deploy or secret-write
     consequence or a LaunchAgent (`command_confirm.consequence_line`, which `with_consequence` puts on the card; the
     run-later targets as the gate reads them, `terminal_policy.run_later_targets`, a superset of what the card names),
-    a push's destination and CI files (`command_confirm.lists_push`, `_with_ci`), or a delete (`_delete_keys`'s
+    a push's destination and CI files (`command_confirm.lists_push`, `_with_ci`), the folders a yes opens (`write_also`), or a delete (`_delete_keys`'s
     `delete_mode`). A remote card carries none of them.
     Stricter than a phone that shows only the command line (Claude Code's remote approval), each for a named risk:
     where code is pushed and what CI it starts, what gets published or keeps starting at login, are what Allow does
@@ -198,7 +198,7 @@ def _window_lines(frame: dict, shell: str) -> bool:
     from server.services import command_confirm, terminal_policy
     rules = list(frame.get("rules") or ())
     remote = frame.get("remote_host") or None
-    return bool(frame.get("delete_mode") or command_confirm.lists_push(rules, remote)
+    return bool(frame.get("delete_mode") or frame.get("write_also") or command_confirm.lists_push(rules, remote)
                 or command_confirm.consequence_line(shell, rules, remote_host=remote,
                                                     run_later=terminal_policy.run_later_targets(shell),
                                                     opens=terminal_policy.protected_writes(shell, card_folder(frame))[0]))

@@ -37,7 +37,7 @@ FILES = (
          "Saved tool outputs are read this way too.",
          {"type": "object", "properties": {
              "path": {"type": "string", "minLength": 1,
-                      "description": "File path within the approved readable roots or workspace."},
+                      "description": "The file."},
              "offset": {"type": "integer", "minimum": 0,
                         "description": "Lines to skip from the start (for paging a long file)."},
              "limit": {"type": "integer", "minimum": 1, "description": "Maximum lines to return."}},
@@ -50,9 +50,7 @@ FILES = (
          "Desktop, Documents, Downloads, or the workspace.",
          {
              "type": "object",
-             "properties": {"path": {"type": "string", "description": (
-                 "Absolute or ~/ folder path in Desktop, Documents, Downloads or the workspace; leave it out to list "
-                 "the folders you can see.")}},
+             "properties": {"path": {"type": "string", "description": "The folder."}},
              "additionalProperties": False,
          },
          offered=_readable, gate=tool_gates.app_data,           # SBX-5b: another app's private data asks

@@ -220,6 +220,8 @@ def hint_for(tool_key: str, result: dict) -> str | None:
     from server.services import command_sandbox
     if tool_key == "run_command" and command_sandbox.only_cant_start(result):
         return None                     # v0.1.69: a program macOS doesn't start, not a location; the note says so
+    if tool_key == "run_command" and command_sandbox.WRITE_ALSO in (result.get("note") or ""):
+        return None                     # a tool's own folder: its files don't go in the work folder, and the note says how
     for pattern, hint in _HINTS:
         if pattern.search(text):
             return hint

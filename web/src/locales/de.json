@@ -846,6 +846,7 @@
       "outside": "Läuft diesmal außerhalb der Sandbox",
       "unsandboxed": "Läuft ohne Sandbox",
       "network": "Nutzt diesmal das Netzwerk",
+      "writeAlso": "Läuft in der Sandbox: kann nur Dateien im Arbeitsordner und in den auf dieser Karte genannten Ordnern ändern. Was in diesen geändert wird, holt Rückgängig nicht zurück",
       "rule": {
         "delete-outside": "Löscht Dateien außerhalb des Arbeitsordners; sie landen nicht im Papierkorb",
         "send-mail": "Sendet eine E-Mail in deinem Namen; das lässt sich nicht zurücknehmen",

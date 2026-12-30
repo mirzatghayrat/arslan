@@ -87,7 +87,7 @@ class Confirmations:
                       fingerprints: list | None = None, sandbox: str | None = None, why: str = "",
                       network: bool = False, host: str | None = None, delete: str = "", outside: bool = False,
                       run_later=(), once: bool = False, let_out: bool = False, opens=(),
-                      push_opens: tuple[str, str] | None = None) -> bool:
+                      push_opens: tuple[str, str] | None = None, write_also=(), also_sites=()) -> bool:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
@@ -99,7 +99,9 @@ class Confirmations:
         it offers this time only, no wider than that rule's own card: never "In this conversation" (S4a's grant).
         `opens`: the protected places a click opens for this command in the sandbox, named on the card.
         `push_opens` (v0.1.69): the site a push that isn't alone in its line goes to, which this card asks for too
-        (`net_policy.asked_with_a_push`), and the address its remote is set to now, "" for more than one."""
+        (`net_policy.asked_with_a_push`), and the address its remote is set to now, "" for more than one.
+        `write_also`: the folders (`write_also.Folder`) the yes opens for this command in the sandbox, each on a line of
+        the card, and `also_sites`, the sites it opens for the conversation (`net_policy.asked_with_a_card`)."""
         from server.services import approvals, permissions, terminal_policy
         from server.ws.arslan import effective_risk
         from server.services import card_purpose
@@ -194,6 +196,9 @@ class Confirmations:
         frame.update(_delete_keys(delete, shell))
         _with_ci(frame, pushed)
         with_consequence(frame, outcome)
+        if write_also:
+            frame["write_also"] = card_purpose.write_also(write_also, also_sites, lang)
+            frame["reason"] = "; ".join([*frame["write_also"], *([frame["reason"]] if frame.get("reason") else [])])
         # S2a-3 step 5 (#798 review 1): a card the gate says runs outside (`outside`) is marked so in either policy,
         # its rules card too; otherwise as before, "ask for every command" asks where it would run.
         # v0.1.66 (the user's decision of 2026-12-02): `let_out`, the gate says this command already runs outside the
@@ -201,15 +206,18 @@ class Confirmations:
         # leads with the code's reading of it, as on the card that leaves the sandbox.
         unsandboxed = outside or let_out or (ask_all and not rules
                                              and await approvals.runs_unsandboxed(self.conversation_id))
-        request = approvals._command_request(shell, rules, frame, ask_all=ask_all, network=network,
+        request = approvals._command_request(shell, rules, frame, ask_all=ask_all or bool(write_also), network=network,
                                              unsandboxed=unsandboxed, lang=lang, why=why,
                                              delete_mode=delete, run_later=run_later)
         if deletes:     # the model's English text; the title and the card word `delete_mode` themselves
             request = dataclasses.replace(request, model_title=f"{request.title_for_model} {deletes}")
         if opens:
             request = dataclasses.replace(request, never_joined=True)       # one click opens them for one command
+        if write_also:      # one yes, for these folders and this command; Full access judges it as one leaving the sandbox
+            request = dataclasses.replace(request, never_joined=True, once_only=True, conversation_ok=False,
+                                          also_grants=tuple(("network", f"network:{site}") for site in also_sites))
         if push_opens:
-            request = dataclasses.replace(request, also_grants=(("network", f"network:{push_opens[0]}"),))
+            request = dataclasses.replace(request, also_grants=(*request.also_grants, ("network", f"network:{push_opens[0]}")))
         if not unsandboxed and not remote_host:
             from server.orchestrator.command_gate import _work_folder_holds_home
             if await _work_folder_holds_home():

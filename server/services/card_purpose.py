@@ -1109,6 +1109,13 @@ def opens(places, lang: str = "en") -> str:
     return _say(lang, "fact", "opensOnce", {"places": ", ".join(untrusted.clean_name(shown(p), 1000) for p in places)})
 
 
+def write_also(folders, sites=(), lang: str = "en") -> list[str]:
+    """The lines in `lang` on the card of a command that asks to write other folders too: one for each folder, by its whole
+    path (`write_also.read` refuses one that wouldn't be shown as it is), what that means, and one for each site."""
+    return [*(_say(lang, "card", "alsoNew" if folder.new else "alsoWrites", {"folder": str(folder.path)}) for folder in folders),
+            _say(lang, "card", "alsoLater", {}), *(_say(lang, "card", "alsoConnects", {"host": site}) for site in sites)]
+
+
 def frame_reading(frame: dict | None, shell: str) -> dict | None:
     """A `propose_run_command` frame's `summary` when it was read from `shell` itself (its `pretty` is that text), for
     `phrase(reading=…)`; else None, and the title reads `shell` on its own (#817 review)."""

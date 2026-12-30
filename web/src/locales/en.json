@@ -846,6 +846,7 @@
       "outside": "Runs outside the sandbox, this time",
       "unsandboxed": "Runs with no sandbox around it",
       "network": "Uses the network, this time",
+      "writeAlso": "Runs in the sandbox: it can change files only in the work folder and in the folders named on this card, and Undo can’t put back what it changes in those",
       "rule": {
         "delete-outside": "Deletes files outside the work folder; they don't go to the Trash",
         "send-mail": "Sends an email in your name; it can't be taken back",

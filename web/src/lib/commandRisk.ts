@@ -58,7 +58,7 @@ const DELETE_MODE_LINES = new Set(["trash", "protected", "sandboxed"]);
  */
 export function commandRisk(f: { rule?: string; rules?: string[]; unreadable?: string; network?: boolean;
                                  sandbox?: "outside"; remoteHost?: string; unsandboxed?: boolean;
-                                 unsure?: boolean; deleteMode?: string }): CommandRisk {
+                                 unsure?: boolean; deleteMode?: string; writeAlso?: boolean }): CommandRisk {
   const keys: CommandRisk["keys"] = [];
   let level: RiskLevel = "info";
   const raise = (to: RiskLevel) => { if (to === "irreversible" || (to === "warn" && level === "info")) level = to; };
@@ -84,6 +84,7 @@ export function commandRisk(f: { rule?: string; rules?: string[]; unreadable?: s
   if (f.unsure) { keys.push({ key: "rule.unreadable-send" }); raise("warn"); }
   if (!f.sandbox && f.unsandboxed) { keys.push({ key: "unsandboxed" }); raise("warn"); }
   if (f.network) { keys.push({ key: "network" }); raise("warn"); }
+  if (f.writeAlso) { keys.push({ key: "writeAlso" }); raise("warn"); }      // in the sandbox, with the folders its lines name open too
   if (!keys.length) keys.push({ key: f.remoteHost ? "remote" : "sandboxed" });
   return { level, keys };
 }

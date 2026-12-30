@@ -30,8 +30,8 @@ TERMINAL = (
              # the parameter table (below, from terminal_exec's constants), not again here.
              "Sandboxed commands use the network, write only in "
              "the working folder, $TMPDIR, /tmp, /var/tmp and its cache, and can't read "
-             f"{command_sandbox.CANT_READ}. If the sandbox stops one, find another way or "
-             "use outside_sandbox. In the working folder an install runs with no card. To delete, use "
+             f"{command_sandbox.CANT_READ}. If the sandbox stops one, find another way, or "
+             "use write_also, then outside_sandbox. In the working folder an install runs with no card. To delete, use "
              "move_to_trash if you have it: rm is permanent. A few things (sudo, wiping disks, reading passwords) are never run: ask "
              "the user to do those. A long output is cut and all of it is saved: read a saved tool output with "
              "read_file, not cat. "
@@ -57,9 +57,13 @@ TERMINAL = (
                                                       "Without it: no limit."},
                          # v0.1.66-beta.4 (D2): per call, in every mode. "may": asked, except under Full access when no rule
                          # applies; my_status (commands_outside_sandbox) says which holds now. K7: no room for more.
+                         # command_gate._write_also: any folder but those `write_also.refusal` keeps closed; always with a card
+                         # (Full access answers it), for this one command.
+                         "write_also": {"type": "array", "items": {"type": "string"},
+                                        "description": "Folders outside the working folder this command also writes in "
+                                                       "(a tool's own: ~/.cargo), with a why; asks the user."},
                          "outside_sandbox": {"type": "boolean",
-                                             "description": "Only to write outside the working folder "
-                                                            "(moving files, installing software); per call, "
+                                             "description": "Only for what write_also can't do; per call, "
                                                             "may ask the user."},
                          # HR-1b: command_gate._git_config; git's note says when (GIT_CONFIG_HINT): no K7 room here.
                          "git_config": {"type": "boolean"},

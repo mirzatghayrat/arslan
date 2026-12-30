@@ -51,7 +51,7 @@ from pathlib import Path
 
 from server.mcp.spawn_env import path_so_far
 from server.profile_paths import spelled_data_dir
-from server.services import root_pin, run_later
+from server.services import root_pin, run_later, write_also
 from server.services.folder_signins import CLOSED_NAMES
 from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, any_case, beside, close_private,
                                              close_trash, default_deny_profile, file_or_folder, links_on_the_way,
@@ -101,6 +101,7 @@ _DENIED = re.compile(r"operation not permitted|\bcode EPERM\b", re.I)
 # v0.1.66-beta.4 (D3): SHARED_TMP is the system's shared scratch, /tmp and /var/tmp; neither reads it either.
 IN_SCOPE, SHARED_CACHE, DEVICE, ALLOWED = "in_scope", "shared_cache", "device", "allowed"
 SHARED_TMP = "shared_tmp"
+OPENED = "opened"        # a folder the user's click on this command's own card opened for it (`write_also`)
 
 
 @dataclass(frozen=True)
@@ -130,7 +131,7 @@ _DEVICES = (Root("/dev/null", DEVICE, "literal"), Root("/dev/zero", DEVICE, "lit
 
 
 def writable_roots(workspace: Path, temp: Path | None = None, cache: Path | None = None,
-                   allowed: Sequence[Path] = (), shared: bool = False) -> list[Root]:
+                   allowed: Sequence[Path] = (), shared: bool = False, opened: Sequence[Path] = ()) -> list[Root]:
     """Where a command in `workspace` may write, tagged (§1b). Temp is the run's own folder (`run_temp`, §1a),
     in scope like the work folder; no longer the shared per-user /var/folders/… parent (with the cache C).
     v0.1.66-beta.4 (the user's decision D3, 2026-12-12): /private/tmp and /private/var/tmp are writable again, tagged
@@ -153,7 +154,8 @@ def writable_roots(workspace: Path, temp: Path | None = None, cache: Path | None
     own = run_temp.cache_area(workspace, temp) if cache is None else _real(cache)
     scope = [_real(workspace), *([_real(temp)] if temp is not None else [])]
     return [*(Root(str(p), IN_SCOPE) for p in scope), Root(str(own), SHARED_CACHE),
-            *(Root(str(_real(p)), ALLOWED) for p in allowed), *(shared_tmp() if shared else ()), *_DEVICES]
+            *(Root(str(_real(p)), ALLOWED) for p in allowed), *(Root(str(p), OPENED, "subpath") for p in opened),
+            *(shared_tmp() if shared else ()), *_DEVICES]
 
 
 #: D3 (v0.1.66-beta.4): the system's shared scratch folders, as a command spells them.
@@ -1112,7 +1114,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      git_config_ok: bool = False, walk_root: Path | None = None,
                      open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False,
                      unread: bool = False, decided: dict | None = None, private: Path | None = None,
-                     closed_again: Sequence[Path] = (), shared_tmp: bool = False, opens: Sequence[Path] = ()) -> str:
+                     closed_again: Sequence[Path] = (), shared_tmp: bool = False, opens: Sequence[Path] = (),
+                     also: Sequence[Path] = ()) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
     devices and IPC names, listening only online (#1266), and writes only to the writable roots.
@@ -1168,6 +1171,11 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     rules, writes only (its size and dates are seen, and its folders'), each by its own path, so nothing beside it, nor a
     link's target; it isn't moved, replaced or linked. A place that never opens, or one not on the list, raises ValueError.
 
+    `also`, the folders of this command's `write_also` card (`write_also`, pinned by `wrapper`): writable roots tagged
+    OPENED, before every deny, so what is closed or held inside one stays so, and each is walked for run-later files as an
+    allowed folder is. The folder itself isn't moved, replaced or linked. One that never opens (`write_also.refusal`), and
+    any in plan mode's profile or in verify's, raises ValueError: no profile is built.
+
     v0.1.66, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or set; a pty
     the command opens itself is its own.
 
@@ -1189,13 +1197,20 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if plugin_read is not None and (root is None or _real(plugin_read) != plugin_read or not plugin_read.is_dir()
                                     or _real(root) not in plugin_read.parents):
         raise ValueError(f"not a plugin's own folder inside the plugin root: {plugin_read}")
-    allowed = list(allowed)
+    allowed, also = list(allowed), list(also)
+    if also and (read_only or private is not None):
+        raise ValueError("write_also: no folder opens in plan mode or in a verify run")
+    for folder in also:
+        why = ("it isn't there" if _real(folder) != folder or not folder.is_dir() else
+               write_also.refusal(folder, _real(workspace), closed=closed))
+        if why is not None:
+            raise ValueError(f"write_also: {folder}: {why}")
     if private is not None and not all(p is not None and _inside(_real(p), [_real(private)])
                                        for p in (workspace, temp, cache)):
         raise ValueError(f"a verify run's work folder, temp and cache must be in its own area: {private}")
     if shared_tmp and private is not None:      # #1188: verify's run never writes the shared scratch
         raise ValueError("a verify run's profile doesn't open /tmp")
-    roots = writable_roots(workspace, temp, cache, allowed, shared=shared_tmp)
+    roots = writable_roots(workspace, temp, cache, allowed, shared=shared_tmp, opened=also)
     # #1190 (PR 2): its folder's area by its own name, never resolved (`sandbox_profile._own_cache_area`)
     from server.services import run_temp
     own_cache = cache if cache is not None else run_temp.cache_area(workspace, temp)
@@ -1257,7 +1272,9 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if open_once is not None:               # SBX-5b: after every closed and protected deny, reads only, this command
         after.allow("file-read*", subpath(open_once))
     # SBX-5 §1c: the user's caches stay readable and are never written, even inside a writable work folder (~).
-    after.deny("file-write*", *(file_or_folder(p) for p in shared_caches()))
+    # But for a tool's own folder in ~/Library/Caches that the click opened (`write_also`).
+    after.deny("file-write*", *(f"(require-all {file_or_folder(p)} {' '.join(f'(require-not {subpath(o)})' for o in inside)})"
+                                if (inside := [o for o in also if p in o.parents]) else file_or_folder(p) for p in shared_caches()))
     # SBX-5a (#772 review): nor are the folders above them moved or replaced, when a writable root holds them.
     # HR-1 (#813 review 6): nor the held run-later folders in the work folder and every folder above them.
     # #813 review 8: the walk never lists the user's closed folders nor the TCC home folders (`closed` is the user's
@@ -1265,7 +1282,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     walk = [walk_root] if walk_root is not None else []
     # S4b-0: the work folder and each allowed root, each from its own root with the full depth budget, also when one
     # holds another or the walk root holds them (#881 reviews 1 and 2, `held_folders`). One walk, one set of caps.
-    hold = run_later_folders([workspace, *allowed], closed=closed, walk_roots=walk)
+    hold = run_later_folders([workspace, *allowed, *also], closed=closed, walk_roots=walk)
     (_TOO_LARGE.discard if hold.complete else _TOO_LARGE.add)(_real(workspace))  # this walk's root only (review 7)
     if hold.aliases:                                                             # #813 review 9, for `note`
         _ALIASED[_real(workspace)] = hold.aliases
@@ -1281,7 +1298,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     # S4b-0: so do the allowed roots: their hooksPath held and the exemption judged with them, no lift there.
     # #1267 review 5: and none in a private or closed folder in the work folder, which the lift's check skips.
     for filters in run_later.kernel_filters([workspace], aliased=hold.aliased, git_config_ok=git_config_ok,
-                                            walk_roots=[*walk, *allowed], closed=closed):
+                                            walk_roots=[*walk, *allowed, *also], closed=closed):
         after.deny("file-write*", *filters)
     after.deny("file-write*", *run_later.home_filters(Path.home()))      # LaunchAgents and login items, always
     # v0.1.66-beta.4 (the max review of #1303, P3): shell startup files and git's, fish's and ssh's per-user config,
@@ -1314,7 +1331,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     after.allow_paths("file-read*", given_copies(copies), literal)
     # v0.1.69: files that hold nothing but a sign-in, by name at any depth of the work folder: not read, nor given another
     # name (a move, a hard link) under which they could be. Written as before, so that a clone that brings one works.
-    for folder in _resolved([workspace, *walk, *allowed]):
+    for folder in _resolved([workspace, *walk, *allowed, *also]):
         after.deny("file-read-data file-link file-write-unlink", *(
             f"(require-all {regex(run_later.pattern_regex(name))} {subpath(folder)})" for name in CLOSED_NAMES))
     items = _temporary_items()
@@ -1323,6 +1340,10 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     close_restores(after)                   # after every grant and reopen above
     close_private(after, own_run=temp, own_verify=private, own_cache=own_cache)  # #1188, #1190: the temp roots, but its own run or area
     close_trash(after)                      # #1162: after every grant and reopen above
+    if also:        # a sign-in an install reads is read as before, and not written in an opened folder either
+        after.deny("file-write*", *map(file_or_folder, unread_secrets()))
+        # each stays where it is: moved, it would leave its rules behind
+        after.deny("file-write-unlink file-link", *map(literal, also))
     after.allow_paths("file-write* file-read-metadata", opens, literal)     # `cp` and `touch` look at the file first
     if opens:                               # and at the folders on the way; a link there would be written through later
         home = Path.home().resolve()
@@ -1446,7 +1467,8 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             walk_root: Path | None = None, open_once: Path | None = None,
             allowed: Sequence[Path] = (), read_only: bool = False, unread: bool = False,
             decided: dict | None = None, private: Path | None = None,
-            closed_again: Sequence[Path] = (), opens: Sequence[Path] = ()) -> list[str] | None:
+            closed_again: Sequence[Path] = (), opens: Sequence[Path] = (),
+            also: Sequence[write_also.Folder] = ()) -> list[str] | None:
     """The sandbox-exec prefix for a command in `workspace`, or None where seatbelt
     is missing or cannot start (then the caller runs as before and says so). #813 review 11: `-f` and a profile file
     (`write_profile`) the caller removes (`remove_profile(profile_path(prefix))`) once the process has exited.
@@ -1464,6 +1486,9 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
     S4b-0: each of `allowed` is pinned after them, like the work folder (`root_pin.Swapped` for a link or a swap), and
     goes to `commands_profile` by its pinned real path (its ValueError propagates).
 
+    `also`: the folders the user's click on this command's `write_also` card opened: made first where they aren't there
+    yet (`write_also.make`), then pinned like the work folder. `root_pin.Swapped` when one isn't what it was on the card.
+
     #1149 review: `decided`, when given, gets `online`: whether the profile lets it out through the proxy.
 
     #1188: `private`, a verify run's own area (`project_verify`): its commands cache is `private/cache` (made already,
@@ -1476,28 +1501,33 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
     if os.path.islink(cache):       # #1190 (PR 2) review: a link (a dangling one too) is never pinned past, nor granted
         raise root_pin.Swapped(cache, "is a link")
     allowed = list(allowed)
+    made = write_also.make(also)
     pins = _pin_all([workspace, *([temp] if temp is not None else [])],
                     extra=[*([cache] if cache.exists() else []), *([walk_root] if walk_root is not None else []),
                            *allowed])
     extra = pins[len(pins) - len(allowed):]
+    opened: list[root_pin.Pin] = []
     try:
+        for folder in also:
+            opened.append(write_also.pin(folder, made))
         walk = pins[len(pins) - len(allowed) - 1].path if walk_root is not None else None
         if walk is not None and walk != pins[0].path and walk not in pins[0].path.parents:
             raise root_pin.Swapped(walk_root, "doesn't hold the sub-session's folder")
-        with root_pin.pinned(pins):
+        with root_pin.pinned([*pins, *opened]):
             text = commands_profile(pins[0].path, temp=pins[1].path if temp is not None else None, offline=offline,
                                     closed=closed, readable=readable, copies=copies, proxy_port=proxy_port,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
                                     open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
                                     unread=unread, decided=decided, private=private, closed_again=closed_again,
-                                    opens=opens, shared_tmp=private is None,          # D3: run_command's commands only
+                                    opens=opens, also=[p.path for p in opened],
+                                    shared_tmp=private is None,          # D3: run_command's commands only
                                     cache=pins[2 if temp is not None else 1].path
                                     if private is not None and cache.exists() else None)
     except BaseException:
-        root_pin.release(pins)
+        root_pin.release([*pins, *opened])
         raise
     # #1182: a caller's carried pins (verify's literal grant) are checked right before the spawn with these
-    return [_SANDBOX_EXEC, "-f", str(write_pinned(text, [*pins, *root_pin.carried_pins()]))]
+    return [_SANDBOX_EXEC, "-f", str(write_pinned(text, [*pins, *opened, *root_pin.carried_pins()]))]
 
 
 def _pin_all(names, *, extra=()) -> list[root_pin.Pin]:
@@ -2155,14 +2185,15 @@ def refused_outside(result: dict) -> bool:
 
 def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy: bool = False,
          git_config: bool = False, read_only: bool = False, terminal: bool = False, refused: str = "",
-         temp: str | None = None, opens: Sequence[str] = ()) -> str:
+         temp: str | None = None, opens: Sequence[str] = (), offered: Path | None = None) -> str:
     """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant.
     `read_only` (B5): a plan-mode command, which writes only in the run's temp folder and can't leave the sandbox: the
     note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`).
     S1-R1 (run 766's note): `refused`, the run's output, names what the sandbox refused when it can: a here-document
     bash couldn't write (D3), or a credential folder from `_SECRETS` (and the tool whose sign-in it holds,
     `SECRET_TOOLS`). `temp`, the run's own temp folder, is named where the command may write.
-    `opens`: the protected places the user's click opened for this command; it was refused all the same."""
+    `opens`: the protected places the user's click opened for this command; it was refused all the same. `offered`
+    (`write_also.offer`): the folder it was refused in, which a card can open; leaving the sandbox isn't named then."""
     if read_only:
         return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder "
                 + (f"({temp}, $TMPDIR)" if temp else "($TMPDIR)") + ", not even /tmp, and "
@@ -2198,10 +2229,19 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
                if trust else "")
             + " Find a way that works inside it if there is one."
             # #1072 review: another terminal refused (`terminal`, TERMINAL_NOTE follows): no offer to leave the sandbox
-            + ("" if terminal else " If it really has to run outside, run it again with outside_sandbox: true and a "
+            + ("" if terminal else WRITE_ALSO_WAY.format(folder=offered) if offered else
+               " If it really has to run outside, run it again with outside_sandbox: true and a "
                "short why, which the user reads before deciding. That starts it over from the beginning, and whatever "
                "it already did stays.")
             + " Otherwise tell the user what you needed.")
+
+
+#: The way named first where a folder can open: the command stays in the sandbox.
+WRITE_ALSO = "run the same command again with write_also:"
+WRITE_ALSO_WAY = (" If it has to write in {folder}, " + WRITE_ALSO + " [\"{folder}\"] and a short why: it "
+                  "stays in the sandbox, and the user is asked to open that folder for it. A tool that writes all over its "
+                  "own folder needs that folder named, not one in it. That starts it over from the beginning, and whatever "
+                  "it already did stays.")
 
 
 #: S1-R1 (run 766): whose sign-in each credential folder of `_SECRETS` holds, for the note. Keyed by `_SECRETS`' own

@@ -591,6 +591,9 @@ class CommandPlan:
     #: The protected places at home the user's click on this command's own card opened for it, for writing, in the
     #: sandbox (`commands_profile(opens=...)`): the ones that card named. Never stored.
     opens: tuple[str, ...] = ()
+    #: The folders (`write_also.Folder`) the yes to this command's own card opened for it, in the sandbox: the ones that
+    #: card named. Never stored.
+    write_also: tuple = ()
     #: v0.1.69: the sites this command's own card was about, which the user's click on it opens to it
     #: (`_opened_by_the_click`)
     sends: frozenset[str] = frozenset()
@@ -716,6 +719,9 @@ async def _stages(args: dict, turn: ToolTurn, mode: str) -> dict | CommandPlan:
     refused = await _has_to_run_alone(draft, args, turn.conversation_id)
     if refused is not None:
         return refused
+    refused = await _write_also(draft, args)
+    if refused is not None:
+        return refused
     refused = await _card(draft, args, turn.confirm_command, turn.conversation_id)
     if refused is not None:
         return refused
@@ -765,6 +771,8 @@ class _Draft:
     net_clicked: bool = False          # the command's own card, clicked, asked for the network too
     clicked: bool = False              # HR-1: the user clicked this command's own card
     opens: tuple = ()                  # the protected places its card names, which that click opens in the sandbox
+    write_also: tuple = ()             # the folders its card names (`write_also.Folder`), which that yes opens in the sandbox
+    by_mode: bool = False              # Full access answered its card, which showed nothing
     sends: frozenset[str] = frozenset()        # v0.1.69: `CommandPlan.sends`
     unwrapped: bool = False            # S2a-1 piece 4 (U11): an approved AE/Shortcut call runs bare
     kept_wrapped: bool = False
@@ -785,6 +793,7 @@ class _Draft:
                            network=self.network, deletes_outside=self.deletes_outside, confined=self.confined,
                            offline_reason=self.offline_reason, unread_online=self.unread_online,
                            opens=self.opens if self.clicked else (),
+                           write_also=self.write_also if (self.clicked or self.by_mode) and not self.run_outside else (),
                            holds_run_later=self.run_outside and self.by_grant and not self.clicked,
                            holds_launchctl=(self.run_outside or not self.sandbox_on) and not self.clicked,
                            clicked=self.clicked, sends=self.sends)
@@ -837,14 +846,13 @@ async def _plan_mode(d: _Draft, args: dict, conversation_id: str | None) -> dict
     `unreadable` command alone (`_runs_offline_unread`; not whether the work folder holds home, since nothing is
     written). It runs in the sandbox, offline, writing only in its run's temp folder
     (`command_sandbox.commands_profile(read_only=True)`); the kernel holds "no writes", the text picks only the words.
-    Anything else is refused: a rule that asks, "outside_sandbox", "network", "git_config" or "app_data_once" (each
-    a card), or no sandbox to run in. A stored grant to leave the sandbox isn't read: the command stays in."""
+    Anything else is refused: a rule that asks, "outside_sandbox", "network", "git_config", "app_data_once" or
+    "write_also" (each a card), or no sandbox to run in. A stored grant to leave the sandbox isn't read: the command stays in."""
     from server.services import command_sandbox, permissions, settings_service, terminal_policy
     if not await permissions.in_plan_mode(conversation_id):
         return None
     given = [name for name in ("outside_sandbox", "network", "git_config") if args.get(name) is True]
-    if args.get("app_data_once") is not None:
-        given.append("app_data_once")
+    given += [name for name in ("app_data_once", "write_also") if args.get(name) is not None]
     if given:
         return {"ok": False, "code": "plan_mode", "error": PLAN_NO_SANDBOX.format(
             why=f"{given[0]} would need the user's OK")}
@@ -965,6 +973,43 @@ def _stays_in_the_sandbox(d: _Draft, command: str) -> bool:
             and not task_service.unwrapped_once(command))
 
 
+async def _write_also(d: _Draft, args: dict) -> dict | None:
+    """`write_also`, folders this command asks to write in the sandbox besides its own places (`write_also.read`): what
+    its card will name, or the refusal, before any card. Left out where the command doesn't run in the sandbox whatever
+    its card answers (`_stays_in_the_sandbox`): there is nothing to open there."""
+    from server.db import session as db_session
+    from server.services import card_purpose, execution_context, run_temp, settings_service, workspace_paths, write_also
+    named = args.get("write_also")
+    if named is None or named == []:
+        return None
+
+    def refused(why: str, note: str) -> dict:
+        return {"ok": False, "external": False, "executed": False, "error": f"{why}. Nothing ran.", "note": note}
+    if d.own:
+        return refused("a sub-session's commands write only in its own folder, and write_also opens no other",
+                       "Run it without write_also, or say in your report what the commander should run.")
+    if args.get("outside_sandbox") is True:
+        return refused("write_also keeps a command in the sandbox and outside_sandbox takes it out: give one of them",
+                       "Try write_also first.")
+    if d.cwd is None or not _stays_in_the_sandbox(d, d.command):
+        return None
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            closed = [] if await settings_service.default_read_enabled(db) else workspace_paths.green_roots()
+    except Exception:  # noqa: BLE001 — not known: closed
+        closed = workspace_paths.green_roots()
+    run_id = execution_context.current_run_id()
+    try:
+        d.write_also = await asyncio.to_thread(write_also.read, named, Path(d.cwd), closed=closed,
+                                               temp=run_temp.folder(run_id) if run_id is not None else None)
+    except write_also.Refused as exc:
+        return refused(str(exc), "Name only the tool's own folder. If the command really needs that place, tell the user.")
+    if d.write_also and not card_purpose.shown_name(args.get("why"), 300):
+        return refused("write_also needs a why: one short sentence on why this command writes there",
+                       "The user reads it on the card.")
+    return None
+
+
 async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | None) -> dict | None:
     """The third stage: the card, if any, in today's order; the first branch that applies answers. The refusal to
     record, or None. A new card branch (HR-1b's `git_config` card is not one: it follows this stage) is one more
@@ -983,15 +1028,17 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
     online = await _unread_goes_online(d)
     if await _runs_offline_unread(rules, args, d.verdict, confined=d.confined, outside_grant=d.outside_grant,
                                   online=online, can_ask=confirm_command is not None):
+        # with folders to open it asks, and that yes changes nothing of how a line Arslan can't read runs
+        asks = _command_card(d, args, confirm_command, conversation_id) if d.write_also else None
         if online:
             # v0.1.66 (loosening 2): no card, in the sandbox, online through the proxy, reaching only approved sites
             d.unread_online = True
             d.network = {"note": UNREAD_ONLINE_NOTE.format(why=d.verdict.reason[:200])}
-            return None
+            return await asks if asks else None
         # S2a-3 step 3: no card, in the sandbox, offline. The note says why and how to ask for the network.
         d.offline_reason = terminal_policy.UNREADABLE
         d.network = {"offline": True, "note": OFFLINE_UNREAD_NOTE.format(why=d.verdict.reason[:200])}
-        return None
+        return await asks if asks else None
     if inside:
         if routed:
             # S1-R1: the kernel holds these inside, so the command can't work there: straight to the card that leaves
@@ -999,10 +1046,10 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
             # carries every rule the command matched and no reason of the model's. v0.1.66: this replaces #1052's
             # refusal of a launchctl verb that acts; only that click still starts launchctl.
             return await _outside_card(d, args, confirm_command, conversation_id, routed=routed)
-        if _is_go(d.command, rules, d.cwd) and not d.lift and not await _asks_for_everything():
+        if _is_go(d.command, rules, d.cwd) and not d.lift and not d.write_also and not await _asks_for_everything():
             # S1-R1: the kernel holds what these rules guard inside the sandbox (the S1 table's "go"), so no card.
             return None
-    if (d.verdict.level == "run" and not d.lift and not await _asks_for_everything()
+    if (d.verdict.level == "run" and not d.lift and not d.write_also and not await _asks_for_everything()
             and (d.outside_grant is not None or (d.sandbox_on and command_sandbox.available()))):
         # S2a-2 layer ③: no card, and decided here only. In the sandbox only when it can start (R4: with
         # seatbelt unavailable the command would run unwrapped). Outside it under this conversation's
@@ -1281,6 +1328,20 @@ async def _push_opens(d: _Draft, args: dict, conversation_id: str | None) -> dic
     return {"push_opens": (key, later[1])} if key else {}
 
 
+async def _also_asked(d: _Draft, conversation_id: str | None) -> dict:
+    """What the card of a command with folders to open names besides the command: the folders, and the sites its text names
+    that would each ask before it runs (`net_policy.asked_with_a_card`), so that one yes answers all of it."""
+    from server.services import net_policy
+    if not d.write_also:
+        return {}
+    offline = d.network.get("offline") or await _asks_for_everything()      # there each question has its own card
+    try:
+        sites = () if offline else await net_policy.asked_with_a_card(d.command, conversation_id, folder=d.cwd, unread=d.unread_online)
+    except Exception:  # noqa: BLE001 — not known: the site's own card comes
+        sites = ()
+    return {"write_also": d.write_also, **({"also_sites": sites} if sites else {})}
+
+
 async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id: str | None) -> dict | None:
     """The command's own card: layer ②, `unreadable`, "ask for every command", or layer ③ with no sandbox to run it
     in."""
@@ -1293,12 +1354,12 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
         ask_all = await _asks_for_everything()
         result = {"ok": False, "error": await _unattended(
             "run_command requires user confirmation, which is not available in this context"
-            if verdict.level == "ask" or ask_all else
+            if verdict.level == "ask" or ask_all or d.write_also else
             "this command would run outside the sandbox here (it is switched off or cannot start), "
             "which needs the user's OK, and nobody can be asked here",
             _approvals._command_request(command, sorted(terminal_policy.ask_rules(command, cwd=d.cwd, outside=d.outside)),
                                         None,
-                                        ask_all=ask_all, unsandboxed=bool(d.out_kw), lang=await card_purpose.language(),
+                                        ask_all=ask_all or bool(d.write_also), unsandboxed=bool(d.out_kw), lang=await card_purpose.language(),
                                         why=card_purpose.shown_name(args.get("why"), 300),
                                         run_later=d.later_line if d.lift else ()),
             conversation_id)}
@@ -1316,6 +1377,7 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
                                      **_delete_kw(d, d.run_outside), **d.out_kw,
                                      **({"run_later": d.later_line} if d.lift and d.later_line else {}),
                                      **({"opens": d.opens} if d.opens else {}),
+                                     **await _also_asked(d, conversation_id),
                                      **await _push_opens(d, args, conversation_id),
                                      **({"let_out": True} if d.outside else {}))   # v0.1.66: it runs outside already
     if not approved:
@@ -1330,6 +1392,7 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     d.by_grant = d.by_grant and not d.unwrapped     # a bare run is the user's click on its card, not the grant
     d.net_clicked = d.net_due and decided is not None and decided.by == "user"
     d.clicked = decided is not None and decided.by == "user"
+    d.by_mode = decided is not None and decided.by == "mode"
     if d.clicked and about:
         # a file that changed while the card stood takes the site out
         d.sends = await _opened_by_the_click(d, about & await _sends_to(d), conversation_id)

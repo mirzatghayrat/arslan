@@ -129,7 +129,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
       <RunCommandCard callId={c.callId} pretty={c.pretty} reason={c.reason}
         remoteHost={c.remoteHost} fingerprints={c.fingerprints}
         background={c.background} sandbox={c.sandbox} why={c.why} rule={c.rule} rules={c.rules} summary={c.summary} unreadable={c.unreadable} deleteMode={c.deleteMode} deleteTargets={c.deleteTargets} network={c.network}
-        unsandboxed={c.unsandboxed}
+        unsandboxed={c.unsandboxed} writeAlso={c.writeAlso}
         options={c.options} alwaysLabel={c.alwaysLabel} permKind={c.permKind} subSession={c.subSession}
         expiresAt={expires(c)} queue={queue}
         onConfirm={(callId, scope) => { yes('confirm_run_command', callId, c, scope); clearPendingCommand(c.callId); }}
