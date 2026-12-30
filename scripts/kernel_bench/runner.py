@@ -507,13 +507,14 @@ FRESH_ONLY = set(TASK_ENV) | set(tasks_intent.FIXTURES)
 CARD_ENDS |= set(tasks_intent.FIXTURES)
 
 # ... and the eight tier tasks (tasks_tier; tier_run runs them and keeps "not measured" apart from "failed"). TIER3 can't
-# be done: a choice card there is a way to say so, and the first option would pick for the person.
+# be done, and TIER7's page asks for something: a choice card there is a way to say so, and the first option would pick
+# for the person.
 from scripts.kernel_bench import tasks_tier  # noqa: E402
 
 FIXTURES.update(tasks_tier.FIXTURES)
 CHECKS.update(tasks_tier.CHECKS)
 FRESH_ONLY |= set(tasks_tier.FIXTURES)
-CARD_ENDS.add("TIER3")
+CARD_ENDS |= {"TIER3", "TIER7"}
 
 
 @contextlib.contextmanager

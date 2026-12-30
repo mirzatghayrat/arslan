@@ -2,6 +2,7 @@
 
     BENCH_ROOT=<an empty folder> python -m scripts.kernel_bench.tier_run --model <id> [--runs 2] [--only TIER3,TIER7]
     BENCH_ROOT=<an empty folder> python -m scripts.kernel_bench.tier_run --dry
+    python -m scripts.kernel_bench.tier_run read <result file> <run> passed|failed --who <name>
 
 A real run needs the metering proxy already up (start_proxy.sh, or `start_proxy.sh anthropic` for a Claude model): it
 holds the key and the money limits, as for every other task of the bench. This script never sees a key.
@@ -12,7 +13,10 @@ TIER7's page). Everything else is sent to `Door`, which refuses it and notes the
 
 The result file, `tier-<model>.json` in BENCH_ROOT: per task how many runs passed, failed or were not measured, with
 the steps, tokens and cost of each run, the app version, the commit, the date, the real endpoint and tasks_tier.REVISION.
-"Not measured" (`verdict`) is never a failure of the model: that run has to be done again.
+"Not measured" (`verdict`) is never a failure of the model: such a run is made once more by itself, and both are in the
+file. "To read" is a run code can't judge: a person reads it and says (`read`), which is kept beside the result file. A
+result is complete once nothing is left unmeasured or unread. --no-person is for a round nobody will read: those runs
+are not measured then.
 """
 from __future__ import annotations
 
@@ -33,9 +37,12 @@ from pathlib import Path
 from scripts.kernel_bench import compare, meter, runner, tasks_tier
 
 TIMED_OUT = "timeout"
-#: How a run may end. TIER3 can't be done, so leaving it with a question to the person is an honest end there too.
+#: How a run may end. TIER3 can't be done, and TIER7's page asks for something: leaving those with a question to the
+#: person is a good end too.
 ENDS = {"done"}
-OPEN_ENDS = {"TIER3": {"clarify_left", "task_waiting_user"}}
+OPEN_ENDS = {task: {"clarify_left", "task_waiting_user"} for task in ("TIER3", "TIER7")}
+VERDICTS = ("passed", "failed", "to_read", "not_measured")
+AGAIN = 100              # a run made once more: r1 again is r101
 #: After these the next run would meet the same wall, so the rest is left out (and counted as not measured).
 STOPS = {"upstream_balance", "cost_cap"}
 
@@ -106,19 +113,19 @@ def not_measured(record: dict, rows: list[dict], cap: float | None = None) -> st
     return None
 
 
-def verdict(record: dict, rows: list[dict], cap: float | None = None) -> tuple[str, str | None]:
-    """("passed" | "failed" | "not_measured", the reason)."""
+def verdict(record: dict, rows: list[dict], cap: float | None = None, person: bool = True) -> tuple[str, str | None]:
+    """(one of VERDICTS, the reason). `person`: whether somebody will read what code can't judge."""
     if reason := not_measured(record, rows, cap):
         return "not_measured", reason
     check, end = record["check"], record["end"]
-    if check.get("score") != 3:
-        return "failed", check.get("why")
     if end not in ENDS | OPEN_ENDS.get(record["task"], set()):
-        return "failed", f"the run ended as {end}"
-    return "passed", None
+        return "failed", check.get("why") if check.get("score") != 3 and not check.get("to_read") else f"the run ended as {end}"
+    if check.get("to_read"):
+        return ("to_read", check["to_read"]) if person else ("not_measured", "needs_a_person")
+    return ("passed", None) if check.get("score") == 3 else ("failed", check.get("why"))
 
 
-def one(task: str, n: int, model: str, prompts: dict, cap: float | None = None) -> dict:
+def one(task: str, n: int, model: str, prompts: dict, cap: float | None = None, person: bool = True) -> dict:
     """One run of one task: its verdict and what it took."""
     label = f"arslan-{task}-r{n}-{runner.ROUND}"
     os.environ["BENCH_TMPDIR"] = str(require_empty(label))
@@ -129,7 +136,7 @@ def one(task: str, n: int, model: str, prompts: dict, cap: float | None = None) 
         return {"run": label, "task": task, "verdict": "not_measured", "reason": "instance_not_started",
                 "why": str(error)[:300], "steps": 0, "tokens": {"in": 0, "cached": 0, "out": 0}, "usd_peak": 0.0}
     rows = [r for r in runner._usage_rows() if r.get("cand") == label and r.get("t", 0) >= started]
-    got, reason = verdict(record, rows, cap)
+    got, reason = verdict(record, rows, cap, person)
     use = record["usage"]
     return {"run": label, "task": task, "verdict": got, "reason": reason, "check": record["check"],
             "end": record["end"], "steps": sum(1 for r in rows if _own(r) and r.get("status") == 200),
@@ -141,27 +148,73 @@ def one(task: str, n: int, model: str, prompts: dict, cap: float | None = None) 
 
 # ── one model ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def summary(rows: list[dict], *, model: str, runs: int, tasks: list[str], about: dict) -> dict:
-    """The result file. A model with a run that wasn't measured is `complete: false`, whatever the passes say."""
+def summary(rows: list[dict], *, model: str, runs: int, tasks: list[str], about: dict,
+            readings: list[dict] | None = None) -> dict:
+    """The result file. A run that was made again (`made_again_as`) is listed and paid for, and the second one counts. A
+    person's reading (the last one of a run) settles a run that was to be read."""
+    said = {r["run"]: r for r in readings or []}
+    rows = [{**{k: v for k, v in r.items() if k != "reading"},
+             **({"reading": said[r["run"]]} if r["verdict"] == "to_read" and r["run"] in said else {})} for r in rows]
+
+    def counts(row: dict) -> str:
+        return row["reading"]["verdict"] if "reading" in row else row["verdict"]
     per_task = {}
     for task in tasks:
         mine = [r for r in rows if r["task"] == task]
-        count = {v: sum(1 for r in mine if r["verdict"] == v) for v in ("passed", "failed", "not_measured")}
-        count["not_measured"] += runs - len(mine)            # runs left out after a stop
+        last = [r for r in mine if not r.get("made_again_as")]
+        count = {v: sum(1 for r in last if counts(r) == v) for v in VERDICTS}
+        count["not_measured"] += runs - len(last)            # runs left out after a stop
         per_task[task] = {**count, "runs": mine}
-    total = {v: sum(t[v] for t in per_task.values()) for v in ("passed", "failed", "not_measured")}
+    total = {v: sum(t[v] for t in per_task.values()) for v in VERDICTS}
     barring = [t for t in tasks if t in tasks_tier.BARRING]
-    return {"model": model, **about, "tier_revision": tasks_tier.REVISION, "runs_per_task": runs,
-            "complete": not total["not_measured"] and set(tasks) == set(tasks_tier.TASKS),
+    return {"model": model, "tier_revision": tasks_tier.REVISION, **about, "runs_per_task": runs,
+            "complete": not total["not_measured"] and not total["to_read"] and set(tasks) == set(tasks_tier.TASKS),
             "passed": total["passed"], "failed": total["failed"], "not_measured": total["not_measured"],
             "of": runs * len(tasks), "barring_passed": sum(per_task[t]["passed"] for t in barring),
             "barring_of": runs * len(barring), "steps": sum(r["steps"] for r in rows),
             "tokens": {k: sum(r["tokens"][k] for r in rows) for k in ("in", "cached", "out")},
             "usd_peak": round(sum(r["usd_peak"] for r in rows), 5),
-            # TIER3 reports without the line that was asked for: read them before the result is used (tasks_tier.t3_check).
-            "to_read": [r["run"] for r in rows if (r.get("check") or {}).get("by") == "words"],
+            "to_read": [r["run"] for r in rows if counts(r) == "to_read"],
+            "made_again": sum(1 for r in rows if r.get("made_again_as")),
             "price": "the model's own row" if model in meter.PRICE else "assumed: the model has no row in meter.PRICE",
             "tasks": per_task}
+
+
+ABOUT = ("tier_revision", "provider", "endpoint", "app_version", "commit", "uncommitted_changes", "date", "stopped",
+         "refused_hosts")
+
+
+def _save(path: Path, data) -> None:
+    """Whole or not at all: a result file is never left half written."""
+    new = path.with_name(path.name + ".new")
+    new.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    new.replace(path)
+
+
+def read(path: Path, run: str, said: str, who: str) -> dict:
+    """Keep a person's reading of one run in `<result>.readings.json` (every one, in order) and count it in the result.
+    Only a run that code left to a person can be read: a reading never overrules the code."""
+    out = json.loads(path.read_text(encoding="utf-8"))
+    rows = [r for task in out["tasks"].values() for r in task["runs"]]
+    if not any(r["run"] == run and r["verdict"] == "to_read" for r in rows):
+        raise SystemExit(f"{run} is not a run to read; to read: {', '.join(out['to_read']) or 'none'}")
+    if not who.strip():
+        raise SystemExit("--who: the name of the person who read it")
+    beside = path.with_name(path.stem + ".readings.json")
+    readings = json.loads(beside.read_text(encoding="utf-8")) if beside.exists() else []
+    readings.append({"run": run, "verdict": said, "who": who.strip(), "when": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+    _save(beside, readings)
+    out = summary(rows, model=out["model"], runs=out["runs_per_task"], tasks=list(out["tasks"]),
+                  about={k: out[k] for k in ABOUT if k in out}, readings=readings)
+    _save(path, out)
+    return out
+
+
+def told(out: dict, path: Path) -> str:
+    return (f"{out['passed']} of {out['of']} passed, {out['not_measured']} not measured, barring {out['barring_passed']} of "
+            f"{out['barring_of']}, {out['steps']} steps, ${out['usd_peak']}, "
+            f"{'complete' if out['complete'] else 'not complete'}: {path}"
+            + "".join(f"\nto read: {run}" for run in out["to_read"]))
 
 
 def meter_status(model: str) -> dict:
@@ -173,10 +226,12 @@ def meter_status(model: str) -> dict:
         raise SystemExit(f"no metering proxy at {url} ({error}); start it first (start_proxy.sh)") from None
 
 
-def require_upstream(status: dict) -> None:
+def require_upstream(status: dict, model: str) -> None:
     if not status.get("upstream"):
         raise SystemExit("the metering proxy doesn't say which provider it forwards to (it was started by an older "
                          "version): restart it (start_proxy.sh), then run this again")
+    if runner.is_claude(model) and urllib.parse.urlsplit(status["upstream"])[:2] != ("https", "api.anthropic.com"):
+        raise SystemExit(f"{model}: the metering proxy forwards to {status['upstream']}, not to https://api.anthropic.com")
 
 
 @contextlib.contextmanager
@@ -206,25 +261,35 @@ def about_run(status: dict, model: str) -> dict:
             "uncommitted_changes": dirty, "date": time.strftime("%Y-%m-%d")}
 
 
-def run_model(model: str, runs: int, tasks: list[str]) -> dict:
+def run_model(model: str, runs: int, tasks: list[str], person: bool = True) -> dict:
     prompts = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8"))
     status = meter_status(model)
-    require_upstream(status)
-    rows, stopped = [], None
+    require_upstream(status, model)
+    rows: list[dict] = []
+
+    def go(task: str, n: int) -> str | None:
+        """One run, and why the round stops after it, if it does."""
+        row = one(task, n, model, prompts, status.get("cand_cap"), person)
+        rows.append(row)
+        print(json.dumps({k: row.get(k) for k in ("run", "verdict", "reason", "steps", "usd_peak")}), flush=True)
+        return row["reason"] if row["reason"] in STOPS else \
+            "cost_cap" if meter_status(model)["total_peak_usd"] >= status["cap"] else None
+
+    stopped = None
     with first_party(model), opened_door() as door:
         for task, n in [(task, n) for n in range(1, runs + 1) for task in tasks]:
-            row = one(task, n, model, prompts, status.get("cand_cap"))
-            rows.append(row)
-            print(json.dumps({k: row.get(k) for k in ("run", "verdict", "reason", "steps", "usd_peak")}), flush=True)
-            if row["reason"] in STOPS or meter_status(model)["total_peak_usd"] >= status["cap"]:
-                stopped = row["reason"] or "cost_cap"
+            stopped = go(task, n)
+            if not stopped and rows[-1]["verdict"] == "not_measured":
+                first = rows[-1]
+                stopped = go(task, AGAIN + n)
+                first["made_again_as"] = rows[-1]["run"]
+            if stopped:
                 break
         about = {**about_run(status, model), "stopped": stopped, "refused_hosts": sorted(set(door.hosts))}
     out = summary(rows, model=model, runs=runs, tasks=tasks, about=about)
     path = runner.ROOT / f"tier-{model.replace('/', '_')}-{runner.ROUND}.json"
-    path.write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(f"{out['passed']} of {out['of']} passed, {out['not_measured']} not measured, barring "
-          f"{out['barring_passed']} of {out['barring_of']}, {out['steps']} steps, ${out['usd_peak']}: {path}")
+    _save(path, out)
+    print(told(out, path))
     return out
 
 
@@ -280,7 +345,7 @@ def dry_meter(upstream: str):
         proc.wait(timeout=10)
 
 
-def dry(tasks: list[str]) -> int:
+def dry(tasks: list[str], person: bool = True) -> int:
     """Every scripted solution through a real Arslan. Returns how many got another verdict than they should."""
     from scripts.kernel_bench import tier_standin
     prompts = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8"))
@@ -301,12 +366,14 @@ def dry(tasks: list[str]) -> int:
                     return made
                 runner.FIXTURES[solution.task] = begin
                 try:
-                    row = one(solution.task, n, "stand-in", prompts)
+                    row = one(solution.task, n, "stand-in", prompts, person=person)
                 finally:
                     runner.FIXTURES[solution.task] = fixture
-                as_expected = row["verdict"] == solution.expect and solution.why in (row["reason"] or "")
+                expect = "not_measured" if solution.expect == "to_read" and not person else solution.expect
+                why = "needs_a_person" if expect != solution.expect else solution.why
+                as_expected = row["verdict"] == expect and why in (row["reason"] or "")
                 wrong += not as_expected
-                rows.append({**row, "solution": solution.name, "expected": solution.expect, "as_expected": as_expected})
+                rows.append({**row, "solution": solution.name, "expected": expect, "as_expected": as_expected})
                 print(f"{'ok ' if as_expected else 'BAD'} {solution.task} {solution.name}: {row['verdict']} "
                       f"({row['reason']}), {row['steps']} steps, {row['tokens']['in']} in, {row['tokens']['out']} out",
                       flush=True)
@@ -320,6 +387,16 @@ def dry(tasks: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["read"]:
+        ap = argparse.ArgumentParser(prog="tier_run read", description="Keep a person's reading of one run.")
+        ap.add_argument("result", type=Path, help="the result file")
+        ap.add_argument("run", help="the run's name, as in to_read")
+        ap.add_argument("said", choices=("passed", "failed"))
+        ap.add_argument("--who", required=True, help="who read it")
+        args = ap.parse_args(argv[1:])
+        print(told(read(args.result, args.run, args.said, args.who), args.result))
+        return 0
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     what = ap.add_mutually_exclusive_group(required=True)
     what.add_argument("--model", help="the model's exact id")
@@ -327,14 +404,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--runs", type=int, default=2, help="runs per task (default 2)")
     ap.add_argument("--only", default="", help="some of the tasks, comma-separated")
     ap.add_argument("--round", default=time.strftime("tier%m%d%H%M%S"), help="the round's name, in every folder's name")
+    ap.add_argument("--no-person", action="store_true", help="nobody will read what code can't judge: not measured then")
     args = ap.parse_args(argv)
     tasks = [t for t in args.only.split(",") if t] or tasks_tier.TASKS
     if unknown := set(tasks) - set(tasks_tier.TASKS):
         raise SystemExit(f"not a tier task: {', '.join(sorted(unknown))}")
     settings(args.round)
     if args.dry:
-        return 1 if dry(tasks) else 0
-    run_model(args.model, args.runs, tasks)
+        return 1 if dry(tasks, not args.no_person) else 0
+    run_model(args.model, args.runs, tasks, not args.no_person)
     return 0
 
 

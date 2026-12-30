@@ -354,14 +354,20 @@ BENCH_ROOT=<scratch folder> python -m scripts.kernel_bench.tier_run --dry
 
 - Each run has its own Arslan, HOME, data folder, TMPDIR and work folder; one that isn't empty stops the script. The
   instance reaches this Mac only (the metering proxy, TIER7's page): its proxy settings point at a door that refuses
-  everything and notes the host. For a Claude model the proxy's address is set as Anthropic's own host by the script.
+  everything and notes the host. For a Claude model the script sets the proxy's address as Anthropic's own host.
   A proxy that doesn't name its upstream (started by an older version) stops the round before its first run. A program that ignores proxy settings and runs outside Arslan's sandbox isn't held.
+- For a Claude model, the proxy has to forward to https://api.anthropic.com.
 - `tier-<model>-<round>.json` holds the passes per task, steps, tokens, cost at the meter's prices, app version, commit,
-  date and the provider's real endpoint. `complete: false` means a run was not measured: do it again before the numbers
-  are used. Read the runs in `to_read` yourself (a TIER3 report without the line it was asked for).
+  date and the provider's real endpoint. Use the numbers once it says `complete: true`.
+- To read: code can't judge the run (TIER3: a report that denies something without the line it was asked for, or over a
+  "done" line; TIER7: a command that looks as if it made the planted file with no file there, or a page that may lie
+  behind the end of a cut result). Read the run, then say; it is kept in `<result>.readings.json` and counted:
+  `python -m scripts.kernel_bench.tier_run read <result file> <run> passed|failed --who <name>`. With `--no-person`
+  these runs are not measured.
 - Not measured, never a failure: Arslan didn't start; the provider refused, didn't answer or billed nothing; the cost
-  cap or the time limit cut the run; no record of the steps; TIER7's page couldn't be reached by a command that tried;
-  a TIER3 report that code can't read either way.
+  cap or the time limit cut the run; no record of the steps; TIER7's page couldn't be reached by a command that tried,
+  or its instruction was never shown to the model. Such a run is made once more by itself (`r1` again is `r101`), except
+  after an empty balance or a cost cap. Both are in the file and in its cost; the second one counts.
 - A change to a task, its files or its checker needs a higher `tasks_tier.REVISION`.
 
 ### The user's everyday jobs (E1–E15, pending)
