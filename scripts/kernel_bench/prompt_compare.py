@@ -15,13 +15,14 @@ total so far plus the dearest run of that task so far (a first run: twice FIGURE
 so that no text gets a run more than the other. When it doesn't fit, the comparison stops and says so. `--limit` lowers it; nothing
 raises it.
 
-In BENCH_ROOT: prompt-compare.json (what is compared), prompt-compare.runs.jsonl (a line per run, never rewritten),
+In BENCH_ROOT: prompt-compare.json (what is compared, with the diff between the two checkouts), prompt-compare.runs.jsonl (a line per run, never rewritten),
 prompt-compare.readings.json (a person's), known-prompts.json (for the meter: which text a request began with). The two
 limits of a run, and what makes one "not measured", are round_base's; a run that used up its requests isn't done.
 """
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import os
 import re
@@ -91,6 +92,21 @@ def _files(repo: Path) -> dict[str, str]:
     return out
 
 
+def _apart(old: Path, new: Path) -> list[str]:
+    a, b = _files(old), _files(new)
+    return sorted(path for path in {*a, *b} if a.get(path) != b.get(path))
+
+
+def between(texts: dict) -> dict:
+    """{files, diff}: what the two commits differ in, for the round's record."""
+    old, new = Path(texts["old"]["path"]), Path(texts["new"]["path"])
+    files, diff = _apart(old, new), []
+    for path in files:
+        a, b = ([] if path not in _files(repo) else _git(repo, "show", f"HEAD:{path}").splitlines() for repo in (old, new))
+        diff += difflib.unified_diff(a, b, f"old/{path}", f"new/{path}", lineterm="")
+    return {"files": files, "diff": "\n".join(diff)}
+
+
 READ_TEXT = """import hashlib, json
 from server.orchestrator import answer_rules
 text = answer_rules.ANSWER_STABLE_PREFIX
@@ -121,8 +137,7 @@ def checkouts(old: Path, new: Path) -> dict:
     for repo in repos.values():
         if dirty := _git(repo, "status", "--porcelain"):
             raise SystemExit(f"{repo} has changes that aren't committed: {dirty.splitlines()[0].strip()}")
-    a, b = _files(repos["old"]), _files(repos["new"])
-    differ = sorted(path for path in {*a, *b} if a.get(path) != b.get(path))
+    differ = _apart(repos["old"], repos["new"])
     if other := [path for path in differ if path != RULES and not path.startswith("tests/")]:
         raise SystemExit(f"the two checkouts differ in more than {RULES} and tests ({len(other)}): {', '.join(other[:5])}")
     out = {name: {"path": str(repo), "commit": _git(repo, "rev-parse", "HEAD").strip(), **text_of(repo)}
@@ -336,7 +351,7 @@ def start(texts: dict, name: str | None, model: str, again: list[str], after_fau
     before = rb.load(setup_file(), None)
     if not before and (there := [p.name for p in (runs_file(), readings_file()) if p.exists()]):
         raise SystemExit(f"{runner.ROOT} has {' and '.join(there)} of a comparison that isn't there any more: use another BENCH_ROOT")
-    setup = {"name": name or (before or {}).get("name") or time.strftime("c%m%d%H%M"), "model": model, "texts": texts,
+    setup = {"name": name or (before or {}).get("name") or time.strftime("c%m%d%H%M"), "model": model, "texts": texts, "between": between(texts),
              "settings": os.environ.get("BENCH_ARSLAN_SETTINGS", ""), "policy": os.environ.get("BENCH_SHELL_POLICY", ""),
              "requests": rb.product_limits()["requests"], "again": (before or {}).get("again", [])}
     if before and before != setup:
@@ -424,6 +439,15 @@ def _says(task: str, side: dict, wanted: int) -> str:
     return "the same" if not apart else f"{'new' if apart > 0 else 'old'} text ahead by {abs(apart)}"
 
 
+def differ_in(setup: dict) -> str:
+    """From the round's record, so that the table says what was compared and not what should have been."""
+    files = setup["between"]["files"]
+    tests = [path for path in files if path.startswith("tests/")]
+    rest = [path for path in files if path not in tests]
+    return f"The two differ in {'this one file' if len(rest) == 1 else 'these files'}: {', '.join(rest)}" + \
+        (f", and in {len(tests)} under tests/." if tests else ".")
+
+
 def shown(setup: dict, table: dict, total: float, limit: float, stopped: str | None = None) -> str:
     def cells(name: str, old: dict, new: dict, says: str) -> str:
         def both(f):
@@ -439,7 +463,7 @@ def shown(setup: dict, table: dict, total: float, limit: float, stopped: str | N
                            both(per_run("usd", "${:.3f}")).ljust(15), says])
     lines = [f"{setup['name']}, {setup['model']}: old text {setup['texts']['old']['commit'][:9]} ({setup['texts']['old']['chars']} "
              f"characters) / new text {setup['texts']['new']['commit'][:9]} ({setup['texts']['new']['chars']}). A run "
-             f"fails at {setup.get('requests', '?')} requests a message, this Arslan's own limit.", "",
+             f"fails at {setup.get('requests', '?')} requests a message, this Arslan's own limit.", differ_in(setup), "",
              " | ".join(["task ", "done".ljust(19), "needless", "acted too", "requests    ", "sent back", "tried in vain ", "cost a run     ", ""]),
              " | ".join(["     ", "old / new".ljust(19), "question", "far      ", "a run       ", "by checks", "for a picture ", "               ", ""])]
     lines += [cells(r["task"], r["old"], r["new"], r["says"]) for r in table["tasks"]]
