@@ -333,7 +333,7 @@ def test_a_trash_that_links_to_itself_doesnt_silence_the_move_summary(home, tmp_
 # ── every server-side user of the closed list (the audit's sweep) ────────────────────────────────────────────────────
 
 _SERVER = Path(__file__).resolve().parents[2] / "server"
-_CLOSED_LIST = re.compile(r"\b(?:default_protected|user_secrets|app_data)\(\)|\bclosed_to_reads\(")
+_CLOSED_LIST = re.compile(r"\b(?:default_protected|closed_to_tools|user_secrets|app_data)\(\)|\bclosed_to_reads\(")
 _TAKES_THE_TRASH = re.compile(r"\b(?:trash_paths|closed_to_reads|close_trash|trash_filters)\b")
 #: Each file outside `command_sandbox` that reads the sandbox's closed list, and how it treats the Trash: it takes
 #: the Trash from where the profile does ("takes"), or why it needn't (SECURITY.md names what isn't held).

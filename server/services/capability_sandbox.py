@@ -106,7 +106,8 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
         rules.deny("file-write*", *hold.at_targets)
     held = command_sandbox.held_ancestors(
         [*granted, own, real(root)], [*command_sandbox.default_protected(), *command_sandbox.shared_caches(), peer],
-        planted=command_sandbox.cap6b_spellings(plugin_folder), kept=hold.kept)
+        planted=command_sandbox.cap6b_spellings(plugin_folder), kept=[*hold.kept, *command_sandbox._beside_the_data()],
+        links=command_sandbox.arslan_links())
     if held:
         rules.deny("file-write*", *map(literal, held))
     if hold.by_name:
@@ -117,6 +118,7 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
     # through a link in a granted folder; a copy was killed by AMFI. A server's own code talking to launchd directly
     # (libxpc) stays the open gap #1052 names.
     rules.deny("process-exec", *command_sandbox._no_launchctl())
+    command_sandbox.close_restores(rules)   # what a restore keeps beside the data folder, after its folder and grants
     close_private(rules)                    # #1188, #1190: the per-user temp folder's roots, after its folder and grants
     close_trash(rules)                      # #1162: last, after its own folder and the granted ones open
     return text + "".join(rules.text().splitlines(True)[2:])         # its rules, without a second header
