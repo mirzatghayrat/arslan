@@ -85,6 +85,10 @@ async def test_only_a_command_in_the_sandbox_finds_it(tmp_path, monkeypatch):
     found = {inside: (await terminal_exec.run("echo $PATH", cwd=tmp_path, sandbox=inside, offline=True,
                                               timeout_s=20))["stdout"].strip().split(":") for inside in (True, False)}
     assert found[True][0] == str(OURS.parent) and str(OURS.parent) not in found[True][1:] + found[False]
+    monkeypatch.setattr(command_sandbox, "wrapper", lambda cwd, **kw: [])
+    monkeypatch.setattr(command_sandbox, "available", lambda: False)                        # none can start here
+    bare = await terminal_exec.run("echo $PATH", cwd=tmp_path, sandbox=True, timeout_s=20)
+    assert bare["sandbox"] == "unavailable" and str(OURS.parent) not in bare["stdout"]
 
 
 def _note(output: str) -> str:
@@ -104,6 +108,7 @@ def test_a_script_that_names_macos_own_is_told_the_closed_folder_and_a_template_
         assert note.index("$TMPDIR/name") < note.index("outside_sandbox")
     for other in (f"mktemp: mkdtemp failed on {temp}/x/tmp.aB3: No such file or directory\nx: Operation not permitted\n",
                   "mktemp: mkdtemp failed on /Users/x/tmp.aB3: Operation not permitted\n",
+                  f"cp: {temp}/x: Operation not permitted\n",
                   f"error: couldn't create cache file '{temp}/xcrun_db-Ab' (errno=Operation not permitted)\n"):
         assert "macOS's temp folder" not in _note(other), other
 

@@ -1294,9 +1294,8 @@ def _tool_turn(request: TurnRequest, state: TurnState) -> ToolTurn:
                     tool_trace=state.tool_trace, convo=state.convo, confirm_command=request.confirm_command,
                     confirm_workspace_write=request.confirm_workspace_write, confirm_schedule=request.confirm_schedule,
                     mcp_fail_counts=state.mcp_fail_counts, mcp_hint_logged=state.mcp_hint_logged,
-                    folder_yes=state.folder_yes, conversation_id=request.conversation_id,
-                    log_events=request.log_events, caller=request.caller, turn_adapter=state.adapter,
-                    resolve_callable=state.resolve_callable)
+                    conversation_id=request.conversation_id, log_events=request.log_events, caller=request.caller,
+                    turn_adapter=state.adapter, resolve_callable=state.resolve_callable)
 
 
 def _step_mode(request: TurnRequest, state: TurnState, step: int) -> StepMode:

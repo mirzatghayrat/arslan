@@ -1580,8 +1580,7 @@ def read(task: Task) -> dict:
     if task.state not in ACTIVE:
         task.heard.add(execution_context.current_run_id())
         out |= {"ended": how_it_ended(task), **task.outcome}
-        # for one card (`tool_execute`), as after a foreground run
-        if not terminal_exec.succeeded(out) and task.outcome.pop("net_refused", None):
+        if task.outcome.pop("net_refused", None):       # for one card (`tool_execute`), as after a foreground run
             out |= {"net_refused_by": task.command, "net_unread": task.unread}
     path = task.log.path
     if path is None:

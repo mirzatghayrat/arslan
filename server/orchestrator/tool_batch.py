@@ -538,7 +538,7 @@ async def _execute(request: TurnRequest, state: TurnState, batch: StepBatch, ind
     offline = terminal_exec.OFFLINE.set(True) if wrap_up and name == "run_command" else None
     usable = terminal_exec.PROCESS_USABLE.set("process" in state.wired_keys)
     try:
-        turn = _tool_turn(request, state)
+        turn = replace(_tool_turn(request, state), folder_yes=state.folder_yes)     # no check of the host's has it
         if reads is not None and reads.launchable(index):
             await reads.run(index, lambda key, arguments, **own: _run_tool(
                 key, arguments, json.dumps({"tool": key, "args": arguments}, ensure_ascii=False),
