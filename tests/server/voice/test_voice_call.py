@@ -21,8 +21,21 @@ PCM = base64.b64encode(b"\x01\x00" * 2400).decode()
 KEY = "sk-" + "a1B2c3D4" * 4
 
 
+async def kept_back(until):
+    """Where a test holds an answer back on purpose: `Phone.got` does not wait for a sentence that stands here."""
+    kept_back.now += 1
+    try:
+        return await until
+    finally:
+        kept_back.now -= 1
+
+
+kept_back.now = 0
+
+
 class Phone:
     """The shell's end of a call."""
+    LOOKS = 6000                                                     # without anything new, half a minute at least
 
     def __init__(self, call):
         self.call, self.emit, self.run = call, run_registry.make_emit(CHAT), 1
@@ -42,16 +55,27 @@ class Phone:
     def frame(self, kind: str, **more) -> None:
         self.emit({"type": kind, "run_id": self.run, **more})
 
+    def under_way(self) -> int:
+        """The sentences being made that the test does not hold back itself, and whether something made is not handed over yet. One
+        that waits until he has heard more is not under way, nor is the connection opened early: nothing comes down for either."""
+        call = self.call
+        if call.over:
+            return 0
+        waiting = sum(said.i > call.free for said in call.waiting)
+        at_hand = call.todo.qsize() if call.at is None else call.at.sound.qsize()
+        return len(call.tasks) - waiting - kept_back.now + at_hand + len(call.due)
+
     async def got(self, many: int = 0) -> list:
         """What has come down since the last time: (n, s, text) for `say`, (n, s, "♪") for sound, ("end", n), "stop", or ("stop", n)
-        when only speech n goes. It has all when nothing came for a third of a second. `many`: so many must come before that,
-        however slow the machine."""
-        out, looks = [], 0
-        while looks < 60 or len(out) < many and looks < 6000:
+        when only speech n goes. It has all when nothing came for a third of a second in which the call had nothing under way,
+        however slow the machine; when that does not come about, the test is red. `many`: so many must come before that."""
+        out, looks, quiet = [], 0, 0
+        while quiet < 60 and looks < self.LOOKS or len(out) < many and looks < self.LOOKS:
             looks += 1
             await asyncio.sleep(0.005)
+            quiet = 0 if self.under_way() else quiet + 1
             while not self.call.out.empty():
-                looks = 0
+                looks = quiet = 0
                 c = self.call.out.get_nowait()
                 if c["c"] == "say":
                     out.append((c["n"], c["s"], c["text"]))
@@ -60,6 +84,7 @@ class Phone:
                         out.append((c["n"], c["s"], "♪"))
                 else:
                     out.append((c["c"], c["n"]) if "n" in c else c["c"])
+        assert quiet >= 60, f"the call still has {self.under_way()} under way; so far: {out}"
         return out
 
     def stopped(self, n: int, s: int, dropped: int, by: str = "voice") -> None:
@@ -123,6 +148,32 @@ async def choose(wdb, *, provider="gemini", base_url="", config=1, voice_name=""
         await db.commit()
     if calls._call is not None:                                      # as if he had picked it before the call began
         calls._call.asked = await google.chosen()
+
+
+async def test_a_slow_machine_is_not_taken_for_silence_here(phone, wdb, at_google, monkeypatch):
+    await choose(wdb)
+    holds = google.holds
+
+    async def slowly(begun):
+        await asyncio.sleep(1)                                       # three times what counts as silence
+        return await holds(begun)
+    monkeypatch.setattr(google, "holds", slowly)
+    phone.turn()
+    phone.text("一。")
+    assert await phone.got() == [(1, 1, "♪")]
+
+
+async def test_a_sound_that_never_comes_is_red_and_says_why(phone, wdb, at_google, monkeypatch):
+    await choose(wdb)
+
+    async def never(_request):
+        await asyncio.Event().wait()
+    at_google.answer = never
+    monkeypatch.setattr(phone, "LOOKS", 100)
+    phone.turn()
+    phone.text("一。")
+    with pytest.raises(AssertionError, match="still has 1 under way"):
+        await phone.got()
 
 
 # ── which text becomes which speech ──────────────────────────────────────────
@@ -366,7 +417,7 @@ async def test_a_draft_taken_back_while_it_is_being_handed_over(phone, wdb, at_g
 
     async def answer(request):
         if "错".encode() in request.content:
-            await held.wait()
+            await kept_back(held.wait())
         return quick(request)
     at_google.answer = answer
     phone.turn()
@@ -1027,7 +1078,7 @@ async def test_a_sentence_that_fails_after_he_switched_google_off_is_no_fault_an
 
     async def answer(request):
         if "二。" in json.loads(request.content)["input"][0]["content"][0]["text"]:
-            await off.wait()
+            await kept_back(off.wait())
             return httpx.Response(500)
         return whole(request)
     at_google.answer = answer
@@ -1451,7 +1502,7 @@ async def test_the_end_of_the_call_ends_its_open_requests(phone, wdb, at_google)
 
     async def answer(_request):
         try:
-            await asyncio.sleep(30)
+            await kept_back(asyncio.sleep(30))
         finally:
             ended.append(1)
     at_google.answer = answer
