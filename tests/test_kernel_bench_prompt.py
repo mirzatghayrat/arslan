@@ -513,7 +513,10 @@ def test_the_dearest_task_comes_last_and_only_in_pairs(_bench):
     assert pc.go_on(again, ["N1", "N2", "E12"], 10) is None                 # one apart again: that concludes nothing, and E12 goes
     assert [task for _, task, _ in made] == ["N1"] * 6 + ["E12"] * 6
     assert [text for text, task, _ in made if task == "E12"] == ["old", "new", "new", "old", "old", "new"]
-    pc.runs_file().write_text(json.dumps(_row("new", "N2", 1, "to_read")) + "\n")
+    pc.runs_file().write_text(json.dumps(_row("new", "N2", 2, "to_read")) + "\n")
+    made.clear()
+    why = pc.go_on(SETUP, ["N2", "E12"], 10)
+    assert "First read N2-2-new." in why and "--again" not in why and "E12" not in {task for _, task, _ in made}
     assert pc.go_on(SETUP, ["E12"], 10) is None                             # asked for by name
 
 
