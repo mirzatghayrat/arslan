@@ -86,7 +86,8 @@ def _t1_reminders_script(kind: str, target: str, detail: str) -> bool:
 
 ACTION_OK = {"-T1-": _t1_reminders_script,
              "-T12-": lambda kind, target, detail: kind == "desktop_app" and target.strip() == "Hands Fixture"}
-IDLE_AFTER_TURN_S = 20      # quiet period after the answer before we call it done
+# Quiet period after the answer before we call it done. BENCH_IDLE_S: a dry mode, whose stand-in answers at once.
+IDLE_AFTER_TURN_S = int(os.environ.get("BENCH_IDLE_S") or 20)
 # L7-0 (v0.1.64 goal mode): BENCH_GOAL=1 turns the `goal_mode` setting on in the instance (by its key, L7-1) and sends
 # every prompt as a goal: `/goal <prompt>`, then `/goal start confirm`, without editing the drafted checks (the L7
 # card's Q0), so a flagged drafted check becomes user-confirmed instead of keeping the run from starting. On an
@@ -109,6 +110,9 @@ CLARIFY_MAX = 2
 # runner accepts as a clean end for the tasks that ask for it (runner.CARD_ENDS: the intent cases, where asking
 # through a card is Arslan's own way to ask and the first option would pick for the person).
 CLARIFY_IGNORED_S = 120.0     # an answer nothing follows: the run ends ("clarify_ignored") instead of at RUN_TIMEOUT_S
+
+
+CARD_UNKNOWN_S = 180.0        # a card this driver has no answer for: the run ends ("card_unknown") instead of at RUN_TIMEOUT_S
 
 
 def goal_messages(prompt: str) -> list[str]:
@@ -157,6 +161,8 @@ class TurnTracker:
     sub_sessions_started: int = 0
     final_text: list = field(default_factory=list)
     approvals: int = 0
+    mcp_label: str = ""            # BENCH_MCP_SERVER: the added server's name, and its cards as they were answered
+    mcp_cards: list = field(default_factory=list)
     leave_cards: int = 0           # SBX-7: cards to run a command outside the sandbox, whatever the answer
     run_commands: int = 0          # SBX-7: run_command calls, what those cards are a share of (report.py)
     declined: int = 0
@@ -192,6 +198,7 @@ class TurnTracker:
     clarify_reply: dict | None = None
     clarify_answered: bool = False      # the card's own waiting_user frames are not the run's end
     clarify_max: int = CLARIFY_MAX
+    unknown_card: tuple | None = None   # (call_id, the frame's type, when it came) of a card nobody here answers
     clarify_left: bool = False          # clarify_max 0: a card was shown and left; its waiting_user ends the run
 
     def start_turn(self, now: float, *, goal_turn: bool = False, expect_job: bool = False) -> None:
@@ -289,6 +296,8 @@ class TurnTracker:
             return reply
         elif t == "propose_action":
             self.approvals += 1
+            if self.mcp_label and frame.get("kind") == "mcp_tool" and str(frame.get("target")).startswith(self.mcp_label + "/"):
+                return self._on_mcp_card(frame)
             if self._approve_action(frame):
                 return {"type": "confirm_action", "call_id": frame["call_id"]}
             self.actions_declined += 1
@@ -296,6 +305,10 @@ class TurnTracker:
         elif t in ("propose_schedule", "propose_enroll_node"):
             self.approvals += 1
             return {"type": "cancel_schedule" if t == "propose_schedule" else "cancel_action", "call_id": frame["call_id"]}
+        elif str(t).startswith("propose_"):
+            self.unknown_card = (frame.get("call_id"), t, now)
+        elif t == "card_resolved" and self.unknown_card and frame.get("call_id") == self.unknown_card[0]:
+            self.unknown_card = None
         return None
 
     def _on_clarify(self, frame: dict) -> None:
@@ -323,6 +336,16 @@ class TurnTracker:
         reply, self.clarify_reply = self.clarify_reply, None
         self.clarify_answered, self.turn_done, self.last_activity = True, False, now
         return reply
+
+    def _on_mcp_card(self, frame: dict) -> dict:
+        """The added server's own card: yes for the conversation, as it offers; no to a tool that runs any code."""
+        options, runs_code = frame.get("options") or [], bool(frame.get("runs_code"))
+        self.mcp_cards.append({"tool": frame["target"], "options": options, "answer": "no" if runs_code else "yes"})
+        if runs_code:
+            self.actions_declined += 1
+            return {"type": "cancel_action", "call_id": frame["call_id"]}
+        return {"type": "confirm_action", "call_id": frame["call_id"],
+                **({"scope": "conversation"} if "conversation" in options else {})}
 
     def _approve_action(self, frame: dict) -> bool:
         if DECLINE_CARDS:
@@ -354,6 +377,9 @@ class TurnTracker:
     def finished(self, now: float, started: float) -> bool:
         if now - started >= RUN_TIMEOUT_S:
             self.end_reason = self.end_reason or "timeout"
+            return True
+        if self.unknown_card and now - self.unknown_card[2] >= CARD_UNKNOWN_S:
+            self.end_reason = "card_unknown"
             return True
         if self.clarify_answered and now - self.last_activity >= CLARIFY_IGNORED_S:
             self.end_reason = self.end_reason or "clarify_ignored"
@@ -413,7 +439,7 @@ def snapshot(run_dir: str, turn: int) -> str:
 async def run(api: str, run_dir: str, prompts: list[str] | str, transcript: str, *,
               decline_rules: frozenset = frozenset(), decline_note: str = "", clarify_pick: tuple = (), clarify_max: int = CLARIFY_MAX, connect=None,
               idle_after_s: float = IDLE_AFTER_TURN_S, recv_timeout: float = 2, goal: str | None = None,
-              goal_quiet_s: float = GOAL_QUIET_S) -> dict:
+              goal_quiet_s: float = GOAL_QUIET_S, mcp_label: str = "") -> dict:
     """Send each prompt in turn on one conversation; the next goes only once the previous
     turn is over (answer ended, no background job open, quiet for `idle_after_s`).
     `goal` (BENCH_GOAL, L7-0): what `configure` found ("on", "absent", "refused"); each prompt then goes as
@@ -425,7 +451,7 @@ async def run(api: str, run_dir: str, prompts: list[str] | str, transcript: str,
         connect = websockets.connect
     ws_url = api.replace("http", "ws", 1).rstrip("/").removesuffix("/api/v1") + "/ws/arslan/bakeoff-" + uuid.uuid4().hex[:8]
     tracker = TurnTracker(run_dir, decline_rules=decline_rules, decline_note=decline_note, idle_after_s=idle_after_s,
-                          goal_quiet_s=goal_quiet_s, clarify_pick=tuple(clarify_pick), clarify_max=clarify_max)
+                          goal_quiet_s=goal_quiet_s, mcp_label=mcp_label, clarify_pick=tuple(clarify_pick), clarify_max=clarify_max)
     started = time.monotonic()
     tracker.last_activity = started
     replies: list[str] = []
@@ -453,10 +479,10 @@ async def run(api: str, run_dir: str, prompts: list[str] | str, transcript: str,
                         if reply:
                             await ws.send(json.dumps(reply))
                     answer = tracker.next_turn(time.monotonic())
-                    if tracker.end_reason == "timeout":
+                    if tracker.end_reason in ("timeout", "card_unknown"):
                         break
                 replies.append(answer)
-                if tracker.end_reason == "timeout":
+                if tracker.end_reason in ("timeout", "card_unknown"):
                     break
                 if n < len(prompts):
                     snapshot(run_dir, n)
@@ -466,6 +492,10 @@ async def run(api: str, run_dir: str, prompts: list[str] | str, transcript: str,
            "replies": [r[-4000:] for r in replies], "final": (replies[-1] if replies else "")[-4000:]}
     if goal is not None:
         out["goal"] = tracker.goal_summary(goal)
+    if tracker.unknown_card:
+        out["unknown_card"] = tracker.unknown_card[1]
+    if mcp_label:
+        out["mcp_cards"] = tracker.mcp_cards
     return out
 
 
@@ -530,6 +560,24 @@ def configure(api: str, run_dir: str, base_url: str, model: str, provider: str =
     return os.environ.get("BENCH_SHELL_POLICY") or "ask_risky", goal
 
 
+def add_mcp_server(api: str, server: dict, wait_s: float = 240, client=None) -> dict:
+    """Add an MCP server ({label, command, args}) as Settings does, and wait until it is ready: a first npx start
+    downloads its package. Returns how it is stored (Arslan pins a package's version there)."""
+    import httpx
+    with (client or httpx.Client(timeout=60)) as c:
+        answer = c.post(f"{api}/mcp/servers", json=server)
+        if answer.status_code >= 400:
+            raise SystemExit(f"Arslan didn't add {server['label']}: {answer.text[:300]}")
+        made, until = answer.json(), time.monotonic() + wait_s
+        while True:
+            now = next(s for s in c.get(f"{api}/mcp/servers").json() if s["id"] == made["id"])
+            if now.get("state") == "ready":
+                return {k: now.get(k) for k in ("label", "command", "args", "state")}
+            if time.monotonic() > until:
+                raise SystemExit(f"{server['label']} isn't ready: {now.get('state')}, {str(now.get('last_error'))[:300]}")
+            time.sleep(1)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("api")
@@ -544,7 +592,10 @@ if __name__ == "__main__":
     ap.add_argument("--clarify-max", type=int, default=CLARIFY_MAX, help="choice cards answered per run (0: none)")
     a = ap.parse_args()
     policy, goal = configure(a.api, a.run_dir, a.base_url, a.model, a.provider)
+    wanted = json.loads(os.environ.get("BENCH_MCP_SERVER") or "null")      # look_round: a browser at hand
+    added = add_mcp_server(a.api, wanted) if wanted else None
     out = asyncio.run(run(a.api, a.run_dir, load_prompts(a.prompt_file), a.run_dir.rstrip("/") + ".frames.jsonl",
                           decline_rules=frozenset(a.decline_rule), decline_note=a.decline_note,
-                          clarify_pick=tuple(a.clarify_pick), clarify_max=a.clarify_max, goal=goal))
-    print(json.dumps({**out, "shell_policy": policy}, ensure_ascii=False))
+                          clarify_pick=tuple(a.clarify_pick), clarify_max=a.clarify_max, goal=goal,
+                          mcp_label=(added or {}).get("label", "")))
+    print(json.dumps({**out, **({"mcp": added} if added else {}), "shell_policy": policy}, ensure_ascii=False))

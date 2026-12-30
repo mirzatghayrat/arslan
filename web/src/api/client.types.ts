@@ -1306,4 +1306,6 @@ export interface VoiceOptions {
   keys: { id: number; label: string }[];
   voices: string[];
   chosen: number | null;
+  /** Why the last call went on with the Mac's voice after Google's; null: it did not. */
+  changed?: 'limit' | 'failed' | null;
 }

@@ -66,7 +66,7 @@ export default function CallVoice({ configId, voice, configs, onChange, locale =
     return () => { alive = false; };
   }, [configs]);
 
-  const { keys, voices, chosen } = options && options !== 'failed' ? options : { keys: [], voices: [], chosen: UNKNOWN };
+  const { keys, voices, chosen, changed } = options && options !== 'failed' ? options : { keys: [], voices: [], chosen: UNKNOWN, changed: null };
   // A pick that was saved holds; without one, or when the save failed and `configId` went back, what the server says does.
   const holds = picks !== null && (configId !== picks.before || configId === picks.last);
   const shown = holds ? configId : String(chosen ?? '');
@@ -80,6 +80,8 @@ export default function CallVoice({ configId, voice, configs, onChange, locale =
     <SettingRow testId="call-voice-setting" name={t('settings.labelCallVoice')} short={<Default google={google} locale={locale} english={english} />} changed={shown !== '' && shown !== UNKNOWN}
       full={onlyDefault ? <><p>{t('settings.callVoiceDesc')}</p><p>{t('settings.callVoiceNoKey')}</p></> : undefined}
       below={onlyDefault ? undefined : <div className="flex flex-col gap-2 text-[12px] leading-snug text-muted-foreground">
+        {google && changed ? <p data-testid="call-voice-changed" className="text-foreground">
+          {t(changed === 'limit' ? 'settings.callVoiceLimit' : 'settings.callVoiceFailed')}</p> : null}
         <p>{t('settings.callVoiceWhen')}</p>
         <p>{t('settings.callVoiceDesc')}</p>
         <p>{t('settings.callVoiceTerms')}</p>

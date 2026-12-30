@@ -11,8 +11,9 @@ _CLOSED = "Server disconnected without sending a response"
 
 
 class Failed(Exception):
-    """There was no sound, or not all of it. Says why without the text or a key. `how`, for the count: "slow", "refused" (it
-    answered, and not with sound) or "fell" (the connection). `unanswered`: it closed before an answer began."""
+    """There was no sound, or not all of it. Says why without the text or a key. `how`, for the count: "slow", "limit" (the
+    account has used up what the service allows), "refused" (it answered otherwise, and not with sound) or "fell" (the
+    connection). `unanswered`: it closed before an answer began."""
     def __init__(self, why: str, how: str = "refused", unanswered: bool = False) -> None:
         super().__init__(why)
         self.how, self.unanswered = how, unanswered
