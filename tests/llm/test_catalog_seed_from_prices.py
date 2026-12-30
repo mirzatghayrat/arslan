@@ -74,7 +74,7 @@ def test_every_priced_row_of_these_providers_is_read_or_skipped_by_name():
 
 @pytest.mark.parametrize(("provider", "added", "expected", "gone"), [
     ("openai", "gpt-6-sol", "gpt-6-sol", "gpt-5.6-sol"),                        # a version with no minor
-    ("anthropic", "claude-sonnet-5-20260601", "claude-sonnet-5-5", None),      # a date is not a minor
+    ("anthropic", "claude-sonnet-5-20260601", "claude-sonnet-5-6", None),      # a date is not a minor
 ])
 def test_a_new_price_row_reaches_the_seed_by_version(monkeypatch, provider, added, expected, gone):
     prices = {**PRICES, added: (1.0, 1.0)}
@@ -86,8 +86,8 @@ def test_a_new_price_row_reaches_the_seed_by_version(monkeypatch, provider, adde
 
 def test_the_drifted_anthropic_seed_is_gone():
     seed = catalog.models_for("anthropic")
-    assert {"claude-opus-4-8", "claude-sonnet-5", "claude-haiku-4-5"}.isdisjoint(seed)
-    assert {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"} <= set(seed)
+    assert {"claude-opus-4-8", "claude-sonnet-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-4-5"}.isdisjoint(seed)
+    assert {"claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"} <= set(seed)
 
 
 def test_every_seed_model_of_a_priced_provider_is_priced_except_the_named_one():
@@ -101,9 +101,9 @@ def test_a_priced_providers_default_is_priced_except_the_named_one():
     assert unpriced == NAMED_EXCEPTIONS
 
 
-def test_anthropic_new_configs_start_on_sonnet_5_5():
-    # ⓪Plan, 2026-11-03 (option b): same price as claude-sonnet-5, newer. Existing configs keep their model.
-    assert _default("anthropic") == "claude-sonnet-5-5"
+def test_anthropic_new_configs_start_on_sonnet_5_6():
+    # Same price as claude-sonnet-5-5, newer (as ⓪Plan chose 5.5 over 5). Existing configs keep their model.
+    assert _default("anthropic") == "claude-sonnet-5-6"
 
 
 def test_unpriced_providers_keep_a_hand_kept_seed():

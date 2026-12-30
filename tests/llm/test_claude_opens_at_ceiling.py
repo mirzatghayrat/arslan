@@ -62,6 +62,7 @@ async def _caps(provider, sent):
 @pytest.mark.parametrize("model, cap", [
     ("claude-sonnet-5-5", 128_000), ("claude-opus-5-5", 128_000), ("claude-opus-4-8", 128_000),
     ("claude-fable-5-2", 128_000), ("claude-mythos-5-2", 128_000), ("claude-haiku-5-5", 128_000),
+    ("claude-opus-5-6", 128_000), ("claude-sonnet-5-6", 128_000),
     ("us.anthropic.claude-sonnet-5-5", 128_000),
     ("claude-haiku-4-5", 64_000), ("claude-haiku-4-5-20251001", 64_000), ("claude-sonnet-4-5-20250929", 64_000),
     ("claude-opus-5-9", 32_768),                      # newer than the table: as an unknown model elsewhere
