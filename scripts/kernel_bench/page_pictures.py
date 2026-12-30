@@ -6,7 +6,7 @@ Chrome runs headless with a profile of its own in a temp folder, removed after, 
 sees the person's own profile. No address resolves for it, so a picture shows what the page is by itself.
 
 `blind` takes two pages and names them by chance. Which is which goes into the key file alone, outside the pictures'
-folder; nothing here prints it.
+folder; nothing here prints it. What is known against a page stands beside its pictures, in notes.txt.
 """
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ def _empty(out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
 
 
-def blind(pages: dict[str, Path], out: Path, key: Path) -> None:
+def blind(pages: dict[str, Path], out: Path, key: Path, notes: dict[str, str] | None = None) -> None:
     """The pages' pictures as page-1-… and page-2-…, the numbers drawn by chance; the key file says which is which."""
     out, key = out.resolve(), key.resolve()
     if key.is_relative_to(out):
@@ -132,7 +132,7 @@ def blind(pages: dict[str, Path], out: Path, key: Path) -> None:
     if key.exists():
         raise SystemExit(f"{key} is there already")
     _empty(out)
-    drawn = list(pages)
+    drawn, beside = list(pages), []
     secrets.SystemRandom().shuffle(drawn)
     with chrome() as address:
         for number, name in enumerate(drawn, 1):
@@ -140,6 +140,11 @@ def blind(pages: dict[str, Path], out: Path, key: Path) -> None:
             for size, data in shots.items():
                 (out / f"page-{number}-{size}.png").write_bytes(data)
             print(f"page {number}: {', '.join(shots)}" + (f"; while loading: {'; '.join(trouble)}" if trouble else ""))
+            if note := (notes or {}).get(name):
+                beside.append(f"page {number}: {note}")
+    if beside:
+        (out / "notes.txt").write_text("\n".join(beside) + "\n", encoding="utf-8")
+        print("\n".join(beside))
     key.parent.mkdir(parents=True, exist_ok=True)
     key.write_text(json.dumps({f"page-{n}": name for n, name in enumerate(drawn, 1)}, indent=1) + "\n", encoding="utf-8")
     key.chmod(0o600)

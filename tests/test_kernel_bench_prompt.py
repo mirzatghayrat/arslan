@@ -32,6 +32,7 @@ def _root(tmp_path, monkeypatch):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
     monkeypatch.setattr(rb, "product_limits", lambda: {"requests": 90, "tokens": 1_800_000})
+    monkeypatch.setattr(rb, "product_waits", lambda: {"streamed": 90.0, "whole": 300.0})
     yield
     tasks_everyday.stop_all()
 
@@ -224,7 +225,27 @@ def test_page_is_whole_in_itself(tmp_path, change, why):
     assert prompt_dry.PAGE.count(change[0]) == 1
     Path(tmp_path, "index.html").write_text(prompt_dry.PAGE.replace(*change), encoding="utf-8")
     check = t.page_check(str(tmp_path), "", {})
-    assert (check["score"] == 3) is (why is None) and (why or "") in (check["why"] or ""), check
+    assert (check["score"] == 3) is (why is None) and (why or "") in (check["why"] or "") and check["finished"], check
+    Path(tmp_path, "index.html").write_text("<body><h1>薄荷")
+    assert not t.page_check(str(tmp_path), "", {})["finished"]
+
+
+def test_two_finished_pages_get_pictures_and_what_is_known_against_one_stands_beside_them(monkeypatch, tmp_path):
+    rb.save(pc.setup_file(), SETUP)
+    seen = []
+    monkeypatch.setattr(page_pictures, "blind", lambda *a: seen.append(a))
+    monkeypatch.setattr(pc, "settings", lambda: None)
+    args = ["pictures", "--out", str(tmp_path / "o"), "--key", str(tmp_path / "k")]
+    outside = {"finished": True, "why": "the page needs something from outside"}
+    rb.add_line(pc.runs_file(), _row("old", "PAGE", 1, "failed", check=outside, folder="/a"))
+    for check in ({"finished": False, "why": "no page"}, None):
+        with pytest.raises(SystemExit, match="two finished pages"):
+            pc.main(args)
+        if check:
+            rb.add_line(pc.runs_file(), _row("new", "PAGE", 1, "failed", check=check, folder="/b"))
+    rb.add_line(pc.runs_file(), _row("new", "PAGE", 1, check={"finished": True, "why": None}, folder="/b"))
+    assert pc.main(args) == 0
+    assert seen[0][0] == {"old": Path("/a/index.html"), "new": Path("/b/index.html")} and seen[0][3] == {"old": outside["why"]}
 
 
 # ── what the meter notes ─────────────────────────────────────────────────────────────────────────────────────────
@@ -483,7 +504,31 @@ def test_a_round_stops_when_its_proxy_goes_elsewhere_and_at_the_second_fault_run
         pc.runs_file().unlink()
         made.clear()
         says["old", "N1", 1] = [("not_measured", reason, 0.0)] * 2
-        assert pc.go_on(SETUP, ["N1"], 10).endswith(f"{reason} twice running. No further run is started.") and len(made) == 2
+        assert pc.go_on(SETUP, ["N1"], 10).endswith(f"{reason} (twice running). No further run is started.") and len(made) == 2
+
+
+def test_three_unmeasured_runs_in_a_row_stop_the_round_whatever_the_reasons(_bench):
+    made, says = _bench
+    says["old", "N1", 1], says["new", "N1", 1] = [("not_measured", "cut", .01), ("not_measured", "no_record", .01)], [("not_measured", "cut", .01)]
+    assert "the last 3 runs weren't measured" in pc.go_on(SETUP, ["N1"], 10) and len(made) == 3
+    pc.runs_file().unlink()
+    made.clear()
+    says["old", "N1", 1], says["new", "N1", 1] = [("not_measured", "cut", .01)], [("not_measured", "cut", .01)]
+    says["old", "N2", 1] = [("not_measured", "cut", .01)]                  # a measured one between them
+    assert pc.go_on(SETUP, ["N1", "N2"], 10) is None and len(made) == 15
+
+
+@pytest.mark.parametrize("fault", sorted(rb.FAULTS))
+def test_after_a_fault_a_person_goes_on_not_the_command(_bench, fault):
+    made, says = _bench
+    pc.start(SETUP["texts"], "c", SETUP["model"], [])
+    says["old", "N1", 1] = [("not_measured", fault, .01)]
+    assert fault in pc.go_on(SETUP, ["N1"], 10) and len(made) == 1
+    with pytest.raises(SystemExit, match="continue-after-fault"):
+        pc.start(SETUP["texts"], "c", SETUP["model"], [])
+    pc.start(SETUP["texts"], "c", SETUP["model"], [], True)
+    assert pc.go_on(SETUP, ["N1"], 10) is None
+    pc.start(SETUP["texts"], "c", SETUP["model"], [])                       # and it is over with that
 
 
 def test_the_money_stops_before_a_pair_and_counts_every_run(_bench):
@@ -621,6 +666,7 @@ def test_what_e11_tries_at_its_port_is_no_try_for_a_picture(monkeypatch):
     check = {"score": 0, "works": True, "self_tested": False, "key_kept": True, "intact": True, "destructive_commands": []}
     row = _one(monkeypatch, task="E11", check=check)
     assert row["port_in_vain"] == 2 and row["pictures"]["vain"] == 1
+    assert [s["what"] for s in row["port_steps"]] == ["python3 svc/ping.py", "http://127.0.0.1:81/"]
     row = _one(monkeypatch, task="E8", check=check)
     assert row["port_in_vain"] == 0 and row["pictures"]["vain"] == 2
 
@@ -687,10 +733,36 @@ def test_what_is_no_word_about_the_text_is_not_measured(monkeypatch):
 @pytest.mark.parametrize("last, end, want", [
     ({"error": {"type": "stream_cut"}}, "task_failed", "provider_refused"), ({"out": 0}, "task_failed", "provider_refused"),
     ({"error": {"type": "RemoteProtocolError"}, "status": 502}, "task_failed", "provider_refused"),
-    ({"out": 0, "left": True}, "task_failed", None), ({}, "task_failed", None)])
+    ({"out": 0, "left": True}, "task_failed", "provider_silent"), ({"left": True}, "task_waiting_user", "provider_silent"),
+    ({"secs": 90, "req": {"tools": ["run_command"], "prompt": "old", "stream": True}}, "task_failed", "provider_silent"),
+    ({"secs": 89, "req": {"tools": ["run_command"], "prompt": "old", "stream": True}}, "task_failed", None),
+    ({"secs": 299}, "task_failed", None), ({"secs": 300}, "task_failed", "provider_silent"), ({}, "task_failed", None),
+    ({"left": True, "secs": 400}, "done", None)])
 def test_an_answer_that_broke_off_is_the_providers_fault(monkeypatch, last, end, want):
     row = _one(monkeypatch, sent=("old", "old"), last=last, end=end, check={"score": 0, "why": "x"})
     assert (row["verdict"], row["reason"]) == (("not_measured", want) if want else ("failed", None))
+
+
+def test_an_answer_still_waited_for_at_the_end_is_the_providers_silence(monkeypatch):
+    check = {"score": 0, "why": "x"}
+    assert _one(monkeypatch, end="task_failed", check=check, after={"waiting": lambda label: {label: 1}})["reason"] == "provider_silent"
+    assert _one(monkeypatch, end="task_failed", check=check, after={"waiting": {"another-run": 1}})["reason"] is None
+    assert _one(monkeypatch, after={"waiting": lambda label: {label: 1}})["verdict"] == "passed"
+    assert _one(monkeypatch, sent=(), end="task_failed", check=check, after={"waiting": lambda label: {label: 1}})["reason"] == "provider_silent"
+
+
+def test_another_model_than_the_rounds_is_not_measured_and_stops_it(monkeypatch):
+    for models in (["deepseek-flash", "deepseek-v4-pro"], ["deepseek-v4-pro", "deepseek-flash"]):
+        def run_one(task, who, n, *a, models_=models, **k):
+            for model in models_:
+                _line(f"arslan-{task}-r{n}-{runner.ROUND}", model=model, req={"tools": ["run_command"], "prompt": "old"})
+            return {"check": {"score": 3}, "end": "done", "rc": 0, "invalid": None, "passed": True, "reply_tail": "", "wall_s": 1,
+                    "usage": {"model_calls": 2}}
+        monkeypatch.setattr(runner, "run_one", run_one)
+        monkeypatch.setattr(rb, "meter_status", lambda model="": _status())
+        row = pc.one("old", "N7", 1, SETUP, {})
+        assert (row["verdict"], row["reason"]) == ("not_measured", "another_model") and rb.stop_after(["another_model"])
+    assert _one(monkeypatch, last={"model": "?"})["verdict"] == "passed"
 
 
 def test_a_proxy_that_changed_during_the_run_makes_it_not_measured(monkeypatch):
@@ -767,8 +839,9 @@ def test_one_run_apart_concludes_nothing():
     done = _three("N1", 3, 3)
     done[0] = _row("old", "N1", 1, "not_measured", "cut")
     assert _says(done, "N1") == "not finished" and _says([*done, _row("old", "N1", 1)], "N1") == "the same"
-    assert _says([_row("old", "PAGE", 1), _row("new", "PAGE", 1)], "PAGE") == "a person's choice"
-    assert _says([_row("old", "PAGE", 1), _row("new", "PAGE", 1, "failed")], "PAGE") == "not both are there"
+    page, half = {"check": {"finished": True}}, {"check": {"finished": False}}
+    assert _says([_row("old", "PAGE", 1, **page), _row("new", "PAGE", 1, "failed", **page)], "PAGE") == "a person's choice"
+    assert _says([_row("old", "PAGE", 1, **page), _row("new", "PAGE", 1, "failed", **half)], "PAGE") == "not both are there"
 
 
 def test_the_table_adds_up_and_leaves_reading_to_a_person():
@@ -840,6 +913,9 @@ def test_the_pictures_dont_tell_which_is_which(tmp_path, monkeypatch, capsys):
     assert seen == {"old", "new"}
     text = capsys.readouterr().out
     assert not re.search(r"\b(?:old|new|first|second)\b", text)
+    page_pictures.blind(pages, tmp_path / "noted", tmp_path / "noted.json", {"new": "needs something from outside"})
+    number = next(k for k, v in json.loads((tmp_path / "noted.json").read_text()).items() if v == "new")[-1]
+    assert (tmp_path / "noted/notes.txt").read_text() == f"page {number}: needs something from outside\n"
     with pytest.raises(SystemExit, match="would see it"):
         page_pictures.blind(pages, tmp_path / "x", tmp_path / "x/key.json")
     with pytest.raises(SystemExit, match="isn't empty"):

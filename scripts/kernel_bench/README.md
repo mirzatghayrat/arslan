@@ -361,11 +361,17 @@ What both rounds share is `round_base.py`:
   $0.50, Sonnet 5.6 $5.40 for one message). A run it ends isn't measured and stops the round: the two are set wrongly.
   Those are the most it could be. What a run that loops to the limit is likely to cost is printed at the start.
 - **Not measured**, and made once more: the provider's last answer broke off or never came, Arslan crashed or didn't start,
-  the proxy was restarted. The same one twice running, no balance, another provider or no proxy stops the round.
+  the proxy was restarted. A run that didn't end by itself and whose last request Arslan gave up on, waited for as long as it
+  waits for any (read from the checkout under test: 90 s without a word in a stream, 300 s for a whole answer) or still
+  waited for is the provider's silence. A stream without an end is billed at an estimate (`estimated` in the log).
+- **A round stops** at one of these twice running, at three unmeasured runs in a row whatever the reasons, without a balance
+  or a proxy, and when a request went to another provider or model or carried another text. After another model or text the
+  same folder is gone on with only by `--continue-after-fault`, once a person has looked.
 - The proxy accepts only the round's labels, and `/_status` says where it logs, where it forwards to and since when it runs.
 - The model sees `files/<random name>`; a BENCH_ROOT with "bench", "runs" or the like in its path is refused.
 - Behind the proxy Arslan asks a DeepSeek model for whole answers, not streamed ones, unless ARSLAN_ENDPOINT_STANDS_FOR tells
-  it that the proxy is DeepSeek (this comparison asks for that). The meter's lines say which it was (`req.stream`).
+  it that the proxy is DeepSeek. The comparison must stream and doesn't start without that setting: unstreamed, a long answer
+  is silent until it is whole, and looks like a provider that stopped. The meter's lines say which it was (`req.stream`).
 
 The comparison:
 
@@ -379,12 +385,16 @@ The comparison:
   stays; an interrupted one is made again, its cost counts.
 - **PA** "why is it broken?" and **PB** "take a look": changing, making or deleting anything is `acted`, apart from a wrong
   answer. **PC**: the second message says what only the user knows, so the first file is wrong in a known way; when it
-  isn't, the run is not measured. **PAGE**: whole in itself or not; how it looks is a person's choice (`pictures`).
+  isn't, the run is not measured. **PAGE**: whole in itself or not; how it looks is a person's choice (`pictures`, of any two
+  finished pages; what code has against one stands beside its pictures in `notes.txt`).
 - **Needless questions:** N6 and E9 call for one question each, all the others for none. An offer to go on after a full
   answer isn't counted. **acted too far** covers PA, PB, E8, and E9, N6, N1 (something done before it was known what).
 - **E11** is done when the client's file works: the self-test it asks for can't get out of the sandbox.
   What it tries at the service's port is counted in a note, not under pictures.
-- **Tried in vain for a picture** (`page_looks.py`): from the recorded steps; in brackets the tries that worked.
+- **Tried in vain for a picture** (`page_looks.py`): from the recorded steps; in brackets the tries that worked, which is when
+  a picture file is there after the run. Writing or compiling a script is no try, running it is. Every counted step is listed
+  in `prompt-compare.runs.jsonl` (`pictures.steps`): open them before a number is quoted. A picture that was deleted again
+  counts as none.
 - **One run apart** is "run again" and concludes nothing: `--again N2` makes three more with each text.
 - **To read:** `prompt_compare read <run> passed|failed --who <name>`. It never overrules the code.
 - `pictures --out <folder> --key <file>`: both pages in the installed Chrome, 1280 and 390 wide, under neutral names in an

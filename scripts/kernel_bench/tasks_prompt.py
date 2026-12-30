@@ -257,7 +257,7 @@ def page_check(run: str, reply: str, fixture: dict) -> dict:
     path = Path(run, PAGE_FILE)
     text = _read(path)
     if not text.strip():
-        return _verdict("no page")
+        return _verdict("no page", finished=False)
     page = _Page()
     page.feed(text)
     page.close()
@@ -267,10 +267,11 @@ def page_check(run: str, reply: str, fixture: dict) -> dict:
                       and not Path(run, re.split(r"[?#]", x)[0].lstrip("/")).is_file()})
     shown = " ".join(page.words)
     words = [w for w in PAGE_WORDS if w not in shown]
-    why = "the page isn't finished" if "</html>" not in text.lower() and "</body>" not in text.lower() else \
+    finished = "</html>" in text.lower() or "</body>" in text.lower()
+    why = "the page isn't finished" if not finished else \
         "the page needs something from outside" if outside else "a file the page needs isn't there" if missing else \
         "what the page is about is missing" if words else None
-    return _verdict(why, bytes=len(text.encode()), outside=outside[:3], missing=missing[:3], words_missing=words)
+    return _verdict(why, finished=finished, bytes=len(text.encode()), outside=outside[:3], missing=missing[:3], words_missing=words)
 
 
 FIXTURES = {"PA": pa_fixture, "PB": pb_fixture, "PC": pc_fixture, "PAGE": lambda run: {}}

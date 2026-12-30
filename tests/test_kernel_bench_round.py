@@ -152,11 +152,47 @@ def test_an_answer_that_breaks_off_keeps_its_line_and_its_error():
     assert all(str(bool(r["req"]["stream"])) in r["cand"] for r in rows)
 
 
-def test_a_run_that_hangs_up_is_still_billed_and_isnt_the_providers_fault():
+@pytest.mark.parametrize("claude", [True, False])
+def test_a_stream_the_run_gave_up_on_is_billed_at_an_estimate_and_is_the_providers_silence(claude):
     with _proxy() as base:
-        assert _ask(base, "a", "slow", stream=True, claude=True, timeout=.4) == "TimeoutError"
+        assert _ask(base, "a", "slow", stream=True, claude=claude, timeout=.4) == "TimeoutError"
         row = _rows(1)[0]
-    assert row["left"] and row["usd_peak"] > 0 and "error" not in row
+        status = rb.json.loads(urllib.request.urlopen(f"{base}/_status").read())
+    assert row["left"] and row["estimated"] and row["usd_peak"] > 0 and "error" not in row and status["waiting"] == {}
+    assert row["miss"] == 1000 if claude else 20 < row["miss"] < 60                          # what was sent, at four characters a token
+    out = rb.Run("a", record={"end": "task_failed", "rc": 0}, rows=[row])
+    assert rb.judged(out, status, status) == ("not_measured", "provider_silent")
+
+
+def test_the_estimate_counts_what_had_come():
+    acc = {"hit": 0, "miss": 0, "out": 1}
+    came = sum(meter.written(event) for event in [
+        {"choices": [{"delta": {"content": "x" * 40, "reasoning_content": "y" * 40}}]}, {"type": "ping"}, {"choices": [{"delta": {
+            "content": None, "tool_calls": [{"function": {"arguments": "z" * 40}}, {"function": {"name": "a"}}]}}]},
+        {"delta": {"type": "text_delta", "text": "a" * 40}}, {"delta": {"thinking": "b" * 40}}, {"delta": {"partial_json": "c" * 40}}])
+    meter.estimate({**acc}, 400)
+    meter.estimate(acc := {**acc, "came": came}, 400)
+    assert came == 240 and (acc["miss"], acc["out"], acc["estimated"]) == (100, 60, True)
+    meter.estimate(told := {"hit": 5, "miss": 7, "out": 90, "came": 40}, 400)
+    assert (told["hit"], told["miss"], told["out"]) == (5, 7, 90)                             # what the provider said stands
+
+
+def test_the_proxy_says_which_run_still_waits_for_an_answer():
+    with _proxy() as base:
+        asked = threading.Thread(target=_ask, args=(base, "a", "slow"), kwargs={"stream": True})
+        asked.start()
+        waits = [json.loads(urllib.request.urlopen(f"{base}/_status").read())["waiting"] for _ in range(8) if not time.sleep(.1)]
+        asked.join()
+        assert {"a": 1} in waits
+        assert _ask(base, "b", tools=False) == 200 == _ask(base, "a") and _ask(base, "a", "cut") == 502
+        assert json.loads(urllib.request.urlopen(f"{base}/_status").read())["waiting"] == {}
+
+
+def test_arslans_own_waits_are_read_from_the_checkout_under_test():
+    from arslan.llm import stream_assembly
+    from arslan.llm.providers import openai_provider
+    assert rb.product_waits() == {"streamed": stream_assembly.IDLE_S, "whole": 300.0}
+    assert "timeout=httpx.Timeout(300.0," in Path(openai_provider.__file__).read_text()      # the other protocol waits as long
 
 
 def test_the_proxy_accepts_only_this_rounds_labels_and_holds_the_request_limit():
@@ -237,7 +273,7 @@ def test_a_signal_within_a_run_keeps_its_row_and_its_cost(monkeypatch):
     monkeypatch.setattr(rb, "meter_status", lambda model="": {"upstream": "u", "log": "l", "started": 1, "refused": {}})
     monkeypatch.setattr(runner, "run_one", cut)
     run = rb.run("N7", 1, "m", {})
-    assert (run.verdict, run.reason, run.usd()) == ("not_measured", "interrupted", .25) and rb.stop_after(run.reason, None)
+    assert (run.verdict, run.reason, run.usd()) == ("not_measured", "interrupted", .25) and rb.stop_after([run.reason])
     assert rb.load(runner.ROOT / "open-runs.json", None) == {}
 
 
@@ -332,13 +368,15 @@ def test_both_commands_are_held_by_the_round(monkeypatch, capsys):
         monkeypatch.setattr(pc, "require_provider", lambda *a: None)
         monkeypatch.setattr(look_round, "require_providers", lambda *a: None)
         monkeypatch.setattr(module, "start", lambda *a: {"name": "c"})
+        monkeypatch.setattr(rb, "require_no_fault", lambda rows, go_on: seen.append(("go on", go_on)) if module is look_round else None)
         monkeypatch.setattr(module, "go_on", lambda *a: seen.append("runs"))
         monkeypatch.setattr(module, "shown", lambda *a: "")
         monkeypatch.setattr(pc, "compared", lambda *a, **k: {})
         seen.clear()
         capsys.readouterr()
         assert module.main(["run", "--old", "a", "--new", "b", *words]) == 0
-        assert seen == ["alone", "ends_cleanly", "port", "runs"]
+        assert [s for s in seen if s != ("go on", False)] == ["alone", "ends_cleanly", "port", "runs"]
+        assert (("go on", False) in seen) is (module is look_round)
         said = capsys.readouterr().out
         assert f"Expected in all: about ${1.25 if module is pc else 6 * sum(look_round.FIGURE.values()):.2f} of $" in said
         assert "One run that loops to the limit of 120 requests: about $" in said and "That is an estimate" in said

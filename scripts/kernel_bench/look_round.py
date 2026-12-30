@@ -113,7 +113,7 @@ def one(model: str, text: str, n: int, setup: dict, prompts: dict) -> dict:
 
 def go_on(setup: dict, limit: float, prepare=None) -> str | None:
     """Every run still to be made. Why it stopped before the end, or None."""
-    prompts, last = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8")), None
+    prompts, recent = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8")), []
     began: dict = {}
     for model in setup["models"]:
         for n in range(1, RUNS + 1):
@@ -132,9 +132,9 @@ def go_on(setup: dict, limit: float, prepare=None) -> str | None:
                     row = one(model, text, n, setup, prompts)
                     rb.add_line(runs_file(), row)
                     print(json.dumps({k: row.get(k) for k in ("run", "text", "verdict", "reason", "usd")}), flush=True)
-                    if rb.stop_after(row["reason"], last):
-                        return rb.stopped(row["run"], row["reason"])
-                    last = row["reason"]
+                    recent.append(rb.why_not_measured(row))
+                    if why := rb.stop_after(recent):
+                        return rb.stopped(row["run"], row["reason"], why)
                     versions = {json.dumps(r["browser"]["args"]) for r in rows() if r.get("browser")}
                     if len(versions) > 1:
                         return "the Playwright package has a new version since the first run: the runs aren't alike"
@@ -194,6 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     go.add_argument("--agreed", action="store_true", help=f"the owner has agreed to at most ${LIMIT:.0f} for this round")
     go.add_argument("--old", type=Path, required=True)
     go.add_argument("--new", type=Path, required=True)
+    go.add_argument("--continue-after-fault", action="store_true", help="go on after another text or model, once a person has looked")
     dry = sub.add_parser("dry", help="a scripted model and a stand-in browser: no network, no key, no cost")
     for one_of in (go, dry):
         one_of.add_argument("--limit", type=limit_of, default=LIMIT)
@@ -216,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
         require_providers(status, texts)
         require_meters(status, args.limit)
         rb.own_port()
+        rb.require_no_fault(rows(), args.continue_after_fault)
         setup = start(texts, "look", list(MODELS))
         left = sum(dearest(m, FIGURE[m]) for m, _, _ in missing(rows()))
         print(f"Expected in all: about ${spent({}) + left:.2f} of ${args.limit:.2f}.\n{rb.cost_of_a_loop(list(MODELS))}", flush=True)
