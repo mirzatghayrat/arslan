@@ -203,6 +203,8 @@ export const api = {
     request<{ token: string }>("/settings/mcp-token/generate", { method: "POST" }),
   /** The voices of a call that can be chosen (Settings). */
   getVoiceOptions: () => request<VoiceOptions>("/voice/options"),
+  /** Whether the default voice would speak in a call in this language, or one he picked. */
+  defaultVoiceSpeaks: async (lang: string) => (await request<{ speaks: boolean }>(`/voice/default?lang=${encodeURIComponent(lang)}`)).speaks === true,
   /** The second ear of a call: how it stands, his press, no longer wanted, and that a call has offered it. */
   getEarModel: () => request<EarModel>("/voice/ear"),
   downloadEarModel: () => request<EarModel>("/voice/ear", { method: "POST" }),

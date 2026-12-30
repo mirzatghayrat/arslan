@@ -261,6 +261,12 @@
           "markdownDescription": "Enables the voice_open_settings command without any pre-configured scope."
         },
         {
+          "description": "Enables the voice_speech_server command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-voice-speech-server",
+          "markdownDescription": "Enables the voice_speech_server command without any pre-configured scope."
+        },
+        {
           "description": "Enables the voice_start command without any pre-configured scope.",
           "type": "string",
           "const": "allow-voice-start",
@@ -367,6 +373,12 @@
           "type": "string",
           "const": "deny-voice-open-settings",
           "markdownDescription": "Denies the voice_open_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the voice_speech_server command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-voice-speech-server",
+          "markdownDescription": "Denies the voice_speech_server command without any pre-configured scope."
         },
         {
           "description": "Denies the voice_start command without any pre-configured scope.",

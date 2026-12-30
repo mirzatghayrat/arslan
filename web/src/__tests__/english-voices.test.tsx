@@ -1,4 +1,4 @@
-/** Picking one of the four English voices in Settings, and when the sentence it plays stops. */
+/** Picking the voice of English calls in Settings, and when the sentence it plays stops. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -14,6 +14,7 @@ import { useCall } from "../call/store";
 import CallModelRow from "../components/settings/CallModelRow";
 import EnglishVoices from "../components/settings/EnglishVoices";
 import { useVoiceModel } from "../lib/callModels";
+import { useOwnVoice } from "../lib/ownVoice";
 
 interface Player { closed: boolean; started: boolean; samples: number[]; over: () => void }
 let players: Player[];
@@ -34,9 +35,9 @@ class Sound {
   }
   async close() { this.me.closed = true; }
 }
-const card = (id: string) => screen.getByTestId(`english-voice-${id}`);
+const menu = () => screen.getByTestId("english-voice") as HTMLSelectElement;
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
-const click = async (id: string) => { fireEvent.click(card(id)); await settle(); };
+const pick = async (id: string) => { fireEvent.change(menu(), { target: { value: id } }); await settle(); };
 
 beforeEach(() => {
   players = [];
@@ -44,37 +45,51 @@ beforeEach(() => {
   api.sampleVoice.mockResolvedValue({ pcm: btoa(String.fromCharCode(0, 64, 0, 192)) });     // 16384 and -16384
   useCall.setState({ call: null });
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); useCall.setState({ call: null }); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); useCall.setState({ call: null }); useOwnVoice.setState({ server: null }); });
 
-it("has the first voice until he picks another, and a click picks one and plays a sentence of it", async () => {
+it("has the first voice until he picks another, and picking one plays a sentence of it", async () => {
   const onChange = vi.fn();
   const { rerender } = render(<EnglishVoices value="" onChange={onChange} />);
-  expect(card("am_fenrir")).toHaveAttribute("aria-pressed", "true");
+  expect([menu().value, menu().options.length]).toEqual(["am_fenrir", 4]);
+  expect(menu().selectedOptions[0]).toHaveTextContent("mouth.voices.am_fenrir · mouth.american");
   expect([players.length, api.sampleVoice.mock.calls.length]).toEqual([0, 0]);
-  await click("bm_daniel");
+  await pick("bm_daniel");
   expect(onChange.mock.calls).toEqual([["bm_daniel"]]);
   expect(api.sampleVoice).toHaveBeenCalledWith("bm_daniel");
   expect(players[0]).toMatchObject({ started: true, closed: false, samples: [0.5, -0.5] });
-  expect(card("bm_daniel")).toHaveAttribute("data-sample", "playing");
   rerender(<EnglishVoices value="bm_daniel" onChange={onChange} />);
-  expect(card("bm_daniel")).toHaveAttribute("aria-pressed", "true");
+  expect(menu().value).toBe("bm_daniel");
   act(() => players[0].over());
-  expect(card("bm_daniel")).not.toHaveAttribute("data-sample");
   expect(players[0].closed).toBe(true);
-  await click("bm_daniel");                                           // the one he has: heard again, not picked again
-  expect([onChange.mock.calls.length, players.length]).toEqual([1, 2]);
+});
+
+it("has his own speech server first while it is there and he said yes to it, and a voice he picked stays", async () => {
+  const at = (o: object) => act(() => useOwnVoice.setState({ server: { name: "Made Up", up: true, said: true, too_long: false, ...o } }));
+  at({});
+  const onChange = vi.fn();
+  const { rerender } = render(<EnglishVoices value="" onChange={onChange} />);
+  expect([menu().value, menu().options.length, menu().options[0].textContent]).toEqual(["", 5, "Made Up"]);
+  rerender(<EnglishVoices value="bm_george" onChange={onChange} />);
+  expect(menu().value).toBe("bm_george");
+  await pick("");
+  expect(onChange.mock.calls).toEqual([[""]]);
+  expect(players.length).toBe(0);                                     // nothing of it is played here
+  rerender(<EnglishVoices value="" onChange={onChange} />);
+  for (const o of [{ up: false }, { said: false }, { said: null }]) {
+    at(o);
+    expect([menu().value, menu().options.length]).toEqual(["am_fenrir", 4]);
+  }
 });
 
 it("stops it when another is picked, when Settings is left and when a call begins", async () => {
   const { unmount } = render(<EnglishVoices value="" onChange={vi.fn()} />);
-  await click("am_michael");
-  await click("bm_george");
+  await pick("am_michael");
+  await pick("bm_george");
   expect(players.map((p) => p.closed)).toEqual([true, false]);
-  expect([card("am_michael").dataset.sample, card("bm_george").dataset.sample]).toEqual([undefined, "playing"]);
   act(() => useCall.setState({ call: begun("c1", 0, 1) }));
   expect(players[1].closed).toBe(true);
   act(() => useCall.setState({ call: null }));
-  await click("bm_daniel");
+  await pick("bm_daniel");
   unmount();
   expect(players[2].closed).toBe(true);
 });
@@ -83,8 +98,7 @@ it("plays nothing that comes after it was stopped", async () => {
   let come: (sound: { pcm: string }) => void = () => {};
   api.sampleVoice.mockReturnValueOnce(new Promise((r) => { come = r; }));
   const { unmount } = render(<EnglishVoices value="" onChange={vi.fn()} />);
-  await click("am_michael");
-  expect(card("am_michael")).toHaveAttribute("data-sample", "coming");
+  await pick("am_michael");
   unmount();
   come({ pcm: btoa("abcd") });
   await settle();
@@ -95,7 +109,7 @@ it("only picks during a call", async () => {
   useCall.setState({ call: begun("c1", 0, 1) });
   const onChange = vi.fn();
   render(<EnglishVoices value="" onChange={onChange} />);
-  await click("bm_george");
+  await pick("bm_george");
   expect(onChange).toHaveBeenCalledWith("bm_george");
   expect([players.length, api.sampleVoice.mock.calls.length]).toEqual([0, 0]);
 });
@@ -104,7 +118,7 @@ it("says so when it couldn't be played, and he has the voice all the same", asyn
   api.sampleVoice.mockRejectedValueOnce(new Error("not now"));
   const onChange = vi.fn();
   render(<EnglishVoices value="" onChange={onChange} />);
-  await click("bm_george");
+  await pick("bm_george");
   expect(screen.getByRole("status")).toHaveTextContent("mouth.noSample");
   expect(onChange).toHaveBeenCalledWith("bm_george");
   expect(players[0].closed).toBe(true);
@@ -113,9 +127,9 @@ it("says so when it couldn't be played, and he has the voice all the same", asyn
 it("takes the note away when he picks another during a call", async () => {
   api.sampleVoice.mockRejectedValueOnce(new Error("not now"));
   render(<EnglishVoices value="" onChange={vi.fn()} />);
-  await click("bm_george");
+  await pick("bm_george");
   act(() => useCall.setState({ call: begun("c1", 0, 1) }));
-  await click("bm_daniel");
+  await pick("bm_daniel");
   expect(screen.queryByRole("status")).toBeNull();
 });
 
@@ -125,9 +139,9 @@ it("stands in Settings only once the download is there", async () => {
   useVoiceModel.setState({ model: null });
   render(<CallModelRow kind="mouth"><EnglishVoices value="" onChange={vi.fn()} /></CallModelRow>);
   await settle();
-  expect(screen.queryByTestId("english-voice-am_fenrir")).toBeNull();
+  expect(screen.queryByTestId("english-voice")).toBeNull();
   act(() => useVoiceModel.setState({ model: { state: "ready", done: total, total, why: null } }));
-  expect(card("am_fenrir")).toBeVisible();
+  expect(menu()).toBeVisible();
 });
 
 it("calls each voice by its own name, the same in every language", () => {

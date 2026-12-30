@@ -12,7 +12,7 @@ const { request, cancelRun, getRun, begun } = vi.hoisted(() => {
 });
 vi.mock("../api/client", async (orig) => {
   const real = await orig<typeof import("../api/client")>();
-  return { ...real, request, api: { ...real.api, cancelRun, getRun } };
+  return { ...real, request, api: { ...real.api, cancelRun, getRun, defaultVoiceSpeaks: async () => false } };
 });
 vi.mock("../call/field", async (orig) => ({ ...(await orig<object>()), drawField: () => () => {} }));
 
@@ -231,6 +231,15 @@ describe("a call", () => {
     await act(async () => { fireEvent.click(screen.getByTestId("call-mute")); });
     expect(useCall.getState().call?.muted).toBe(true);
     expect(screen.getByTestId("call-mute")).toHaveTextContent("call.mute");
+  });
+
+  it.each([["google_failed", "call.noteGoogle"], ["server_failed", "call.noteServer"]])("says which voice stopped, to the end of the call: %s", async (code, note) => {
+    render(<App />);
+    await start();
+    line({ t: "notice", code });
+    expect(screen.getByTestId("call-note")).toHaveTextContent(note);
+    line({ t: "speaking", n: 1, s: 1 });
+    expect(screen.getByTestId("call-note")).toHaveTextContent(note);
   });
 
   it("the window is closed: the call does not start, and that is why", async () => {

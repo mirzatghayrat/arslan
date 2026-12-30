@@ -122,7 +122,7 @@ async def choose(wdb, *, provider="gemini", base_url="", config=1, voice_name=""
         db.add(Setting(key="voice_google_voice", value=voice_name))
         await db.commit()
     if calls._call is not None:                                      # as if he had picked it before the call began
-        calls._call.google = await google.chosen()
+        calls._call.asked = await google.chosen()
 
 
 # ── which text becomes which speech ──────────────────────────────────────────
