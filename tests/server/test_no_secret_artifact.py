@@ -13,7 +13,7 @@ from tests.server.test_file_tools import ws  # noqa: F811, F401 — the workspac
 
 OLD, NEW = "mode=one\ntoken=made-up\n", "mode=two\ntoken=made-up\n"
 NAMES = ["credentials", "Credentials", ".npmrc", ".netrc", ".envrc", ".env~", "server.key.bak", "server.key~",
-         "AuthKey_ABC123.p8"]
+         "AuthKey_ABC123.p8", "cart.p8"]
 
 
 @pytest.fixture(autouse=True)
@@ -21,8 +21,8 @@ def _data(ws, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr("server.config.data_dir", lambda: tmp_path / "data")
 
 
-async def _do(tool: str, path: str, file: Path) -> dict:
-    """The tool as after the user's click on its card: `.npmrc` is a file that runs later."""
+async def _do(tool: str, path: str, file: Path, *, ok: bool = True) -> dict:
+    """The tool as after the user's click on its card: `.npmrc` is a file that runs later. `ok` is whether it works."""
     file_tools.approve_run_later(file.resolve())
     with execution_context.bind_run(7):
         if tool == "edit_file":
@@ -30,7 +30,7 @@ async def _do(tool: str, path: str, file: Path) -> dict:
                                                                 "new_string": "mode=two"})
         else:
             done = await file_tools.WriteFileExecutor().execute({"path": path, "content": NEW})
-    assert done["ok"] is True, done
+    assert done["ok"] is ok, done
     return done
 
 
@@ -45,8 +45,11 @@ async def test_what_a_turn_writes_under_such_a_name_is_not_kept_as_its_file(ws, 
     path.parent.mkdir()
     if not tool.endswith("new"):
         path.write_text(OLD)
-    done = await _do(tool.partition(",")[0], f"own/{name}", path)
-    assert path.read_text() == NEW and "artifact" not in done and _kept() == []
+    # a key file is refused, and so is writing whole over a registry file with a sign-in in it (#1330)
+    ok = not (name.endswith(".p8") or tool == "write_file" and name == ".npmrc")
+    done = await _do(tool.partition(",")[0], f"own/{name}", path, ok=ok)
+    assert (path.read_text() if path.exists() else None) == (NEW if ok else None if tool.endswith("new") else OLD)
+    assert "artifact" not in done and _kept() == []
 
 
 @pytest.mark.parametrize("tool", ["write_file", "edit_file"])
@@ -54,7 +57,8 @@ async def test_the_name_asked_for_counts_when_it_is_a_link(ws, tool):  # noqa: F
     (ws / "dotfiles").mkdir()
     (ws / "dotfiles" / "npm").write_text(OLD)
     os.symlink("dotfiles/npm", ws / ".npmrc")
-    assert "artifact" not in await _do(tool, ".npmrc", ws / ".npmrc") and _kept() == []
+    assert "artifact" not in await _do(tool, ".npmrc", ws / ".npmrc", ok=tool == "edit_file") and _kept() == []
+    assert (ws / "dotfiles" / "npm").read_text() == (NEW if tool == "edit_file" else OLD)
 
 
 @pytest.mark.parametrize("tool", ["write_file", "edit_file"])
@@ -64,7 +68,7 @@ async def test_the_name_the_disk_has_counts(ws, monkeypatch, tool):  # noqa: F81
     assert "artifact" not in await _do(tool, "a.txt", ws / "a.txt") and _kept() == []
 
 
-@pytest.mark.parametrize("name", ["report.md", "credentials.md", "sort.key.ts", "cart.p8"])
+@pytest.mark.parametrize("name", ["report.md", "credentials.md", "sort.key.ts"])
 @pytest.mark.parametrize("tool", ["write_file", "edit_file"])
 async def test_an_ordinary_file_is_kept_as_before(ws, tool, name):  # noqa: F811
     (ws / name).write_text(OLD)
@@ -137,7 +141,8 @@ async def test_links_on_the_way_and_calls_that_failed(ws, tool, old, name):  # n
     for link, to in links.items():
         os.symlink(to, ws / link)
     done = await _try(tool, asked, ws / file, old)
-    assert done["ok"] == (old != "not in there" and "id_rsa" not in file)
+    whole = tool == "write_file" and file == ".npmrc"          # over a registry file with a sign-in in it: refused (#1330)
+    assert done["ok"] == (old != "not in there" and "id_rsa" not in file and not whole)
     assert ("left_out" in done["record"], done.get("no_copy")) == ((False, None) if kept else (True, True))
     assert bool(_kept()) == (kept and done["ok"])
 
