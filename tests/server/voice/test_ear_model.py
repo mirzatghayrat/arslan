@@ -65,6 +65,12 @@ def host(monkeypatch, tmp_path):
     return host
 
 
+async def _until(seen):
+    async with asyncio.timeout(10):
+        while not seen():
+            await asyncio.sleep(0.005)
+
+
 async def _over():
     await asyncio.wait_for(asyncio.wait({MODEL.task}), 10)
     return MODEL.status()
@@ -89,7 +95,7 @@ async def test_two_presses_are_one_download(host):
     host.waits = asyncio.Event()
     MODEL.start()
     first = MODEL.task
-    await asyncio.sleep(0.05)
+    await _until(lambda: MODEL.status()["done"])
     MODEL.start()
     assert MODEL.task is first and MODEL.status()["done"] == 1000
     host.waits.set()
@@ -270,16 +276,17 @@ async def test_removed_nothing_of_it_is_left(host, monkeypatch, when):
     elif when == "stopped":
         host.breaks = [3000, 0, 0, 0]
     elif when == "while it is checked":
-        right = pinned._right
+        right, checked = pinned._right, []
 
         def slow(*file):
             import time
+            checked.append(file)
             time.sleep(0.3)
             return right(*file)
         monkeypatch.setattr(pinned, "_right", slow)
     MODEL.start()
     if when.startswith("while"):
-        await asyncio.sleep(0.1)
+        await _until(lambda: MODEL.status()["done"] if when == "while it comes" else checked)
         assert MODEL.status()["state"] == "downloading"
     else:
         await _over()

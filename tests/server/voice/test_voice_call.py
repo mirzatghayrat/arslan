@@ -21,8 +21,32 @@ PCM = base64.b64encode(b"\x01\x00" * 2400).decode()
 KEY = "sk-" + "a1B2c3D4" * 4
 
 
+async def kept_back(until):
+    """Where a test holds an answer back on purpose: `under_way` does not count what stands here."""
+    kept_back.now += 1
+    try:
+        return await until
+    finally:
+        kept_back.now -= 1
+
+
+kept_back.now = 0
+
+
+def under_way(call) -> int:
+    """What the call works at and the test does not hold back itself: the sentences being made, the connection opened early, what is
+    made and not handed over yet, the text on its way through the gate. Not a sentence that waits until he has heard more."""
+    if call.over:
+        return 0
+    own = len(call.tasks) + (call.opening is not None and not call.opening.done())
+    waiting = sum(said.i > call.free for said in call.waiting)
+    at_hand = 0 if call.speaker.done() else call.todo.qsize() if call.at is None else call.at.sound.qsize()
+    return own - waiting - kept_back.now + at_hand + len(call.due)
+
+
 class Phone:
     """The shell's end of a call."""
+    LOOKS = 6000                                                     # without anything new, half a minute at least
 
     def __init__(self, call):
         self.call, self.emit, self.run = call, run_registry.make_emit(CHAT), 1
@@ -42,16 +66,26 @@ class Phone:
     def frame(self, kind: str, **more) -> None:
         self.emit({"type": kind, "run_id": self.run, **more})
 
-    async def got(self, many: int = 0) -> list:
-        """What has come down since the last time: (n, s, text) for `say`, (n, s, "♪") for sound, ("end", n), "stop", or ("stop", n)
-        when only speech n goes. It has all when nothing came for a third of a second. `many`: so many must come before that,
-        however slow the machine."""
-        out, looks = [], 0
-        while looks < 60 or len(out) < many and looks < 6000:
+    async def settled(self) -> None:
+        """Until the call has had nothing under way for a third of a second; what came down stays where it is."""
+        looks = quiet = 0
+        while quiet < 60 and looks < self.LOOKS:
             looks += 1
             await asyncio.sleep(0.005)
+            quiet = 0 if under_way(self.call) else quiet + 1
+        assert quiet >= 60, f"the call still has {under_way(self.call)} under way"
+
+    async def got(self, many: int = 0) -> list:
+        """What has come down since the last time: (n, s, text) for `say`, (n, s, "♪") for sound, ("end", n), "stop", or ("stop", n)
+        when only speech n goes. It has all when nothing came for a third of a second in which the call had nothing under way,
+        however slow the machine; when that does not come about, the test is red. `many`: so many must come before that."""
+        out, looks, quiet = [], 0, 0
+        while quiet < 60 and looks < self.LOOKS or len(out) < many and looks < self.LOOKS:
+            looks += 1
+            await asyncio.sleep(0.005)
+            quiet = 0 if under_way(self.call) else quiet + 1
             while not self.call.out.empty():
-                looks = 0
+                looks = quiet = 0
                 c = self.call.out.get_nowait()
                 if c["c"] == "say":
                     out.append((c["n"], c["s"], c["text"]))
@@ -60,6 +94,7 @@ class Phone:
                         out.append((c["n"], c["s"], "♪"))
                 else:
                     out.append((c["c"], c["n"]) if "n" in c else c["c"])
+        assert quiet >= 60, f"the call still has {under_way(self.call)} under way; so far: {out}"
         return out
 
     def stopped(self, n: int, s: int, dropped: int, by: str = "voice") -> None:
@@ -123,6 +158,32 @@ async def choose(wdb, *, provider="gemini", base_url="", config=1, voice_name=""
         await db.commit()
     if calls._call is not None:                                      # as if he had picked it before the call began
         calls._call.asked = await google.chosen()
+
+
+async def test_a_slow_machine_is_not_taken_for_silence_here(phone, wdb, at_google, monkeypatch):
+    await choose(wdb)
+    holds = google.holds
+
+    async def slowly(begun):
+        await asyncio.sleep(1)                                       # three times what counts as silence
+        return await holds(begun)
+    monkeypatch.setattr(google, "holds", slowly)
+    phone.turn()
+    phone.text("一。")
+    assert await phone.got() == [(1, 1, "♪")]
+
+
+async def test_a_sound_that_never_comes_is_red_and_says_why(phone, wdb, at_google, monkeypatch):
+    await choose(wdb)
+
+    async def never(_request):
+        await asyncio.Event().wait()
+    at_google.answer = never
+    monkeypatch.setattr(phone, "LOOKS", 100)
+    phone.turn()
+    phone.text("一。")
+    with pytest.raises(AssertionError, match=r"still has \d under way; so far: \[\]"):
+        await phone.got()
 
 
 # ── which text becomes which speech ──────────────────────────────────────────
@@ -366,7 +427,7 @@ async def test_a_draft_taken_back_while_it_is_being_handed_over(phone, wdb, at_g
 
     async def answer(request):
         if "错".encode() in request.content:
-            await held.wait()
+            await kept_back(held.wait())
         return quick(request)
     at_google.answer = answer
     phone.turn()
@@ -978,7 +1039,7 @@ async def test_a_voice_picked_during_a_call_is_for_the_next_one(phone, wdb, at_g
     await stored(wdb, voice_google_config_id="1", voice_google_voice="Puck")
     assert await spoken(phone, 1, "一。") == [(1, 1, "一。"), ("end", 1)]
     phone.step(1)
-    await settle()
+    await phone.settled()
     assert at_google.asked == at_google.opened == []                 # this call began with the Mac's voice
     second = Phone(await calls.begin(CHAT, "call-2", "zh-CN"))
     assert await spoken(second, 1, "二。") == [(1, 1, "♪"), ("end", 1)]
@@ -1012,7 +1073,7 @@ async def test_what_ends_googles_voice_holds_at_once_and_for_the_rest_of_the_cal
     opened = len(at_google.opened)
     monkeypatch.setattr(google, "_used", None)
     phone.step(1)
-    await settle()
+    await phone.settled()
     assert await spoken(phone, 2, "二。") == [(2, 1, "二。"), ("end", 2)] and not phone.call.notice          # he did it himself
     if how == "switched off":
         await stored(wdb, voice_google_config_id="1")                # and on again: for the next call
@@ -1027,7 +1088,7 @@ async def test_a_sentence_that_fails_after_he_switched_google_off_is_no_fault_an
 
     async def answer(request):
         if "二。" in json.loads(request.content)["input"][0]["content"][0]["text"]:
-            await off.wait()
+            await kept_back(off.wait())
             return httpx.Response(500)
         return whole(request)
     at_google.answer = answer
@@ -1046,15 +1107,10 @@ async def test_a_sentence_that_fails_after_he_switched_google_off_is_no_fault_an
 # ── the connection to Google, opened while the model works ──────────────────
 # What must never happen: something leaves without Google's voice in a call, or the voice waits for it.
 
-async def settle():
-    for _ in range(60):
-        await asyncio.sleep(0.005)
-
-
 async def test_a_step_opens_it_with_no_key_and_no_text(phone, wdb, at_google):
     await choose(wdb)
     phone.turn()
-    await settle()
+    await phone.settled()
     (request,) = at_google.opened
     assert (request.method, str(request.url)) == ("HEAD", "https://generativelanguage.googleapis.com/")
     assert await request.aread() == b"" and "test-key" not in str(request.headers) and "x-goog-api-key" not in request.headers
@@ -1070,7 +1126,7 @@ async def test_nothing_leaves_otherwise(phone, wdb, at_google, why):
     if why == "no call":
         phone.call.close()
     voice.turn_lines("c-other" if why == "another conversation" else CHAT, 1)
-    await settle()
+    await phone.settled()
     assert at_google.opened == at_google.asked == []
 
 
@@ -1079,46 +1135,46 @@ async def test_one_attempt_at_a_time_and_none_while_the_connection_is_fresh(phon
     door = asyncio.Event()
 
     async def slow():
-        await door.wait()
+        await kept_back(door.wait())
         return httpx.Response(404)
 
     at_google.door = slow
     phone.turn()
     for _ in range(3):
-        await settle()
+        await phone.settled()
         phone.step()
     assert len(at_google.opened) == 1
     door.set()
-    await settle()
+    await phone.settled()
     phone.step()
-    await settle()
+    await phone.settled()
     assert len(at_google.opened) == 1
     monkeypatch.setattr(google, "_used", google._used - google.FRESH_S - 1)
     phone.step()
-    await settle()
+    await phone.settled()
     assert len(at_google.opened) == 2
 
 
 async def test_a_sentence_keeps_it_fresh_and_a_request_that_broke_off_does_not(phone, wdb, at_google, monkeypatch):
     await choose(wdb)
     phone.turn()
-    await settle()
+    await phone.settled()
     monkeypatch.setattr(google, "_used", google._used - google.FRESH_S - 1)
     phone.text("Hello there.")
-    await settle()
+    await phone.settled()
     phone.step()
-    await settle()
+    await phone.settled()
     assert len(at_google.opened) == 1
 
     async def never(request):
-        await asyncio.Event().wait()
+        await kept_back(asyncio.Event().wait())
 
     at_google.answer = never
     phone.text("And one more.")
-    await settle()
+    await phone.settled()
     phone.stopped(1, 1, 1)                                         # closes the request, and its connection with it
     phone.step()
-    await settle()
+    await phone.settled()
     assert len(at_google.opened) == 2
 
 
@@ -1137,7 +1193,7 @@ async def test_when_it_fails_he_hears_and_reads_nothing_of_it_and_no_sentence_wa
             raise httpx.ConnectError("no")
         if door == "broken":
             raise RuntimeError("whatever")
-        await asyncio.Event().wait()
+        await kept_back(asyncio.Event().wait())
 
     at_google.door = bad
     await choose(wdb)
@@ -1161,8 +1217,9 @@ async def test_after_google_failed_the_rest_of_the_call_is_the_macs_voice_also_w
             if "四" in asked[-1]:
                 made.set()
             return whole(request)
-        await made.wait()                                            # the third and the fourth are there already
-        await asyncio.sleep(0.05)
+        await made.wait()
+        while len(phone.call.tasks) > 1:                             # the third and the fourth are there already
+            await asyncio.sleep(0.005)
         if breaks == "before":
             return httpx.Response(500)
         return httpx.Response(200, text=whole(request).text.replace("data: [DONE]", 'data: {"event_type": "error"}'))
@@ -1218,17 +1275,17 @@ async def test_once_google_failed_no_step_of_the_call_opens_a_connection(phone, 
     await choose(wdb)
     at_google.answer = lambda request: httpx.Response(500)
     phone.turn()
-    await settle()
+    await phone.settled()
     phone.text("Hello there.")
-    await settle()
+    await phone.settled()
     assert phone.call.failed and len(at_google.opened) == 1
     monkeypatch.setattr(google, "_used", None)
     phone.step()
-    await settle()
+    await phone.settled()
     assert len(at_google.opened) == 1
     phone.turn(8)                                                  # nor the next reply
     phone.step(8)
-    await settle()
+    await phone.settled()
     assert len(at_google.opened) == 1
 
 
@@ -1237,14 +1294,14 @@ async def test_the_end_of_the_call_ends_an_attempt(phone, wdb, at_google):
 
     async def hangs():
         try:
-            await asyncio.Event().wait()
+            await kept_back(asyncio.Event().wait())
         finally:
             ended.set()
 
     at_google.door = hangs
     await choose(wdb)
     phone.turn()
-    await settle()
+    await phone.settled()
     phone.call.close()
     await asyncio.wait_for(ended.wait(), 1)
 
@@ -1278,7 +1335,7 @@ async def test_the_sentence_goes_over_the_connection_that_was_opened(phone, wdb,
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     await choose(wdb)
     phone.turn()
-    await settle()
+    await phone.settled()
     phone.text("Hello there.")
     phone.frame("stream_end")
     assert await phone.got() == [(1, 1, "♪"), ("end", 1)]
@@ -1441,7 +1498,6 @@ async def test_a_sentence_google_never_ends_is_given_up(phone, wdb, at_google, m
     monkeypatch.setattr(calls, "_LONGEST_S", longest)
     phone.turn()
     phone.text("一。")
-    await asyncio.sleep(0.6)
     assert [x[2] for x in await phone.got() if len(x) == 3][-1] == "一。" and phone.call.failed
 
 
@@ -1451,22 +1507,21 @@ async def test_the_end_of_the_call_ends_its_open_requests(phone, wdb, at_google)
 
     async def answer(_request):
         try:
-            await asyncio.sleep(30)
+            await kept_back(asyncio.sleep(30))
         finally:
             ended.append(1)
     at_google.answer = answer
     phone.turn()
     phone.text("一。二。")
     await phone.got()
-    phone.call.close()
-    await asyncio.sleep(0.05)
+    await hung_up(phone.call)
     assert len(at_google.asked) == 2 == len(ended)
 
 
 async def test_a_draft_that_had_not_gone_down_yet_does_not(phone):
     phone.turn()
     phone.text("错的。")
-    await asyncio.sleep(0.1)
+    await phone.settled()
     assert phone.call.out.qsize() == 1                          # made, and the shell has not fetched it
     phone.frame("stream_restart", label=label("stream_correction"), keep="")
     phone.text("对的。")
@@ -1526,11 +1581,17 @@ async def test_the_lines_go_down_as_json_and_the_calls_end_with_the_connection(w
 
 
 async def _until_quiet(lines):
-    """What comes down until nothing more does, without the signs of life."""
+    """What comes down until nothing more does, without the signs of life: one a second, and the first after the call has nothing
+    under way is the end."""
+    signs = 0
     async for line in lines:
-        if not line.strip():
+        if line.strip():
+            yield line
+        elif (call := calls._call) is None or not under_way(call) and call.out.empty():
             return
-        yield line
+        else:
+            signs += 1
+            assert signs < 30, f"the call still has {under_way(call)} under way"
 
 
 async def test_the_window_gets_the_words_of_a_sentence_once_and_before_its_sound(wdb, at_google):
