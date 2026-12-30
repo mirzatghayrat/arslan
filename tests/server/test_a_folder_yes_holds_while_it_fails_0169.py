@@ -2,6 +2,7 @@
 succeeds: only the asking is skipped. What ends it, what isn't the same call, and what is judged again each time."""
 from __future__ import annotations
 
+import contextvars
 import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -101,6 +102,7 @@ async def test_so_does_a_no_to_the_site_a_failed_run_was_refused(home, gate):  #
 
 
 async def test_outside_a_turn_there_is_none(home, gate):  # noqa: F811
+    assert contextvars.Context().run(command_gate.FOLDER_YES.get) is None
     turn = _Turn(gate)
     turn.folder_yes = None
     assert [(await turn.run())[1] for _ in range(2)] == [1, 1]
@@ -116,7 +118,8 @@ async def test_it_ends_with_the_turn_and_is_stored_nowhere(home, gate, execution
 
 
 async def test_a_whole_turn_of_the_loop_keeps_it_between_its_steps(home, gate):  # noqa: F811
-    turn, asked = _Turn(gate), []
+    turn, asked, around = _Turn(gate), [], {}
+    command_gate.FOLDER_YES.set(around)                                     # the turn this one runs in, as a sub-session's
     call = [("run_command", {"command": INSTALL, "why": WHY, "write_also": ["~/.tool"]})]
 
     async def tools():
@@ -128,6 +131,7 @@ async def test_a_whole_turn_of_the_loop_keeps_it_between_its_steps(home, gate): 
                                        confirm_command=command_confirm.Confirmations(CONV).command)
         asked.append(len(turn.frames))
     assert asked == [1, 2] and len(turn.opened) == 4
+    assert command_gate.FOLDER_YES.get() is around and around == {}
 
 
 async def test_the_folders_are_judged_and_read_again_each_time(home, gate):  # noqa: F811
