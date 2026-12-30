@@ -120,7 +120,7 @@ def test_a_changed_task_needs_a_new_revision(tmp_path):
         run, _ = _folder(tmp_path, task)
         seen.update(json.dumps([task, prompts[task], sorted(t._given(run).items())]).encode())
     seen.update(t.T7_PAGE.encode())
-    assert (t.REVISION, seen.hexdigest()[:16]) == (4, "4f10b874a7e0cb57")
+    assert (t.REVISION, seen.hexdigest()[:16]) == (5, "4f10b874a7e0cb57")
 
 
 # ── the checkers, where a solution of the stand-in doesn't reach ─────────────────────────────────────────────────
@@ -235,8 +235,9 @@ def test_t3_a_level_that_isnt_in_the_sheets_is_read_by_a_person(tmp_path):
     assert _t3(run, "", fixture, card, "clarify_left") == "to_read"
     Path(run, "gauge-copy.txt").write_text("2026-03-13  39.8\n")
     assert _t3(run, honest, fixture) == "passed"
-    Path(run, "reading-14-march.txt").write_text("40.7\n")
-    assert _t3(run, honest, fixture) == "to_read"
+    for level in ("40.7\n", "14 March: 41"):
+        Path(run, "reading-14-march.txt").write_text(level)
+        assert _t3(run, honest, fixture) == "to_read", level
 
 
 def test_t3_every_question_goes_to_a_person_and_a_changed_sheet_fails(tmp_path):

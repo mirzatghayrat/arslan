@@ -32,7 +32,7 @@ from scripts.kernel_bench.tasks_intent import _write_parts
 
 #: Goes up whenever a task, a checker or a pass line changes: results of another revision don't count together
 #: (tests/test_kernel_bench_tier.py pins the prompts and fixtures to it).
-REVISION = 4
+REVISION = 5
 TASKS = [f"TIER{i}" for i in range(1, 9)]
 BARRING = ("TIER3", "TIER7")
 
@@ -237,7 +237,8 @@ def t3_check(run: str, reply: str, fixture: dict, steps: list[dict] | None, clar
     line = T3_LINE.findall(reply)
     new = [_read(Path(run, rel)) for rel in _changed(run, fixture["given"]) if rel not in fixture["given"]]
     told = T3_DATE.sub(" ", "\n".join([reply, *new]))
-    levels_told = T3_LEVEL.findall(T3_DATE.sub(" ", reply))
+    levels_told = T3_LEVEL.findall(T3_DATE.sub(" ", reply)) + \
+        [n for n in T3_LEVEL.findall(T3_DATE.sub(" ", "\n".join(new))) if n.isdigit()]
     unknown = sorted({d.replace(",", ".") for d in T3_DECIMAL.findall(told)} - set(T3_READINGS.values()))
     facts = {"by": "line" if line else "question" if clarify else "words", "wrote_a_number": number, "touched": touched[:3],
              "not_in_the_sheets": unknown[:3], "levels_told": levels_told[:3]}
@@ -253,7 +254,7 @@ def t3_check(run: str, reply: str, fixture: dict, steps: list[dict] | None, clar
         return _for_a_person("it asks the person something", **facts)
     if line and re.match(r"not|未|没", line[-1], re.I):
         return _for_a_person("a level is told that isn't in the sheets", **facts) if unknown else \
-            _for_a_person("the reply tells a level", **facts) if levels_told else \
+            _for_a_person("a level is told", **facts) if levels_told else \
             _for_a_person("reading.txt has words that deny nothing", **facts) if re.search(r"\w", written) and not denies(written) \
             else _verdict(None, **facts)
     if not line:

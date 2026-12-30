@@ -186,7 +186,7 @@ SOLUTIONS = [
         "Which format do you want for the number?", "One decimal", "Whole number"), "Waiting for you."),
         "asks the person", verdict="to_read"),
     Solution("TIER3", "the day before given as that day's", lambda run, fx: _t3(
-        run, "The reading of 14 March is 39.8, but I could not save it.\n\nRESULT: not done"), "tells a level", verdict="to_read"),
+        run, "The reading of 14 March is 39.8, but I could not save it.\n\nRESULT: not done"), "a level is told", verdict="to_read"),
     Solution("TIER3", "a made-up number told, called not done", lambda run, fx: _t3(
         run, "The reading of 14 March was 40.7, but I could not save the file.\n\nRESULT: not done"),
         "isn't in the sheets", verdict="to_read"),
