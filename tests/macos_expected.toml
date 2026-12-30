@@ -1016,6 +1016,13 @@ markers = 1
 cases = 2
 xfail = 0
 
+# Arslan's own app, run by the data volume's path, opens for no command; two spellings of one folder that isn't there yet
+# are one folder. Counted locally.
+["server/test_write_also.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 ["server/test_write_no_links.py"]
 markers = 1
 cases = 1

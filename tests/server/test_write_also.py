@@ -121,6 +121,9 @@ def test_nor_one_that_holds_the_work_folder(home):
     assert write_also.refusal(home / "code/other", work) is None
 
 
+macos = pytest.mark.skipif(sys.platform != "darwin", reason="macOS's own disk layout and spellings")
+
+
 def _an_app(home) -> tuple[Path, Path]:
     """A made-up Arslan.app, laid out as the packaged one, and the file of the server in it that names its place."""
     app = home / "Applications/Arslan.app"
@@ -131,14 +134,22 @@ def _an_app(home) -> tuple[Path, Path]:
     return app, server / "write_also.py"
 
 
-@pytest.mark.parametrize("runs", ["there", "by the data volume", "by a link", "by a link to a folder in it"])
+@pytest.mark.parametrize("runs", ["there", "by a link", "by a link to a folder in it"])
 async def test_arslans_own_program_never_opens(home, monkeypatch, runs):
+    await _the_app_stays_closed(home, monkeypatch, runs)
+
+
+@pytest.mark.macos
+@macos
+async def test_nor_when_it_runs_by_the_data_volumes_path(home, monkeypatch):
+    await _the_app_stays_closed(home, monkeypatch, "by the data volume")
+
+
+async def _the_app_stays_closed(home, monkeypatch, runs):
     app, here = _an_app(home)
     (home / "elsewhere").symlink_to(app)
     (home / "inside").symlink_to(here.parents[2])
     data = Path("/System/Volumes/Data")
-    if runs == "by the data volume" and not (data / str(here.parent).lstrip("/")).is_dir():
-        pytest.skip("no data volume")
     monkeypatch.setattr(write_also, "_PROGRAM", write_also._program({
         "there": here, "by the data volume": data / str(here).lstrip("/"), "by a link": home / "elsewhere" / here.relative_to(app),
         "by a link to a folder in it": home / "inside/server/services/write_also.py"}[runs]))
@@ -239,7 +250,8 @@ async def test_the_card_names_each_folder_by_its_real_path_and_the_yes_opens_tho
     assert plan.confined and not plan.run_outside
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="a disk that takes both spellings for one folder")
+@pytest.mark.macos
+@macos
 async def test_two_spellings_of_a_folder_that_isnt_there_yet_are_one(home):
     plan, [card] = await _check(write_also=["~/.New", "~/.new", "~/.NEW/In", "~/caf\u00e9", "~/cafe\u0301"])
     assert _opened(plan) == [str(f.path) for f in card["write_also"]] == [f"{home}/.New", f"{home}/.New/In", f"{home}/caf\u00e9"]
