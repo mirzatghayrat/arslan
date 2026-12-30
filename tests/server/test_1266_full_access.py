@@ -619,3 +619,36 @@ def test_an_everyday_line_main_answers_is_still_answered_after_the_spelled_optio
                 assert permissions._widened(req, "full_access") is True, (shape, detail)
     finally:
         permissions.CARD_WORK_FOLDER.reset(token)
+
+
+# ── #1328: a forced checkout or switch, wherever the shell ends the option ───────────────────────────────────────────
+
+_FORCED = ["git checkout -f", "git checkout --force", "git checkout --", "git checkout -qf", "git switch -f",
+           "git -C sub checkout --forc"]
+#: What ends a word for bash: a blank, a newline, and each of its operators' characters; a backquote ends the command in it.
+_ENDS = ["{}; echo done", "{};echo", "{} ; echo", "{}|cat", "{} | cat", "{}>/dev/null", "{}</dev/null", "{} 2>&1", "{}&",
+         "{}&&echo", "{} && echo", "{}||echo", "({})", "echo $({})", "echo `{}`", "{}\necho", "{}\t", "{}"]
+
+
+@pytest.mark.parametrize("ends", _ENDS)
+@pytest.mark.parametrize("forced", _FORCED)
+def test_1328_a_forced_checkout_asks_whatever_ends_the_option(tmp_path, monkeypatch, forced, ends):
+    work = _tree(tmp_path, monkeypatch)
+    token = permissions.CARD_WORK_FOLDER.set(work)
+    try:
+        line = ends.format(forced)
+        for req in (_outside(line), _command(line, ["force-kill"])):
+            assert permissions._widened(req, "full_access") is False, line
+    finally:
+        permissions.CARD_WORK_FOLDER.reset(token)
+
+
+@pytest.mark.parametrize("line", ["git checkout main; echo done", "git switch -c topic; echo -n f", "git checkout -b x-f;echo",
+                                  "git checkout -q main|cat", "(git checkout main)"])
+def test_1328_a_checkout_that_forces_nothing_is_still_answered(tmp_path, monkeypatch, line):
+    work = _tree(tmp_path, monkeypatch)
+    token = permissions.CARD_WORK_FOLDER.set(work)
+    try:
+        assert permissions._widened(_outside(line), "full_access") is True, line
+    finally:
+        permissions.CARD_WORK_FOLDER.reset(token)

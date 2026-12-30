@@ -1035,9 +1035,10 @@ _REMOVING_OPTIONS = ("hard", "remove-source-files", "remove-sent-files", "remove
 _RECURSIVE_UNLINK = "recursive-u"
 _LONG_OPTION = re.compile(r"(?<![\w-])--([a-z][\w-]*)", re.IGNORECASE)
 #: `git checkout` and `git switch` with what makes them overwrite changes in files: `--`, `-f` (alone or among other
-#: short options), any prefix of `--force` (two letters on); `--discard-changes` is in `_REMOVING_OPTIONS`.
+#: short options), any prefix of `--force` (two letters on); `--discard-changes` is in `_REMOVING_OPTIONS`. A word ends
+#: wherever bash ends one: at a blank, at a character of its operators, at the backquote that closes a substitution (#1328).
 _CHECKOUT = re.compile(r"(?<![\w.-])(?:checkout|switch)(?![\w.-])", re.IGNORECASE)
-_OVERWRITES = re.compile(r"(?<!\S)(?:--|-[a-z]*f[a-z]*|--fo(?:r(?:c(?:e)?)?)?)(?!\S)", re.IGNORECASE)
+_OVERWRITES = re.compile(r"(?<!\S)(?:--|-[a-z]*f[a-z]*|--fo(?:r(?:c(?:e)?)?)?)(?![^\s;|&<>()`])", re.IGNORECASE)
 #: The policy's own rules for a delete.
 _DELETE_RULES = frozenset({"delete-outside"})
 #: Text that may make a word bash runs out of another (`$'\x72m'`, `$X`, `r${x}m`, `$(echo rm)`, a backquote): a line the
