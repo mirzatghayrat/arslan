@@ -155,7 +155,7 @@ def test_one_that_waits_for_other_work_never_begins(app_client, monkeypatch, on_
         assert _click(app_client, 0, 2).json() == {"ok": True, "dropped": True}
         app_client.portal.call(lock.release)
         if said == "the only one":                                  # told that it begins, the window would wait for an answer
-            time.sleep(0.1)
+            _until(lambda: not lock.locked() and not lock._waiters)
         _say(ws, "thank you")
         told = _collect_until(ws, "queued") if said == "after another" else []      # that work goes on until this has come
         tool.release.set()

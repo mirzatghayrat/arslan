@@ -99,7 +99,8 @@ async def test_it_speaks_every_sentence_and_the_system_voice_none(phone):
 
 async def kept(wdb) -> str:
     """What is stored with the conversation when the call is over."""
-    await asyncio.sleep(0.1)
+    if calls._keeping:
+        await asyncio.wait(set(calls._keeping))
     async with wdb() as db:
         return str([vars(row) for row in (await db.scalars(select(ConversationEvent))).all()]).replace('"', "'")
 
@@ -191,7 +192,7 @@ async def test_a_fault_is_made_good_by_the_same_voice(phone, fault):
 
 
 async def sent(phone) -> list[dict]:
-    await asyncio.sleep(0.3)
+    await phone.settled()
     return [phone.call.out.get_nowait() for _ in range(phone.call.out.qsize())]
 
 
@@ -241,7 +242,7 @@ async def test_that_google_failed_and_that_the_voice_changed_are_kept_as_numbers
         await second.got()
     else:
         call.speaker.cancel()                                        # the call ends before the sentence was his
-        await asyncio.sleep(0.2)
+        await second.settled()
     await hung_up(call)
     found = await kept(wdb)
     assert "'google_refused': 1" in found and ("'voice_changed': 1" in found) == handed_over and "Hello" not in found
@@ -259,7 +260,8 @@ async def test_what_the_voice_that_failed_told_him_is_not_told_again(phone):
 async def test_it_never_comes_back_after_the_change_not_even_with_a_sentence_it_had_made(phone):
     async def speak(text):
         if text.startswith("Hello"):
-            await asyncio.sleep(0.05)                                # the ones behind it are made between its two tries
+            while len(phone.call.tasks) > 1:                         # the ones behind it are made between its two tries
+                await asyncio.sleep(0.005)
             raise kokoro.Failed("fell")
         yield PCM
     phone.call.mouth.speak = speak
