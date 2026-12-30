@@ -86,13 +86,13 @@ _KEPT = "model_window:"
 
 async def refused(adapter, window: int) -> None:
     """The provider refused a request for its length: from here on this endpoint and model has at most this window, on
-    this install, and the run says so. Not a guess for a server of the user's own: that one has LOCAL_WINDOW already."""
+    this install, and the run says so. Never for a server of the user's own: LOCAL_WINDOW is the smallest there is."""
     from arslan.execution_budget import current
     from server.db import session as db_session
     from server.db.models import Setting
     from server.orchestrator import memory
-    believed, source, _trims = memory._believed(adapter)
-    kept = None if source == "local" else model_windows.learn(_key(adapter), window, believed)
+    believed, _source, _trims = memory._believed(adapter)
+    kept = model_windows.learn(_key(adapter), window, believed)
     if kept is None:
         return
     if (budget := current()) is not None:

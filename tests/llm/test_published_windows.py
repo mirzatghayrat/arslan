@@ -140,7 +140,7 @@ def test_the_script_takes_only_what_makes_sense_and_the_smaller_of_two():
     ("Prompt contains 40971 tokens and 0 draft tokens, too large for model with 32768 maximum context length",
      (32_768, 40_971)),
     # Alibaba Cloud's two
-    ("<400> InternalError.Algo.InvalidParameter: Range of input length should be [1, 129024]", (129_024, 129_024)),
+    ("<400> InternalError.Algo.InvalidParameter: Range of input length should be [1, 129024]", (129_024, 0)),
     ("Request validation failed: request->getInputTokenNum() must be smaller than max_model_seq_len_, 270000 vs 262144",
      (262_144, 270_000)),
     # Moonshot, documented and as it answers
@@ -149,11 +149,12 @@ def test_the_script_takes_only_what_makes_sense_and_the_smaller_of_two():
     # Zhipu, in both languages
     ('{"error":{"code":"1261","message":"Prompt \\u8d85\\u957f"}}'.encode().decode("unicode_escape"), None),
     ('{"error": {"code": "1261", "message": "Prompt too long"}}', None),
+    ('{"error":{"code":1261,"message":"another wording"}}', None), ("Prompt \u8d85\u957f", None),
     # MiniMax
     ("invalid params, context window exceeds limit (2013)", None),
     # Anthropic, Google
     ("prompt is too long: 250000 tokens > 200000 maximum", (200_000, 250_000)),
-    ("input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000", (200_000, 200_000)),
+    ("input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000", (200_000, 0)),
     ("The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).", (1_048_576, 1_200_000)),
 ])
 def test_each_vendors_refusal_is_known_for_what_it_is(text, stated):
@@ -179,3 +180,12 @@ def test_another_limit_is_not_taken_for_the_window(status, text):
     response = httpx.Response(status, request=httpx.Request("POST", "https://api.example.com/v1"))
     error = httpx.HTTPStatusError(text, request=response.request, response=response)
     assert model_call.classify(error)[0] != "context" and llm_errors.classify(text) != "context"
+
+
+def test_too_many_tokens_is_the_window_only_in_a_refusal_of_the_request():
+    import httpx
+
+    from server.orchestrator import model_call
+    request = httpx.Request("POST", "https://api.example.com/v1")
+    error = httpx.HTTPStatusError("too many tokens", request=request, response=httpx.Response(400, request=request))
+    assert model_call.classify(error) == ("context", 400)

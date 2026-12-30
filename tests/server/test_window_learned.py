@@ -96,6 +96,12 @@ async def test_a_refusal_that_states_the_window_is_trimmed_to_it_and_sent_once_m
         e for e in cloud.budget.snapshot()["context_events"] if e["kind"] == "window_smaller").items()
 
 
+async def test_a_window_less_than_half_of_what_was_sent_takes_one_more_request_not_two(monkeypatch):
+    cloud = Cloud(monkeypatch, 20_000)
+    assert (await cloud.turn(_talk(79_000)))["final"] == "done" and len(cloud.bodies) == 2
+    assert memory._window_of(cloud.adapter)[:2] == (20_000, "learned")
+
+
 async def test_the_next_turn_starts_from_the_smaller_window_also_after_a_restart(monkeypatch, execution_db):
     cloud = Cloud(monkeypatch, 60_000)
     assert await memory.turn_budget("c") == context_window.CAP
@@ -185,12 +191,32 @@ async def test_what_the_message_says_is_bounded(monkeypatch, says, kept):
     result = await cloud.turn(_talk(79_000))
     assert result["final"] == "done" or kept is None
     assert context_window.learned(cloud.adapter, 1_000_000) == kept
+    assert not model_windows.learn("k", 8_192, 8_192) and model_windows.learn("k", 3, 1_000_000) == 8_192
+
+
+@pytest.mark.parametrize("says", [3, 1_000_000_000])
+async def test_a_senseless_number_trims_no_more_than_a_sensible_one(monkeypatch, says):
+    cloud = Cloud(monkeypatch, 60_000, STATED.replace("{window}", str(says)))
+    state = model_call.TurnRecovery()
+    monkeypatch.setattr(model_call, "TurnRecovery", lambda: state)
+    await cloud.turn(_talk(79_000))
+    assert state.fits > 4_000 if says == 3 else state.fits > 10_000
 
 
 async def test_a_server_of_the_users_own_keeps_its_window(monkeypatch):
-    cloud = Cloud(monkeypatch, 20_000, base_url="http://localhost:1234/v1", model="llama-3.3-70b", provider="custom")
-    assert (await cloud.turn(_talk(30_000)))["final"] == "done"
+    cloud = Cloud(monkeypatch, 14_000, base_url="http://localhost:1234/v1", model="llama-3.3-70b", provider="custom")
+    assert (await cloud.turn(_talk(15_000)))["final"] == "done"
     assert memory._window_of(cloud.adapter)[:2] == (8_192, "local") and not model_windows._learned
+    assert len(cloud.bodies) == 2 and _tokens(cloud.bodies[1]) > 6_000            # by half, not down to 8,192
+
+
+async def test_it_keeps_todays_bound_in_characters_until_a_refusal_says_otherwise(monkeypatch):
+    from types import SimpleNamespace
+    adapter = Cloud(monkeypatch, 20_000, base_url="http://localhost:1234/v1", provider="custom").adapter
+    state = SimpleNamespace(adapter=adapter, recovery=model_call.TurnRecovery(), system="S", schemas=None, convo=_talk(9_000))
+    assert tool_loop._in_turn_tokens(state, floor=64_000) is None
+    state.recovery.fits = 5_000
+    assert tool_loop._in_turn_tokens(state, floor=64_000)[0] < 5_000
 
 
 async def test_the_answers_limit_counts_against_the_window(monkeypatch):
@@ -222,6 +248,13 @@ async def test_what_was_shown_is_never_sent_again(monkeypatch):
     refusal = model_call.ModelCallError("context", status=400, excerpt=UNSTATED, attempts=1, waited_s=0, recoveries=[])
     assert not await model_step._shortened(call, refusal, again=True)
     assert len(convo) == 79 and not model_windows._learned
+
+
+async def test_claude_is_asked_to_clear_earlier_after_a_refusal(monkeypatch):
+    from tests.llm.test_k1b_anthropic_context import END, claude_turn, refusal, tool_reply
+    replies = [tool_reply("toolu_01", "one", "s1"), refusal("prompt is too long: 250000 tokens > 200000 maximum"), END]
+    _, sent, _ = await claude_turn(monkeypatch, replies)
+    assert [body["context_management"]["edits"][0]["trigger"]["value"] for body in sent] == [400_000, 400_000, 160_000]
 
 
 async def test_claude_clears_its_old_results_by_the_smaller_window(execution_db):

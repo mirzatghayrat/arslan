@@ -233,13 +233,13 @@ _ASKED = tuple(re.compile(pattern, re.I) for pattern in (
 
 
 def stated_limit(refusal: str) -> tuple[int, int] | None:
-    """(the window, how many tokens the request was) as the provider's message states them; the second is the window where
-    it doesn't say. None: no window in it. What it says is a claim from outside: `learn` bounds it."""
+    """(the window, how many tokens the request was) as the provider's message states them; the second is 0 where it
+    doesn't say. None: no window in it. What it says is a claim from outside: `learn` bounds it."""
     def first(patterns) -> int:
         found = next((m for pattern in patterns if (m := pattern.search(refusal))), None)
         return int(re.sub(r"\D", "", found[1])[:12]) if found else 0
     limit = first(_STATED)
-    return (limit, max(limit, first(_ASKED))) if limit else None
+    return (limit, first(_ASKED)) if limit else None
 
 
 def in_turn_trigger(window: int) -> int:

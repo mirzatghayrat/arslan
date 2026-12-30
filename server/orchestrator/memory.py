@@ -105,7 +105,7 @@ def _window_of(adapter) -> tuple[int, str, bool]:
     model, or the smaller window its provider's refusal showed ("learned")."""
     from server.orchestrator import context_window
     window, source, trims = _believed(adapter)
-    smaller = context_window.learned(adapter, window) if source != "local" else None
+    smaller = context_window.learned(adapter, window)
     return (window, source, trims) if smaller is None else (smaller, "learned", trims)
 
 
