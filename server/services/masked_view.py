@@ -127,16 +127,19 @@ _NAMES_ONE = re.compile(r"(?:auth|token|pass|secret|key)\w{0,40}[\"']?[ \t]*[:=]
 _VALUE_IN_KEY = re.compile(r"[ \w.-]+:.")
 #: A package at a version as a key (`"react-dom@*":`), which `_key_ok` takes for a name and its host.
 _PACKAGE_KEY = re.compile(r"[\"'](?:@[\w.-]+/)?[\w.-]+@[\d.*^~<>=| x-]*[\"']")
-#: What stands under any key: the name of a variable, or a package's version (`next-auth: ^5.0.0`).
-_FROM_ENV = re.compile(r"[\"']?(?:\$\{[A-Z][A-Z0-9_]{0,99}\}|[~^]?\d{1,3}\.\d{1,4}\.\d{1,4})[\"']?")
+#: What stands under any key: the name of a variable. A version (`next-auth: ^5.0.0`) only under a package's name, further
+#: in: lower case, as npm has them, and no sign-in's own word. A date is a password too.
+_FROM_ENV = re.compile(r"[\"']?\$\{[A-Z][A-Z0-9_]{0,99}\}[\"']?")
+_PACKAGE = re.compile(r"[\"']?(?!(?:password|passwd|token|secret|auth)[\"']?$)(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*[\"']?")
+_VERSION = re.compile(r"[\"']?[~^]?\d{1,3}\.\d{1,4}\.\d{1,4}(?:-[a-z]{1,10}\.\d{1,4})?[\"']?")
 #: A comment that is shown: two words or more, each of letters as a language writes them, a short number or an address, and
 #: none of them about a sign-in (the Chinese words are secret, token, password and credential). `# old: value`,
 #: `# name = value`, one word alone and a line with a mixed run stay hidden.
 _PLAIN_COMMENT = re.compile(
-    r"(?:[\s\"'`(),;.!?/*&#\u2019\u3001\u3002-]|https?://[a-z0-9./_-]+|(?:(?<!\w)@)?(?:[A-Z]{0,2}[a-z]{1,15}){1,2}(?![A-Za-z0-9])"
+    r"(?:[\s\"'`(),;.!?/*&#\u2019\u3001\u3002\uff0c\uff01\uff1f\uff08\uff09-]|https?://[a-z0-9./_-]+|(?:(?<!\w)@)?(?:[A-Z]{0,2}[a-z]{1,15}){1,2}(?![A-Za-z0-9])"
     r"|[A-Z]{1,8}(?![A-Za-z0-9])|\d{1,3}(?:\.\d{1,3}){0,2}(?![A-Za-z0-9])|[^\W\d_A-Za-z]+)*+")
 _ABOUT_SIGN_IN = re.compile(
-    _SIGN_IN_KEY.pattern + r"|log.?in|cred|\bkeys?\b|\bp(?:w|in)\b|\u5bc6|\u4ee4\u724c|\u53e3\u4ee4|\u51ed", re.IGNORECASE)
+    _SIGN_IN_KEY.pattern + r"|log.?in|cred|\bkeys?\b|\bp(?:w|in)\b|\u5bc6|\u4ee4\u724c|\u53e3\u4ee4|\u51ed|\u79d8|\u94a5|\u9a8c\u8bc1|\u6388\u6743\u7801|\u767b\u5f55|kennw|zugang|anmeld|schl(?:\u00fc|ue)ssel|contrase|\bclaves?\b|jeton|identifiant|\u30d1\u30b9|\u6697\u8a3c|\u8a8d\u8a3c|\u30c8\u30fc\u30af\u30f3|\u9375|\u30ed\u30b0\u30a4\u30f3", re.IGNORECASE)
 
 
 def _plain_comment(comment: str) -> bool:
@@ -145,11 +148,11 @@ def _plain_comment(comment: str) -> bool:
                             and not _ABOUT_SIGN_IN.search(said) and not _holds_token(said))
 
 
-def _shows(key: str, value: str) -> bool:
+def _shows(key: str, value: str, of_package: bool = False) -> bool:
     """Whether a package registry file's value is shown: the name of a variable, or no sign-in by its key or its look."""
     value, _, comment = value.partition(" #")
     value = value.rstrip()
-    return _plain_comment(comment) and (bool(_FROM_ENV.fullmatch(value)) or not (
+    return _plain_comment(comment) and (bool(_FROM_ENV.fullmatch(value) or of_package and _VERSION.fullmatch(value)) or not (
         _SIGN_IN_KEY.search(key) or _opens(value) or _holds_token(value) or not _PLAIN_VALUE.fullmatch(value)
         or _NAMES_ONE.search(value) or "://" in value and re.search(r"[^/]@", value)
         or any(re.search(r":.*\D", host) for host in re.findall(r"://([^/ \"',]*)", value))))      # a name and password
@@ -250,7 +253,7 @@ def mask(text: str, *, whitespace_keys: bool = False, registry: bool = False, an
                     value, key = match["value"], match["key"]
                     plain = _unquoted(value)
                     if not value or plain.lower() in spawn_env._TRIVIAL or value in _OPENERS or (
-                            registry and not _BLOCK.match(value) and _shows(match["key"], value)):
+                            registry and not _BLOCK.match(value) and _shows(match["key"], value, bool(indent) and match.re is _KEY_COLON and bool(_PACKAGE.fullmatch(match["key"])))):
                         line = Line(offset, real, real, False)
                     elif match.re is _KEY_COLON and _BLOCK.match(value):
                         line = Line(offset, real, real, False)
@@ -342,6 +345,8 @@ def edit(view: View, real: str, old: str, new: str) -> tuple[str, int] | str:
     for line in view.lines:
         if line.start + len(line.real) <= region_start or line.start >= region_end - moved:
             kept = by_start.get(line.start if line.start < region_start else line.start + moved)
+            if kept is not None and kept.real == line.real and kept.hidden and not line.hidden and _is_comment(line.real):
+                continue
             if kept is None or (kept.real, kept.shown, kept.hidden) != (line.real, line.shown, line.hidden):
                 return ("after this edit the file's other lines would read differently (a quote or a block it opens "
                         "would run on into them), which could tell what a hidden value holds; the edit is refused. "

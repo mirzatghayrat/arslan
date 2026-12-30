@@ -218,6 +218,8 @@ ORDINARY = [
     (".npmrc", "# keep the versions exact, see https://docs.example/npm/config\n# (Node 22.1.0 and up)\nsave-exact=true\n", "exact=true", "exact=false"),
     (".npmrc", "; hoist as npm does # for React\nnode-linker=hoisted # until all of them can do without\n", "=hoisted", "=isolated"),
     (".npmrc", "# \u4f7f\u7528\u56fd\u5185\u955c\u50cf\nregistry=https://registry.example/\n", "registry.example", "npm.example"),
+    (".npmrc", "# \u56fd\u5185\u955c\u50cf\uff0c\u5b89\u88c5\u66f4\u5feb\uff01\uff08\u9ed8\u8ba4\uff09\u8981\u6362\u5417\uff1f\nregistry=https://registry.example/\n", "registry.example", "npm.example"),
+    (".yarnrc.yml", "catalog:\n  next-auth: 5.0.0-beta.25\n  \"@acme/auth-token\": ~1.2.3\n", "beta.25", "beta.26"),
     (".npmrc", "node-options=--max-old-space-size=8192\n@acme:registry=https://x.example/npm/@acme/\n", "8192", "4096"),
     (".yarnrc.yml", "nodeLinker: node-modules\n\nsupportedArchitectures:\n  os:\n    - current\n    - linux\n  cpu:\n  - x64\n  - arm64\n  - ia32\n  - s390x\n", "- linux", "- darwin"),
     (".yarnrc.yml", "catalog:\n  next-auth: ^5.0.0\n  passport: 0.7.0\n  zod: \">=3 <5 || ^6\"\n", "^5.0.0", "^5.1.0"),
@@ -243,7 +245,9 @@ async def test_a_file_without_a_sign_in_is_read_edited_and_written_whole(home, n
 @pytest.mark.parametrize("comment", [
     "# old: FAKE", "# FAKE", "#FAKE", "# npm login as FAKE", "# the pin is FAKE", "# password\n# sunny FAKE day", "# sunny FAKE day\n# for the token",
     "# https://someone:FAKE@a.example", "# https://a.example/?q=FAKE", "; //a.example/:_authToken=FAKE", "# use FAKE1330aaaa now",
-    "# kQzWvTnRbYpLmXcHsJgF and FAKE", "# QwErTyUi and FAKE", "# room 482139 for FAKE", "# \u5bc6\u7801 FAKE"])
+    "# kQzWvTnRbYpLmXcHsJgF and FAKE", "# QwErTyUi and FAKE", "# room 482139 for FAKE", "# \u5bc6\u7801 FAKE", "# \u5bc6\u7801\uff0cFAKE",
+    "# Kennwort FAKE", "# Zugangsdaten FAKE", "# contrase\u00f1a FAKE", "# la clave es FAKE", "# jeton FAKE", "# \u30d1\u30b9\u30ef\u30fc\u30c9 FAKE",
+    "# \u79d8\u94a5 FAKE", "# \u6388\u6743\u7801 FAKE", "# \u767b\u5f55\u7528 FAKE"])
 async def test_a_comment_that_could_hold_a_sign_in_is_hidden_whole_and_the_refusal_says_so(home, comment):  # noqa: F811
     (home / "app").mkdir()
     text = f"save-exact=true\n{comment}\nfund=false\n"
@@ -256,6 +260,37 @@ async def test_a_comment_that_could_hold_a_sign_in_is_hidden_whole_and_the_refus
     file_tools.approve_run_later(at)
     out = await file_tools.EditFileExecutor().execute({"path": str(at), "old_string": "fund=false", "new_string": "fund=true"})
     assert out["ok"] is True and at.read_text() == text.replace("fund=false", "fund=true"), out
+
+
+@pytest.mark.parametrize("name, text", [
+    (".pypirc", "[acme]\nusername = someone\npassword = 24.12.1980\n"), (".pypirc", "[acme]\nusername = someone\n  password: 24.12.1980\n"),
+    (".npmrc", "_authToken=24.12.1980\n"), (".npmrc", "//a.example/:_password=24.12.1980\n"),
+    (".yarnrc.yml", "npmAuthToken: 24.12.1980\n"), (".yarnrc.yml", "npmScopes:\n  acme:\n    npmAuthToken: 24.12.1980\n"),
+    (".yarnrc.yml", "npmRegistries:\n  a:\n    token: 24.12.1980\n    secret: \"24.12.1980\"\n"), (".yarnrc.yml", "x:\n  _auth: 24.12.1980\n")])
+async def test_a_date_as_a_password_is_hidden(home, name, text):  # noqa: F811
+    (home / "app").mkdir()
+    (at := home / "app" / name).write_text(text)
+    out = await file_tools.ReadFileExecutor().execute({"path": str(at)})
+    assert out["ok"] is True and "1980" not in str(out), out
+
+
+@pytest.mark.parametrize("old, new", [
+    ("@acme:registry=", "#@acme:registry="), ("@acme:registry=", "# save-exact=true\n@acme:registry="),
+    ("@acme:registry=", "# the token stands in the keychain\n@acme:registry="), ("fund=false\n", "# fund=false\n")])
+async def test_a_comment_written_beside_a_shown_one_is_accepted(home, old, new):  # noqa: F811
+    text = "# Our own packages\n@acme:registry=https://npm.acme.example/\nfund=false\n# From here on ours\nsave-exact=true\n"
+    (home / "app").mkdir()
+    (at := home / "app" / ".npmrc").write_text(text)
+    file_tools.approve_run_later(at)
+    out = await file_tools.EditFileExecutor().execute({"path": str(at), "old_string": old, "new_string": new})
+    assert out["ok"] is True and at.read_text() == text.replace(old, new), out
+
+
+def test_a_shown_line_that_is_no_comment_still_has_to_read_the_same():
+    text = "# Our own packages\nnodeLinker: pnp\ncatalog:\n  zod: x\n"
+    view = masked_view.mask(text, registry=True)
+    assert not view.any_hidden
+    assert isinstance(masked_view.edit(view, text, "nodeLinker: pnp\ncatalog:", "nodeLinker: pnp\nnpmAuthToken:"), str)
 
 
 #: A value under its key: (text, an edit that parts the two).
