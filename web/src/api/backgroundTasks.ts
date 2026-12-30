@@ -1,4 +1,5 @@
 import { request } from "./client";
+import type { AddedCapability } from "./client.types";
 
 /** L6 (#1266): one background command (server/services/background_tasks.py `Task.row`). */
 export interface BackgroundTask {
@@ -7,7 +8,7 @@ export interface BackgroundTask {
   command: string;
   state: "starting" | "running" | "exited" | "failed" | "stopped" | "time_limit";
   origin: "model" | "moved";
-  stopped_by: "user" | "model" | "conversation" | "app_quit" | null;
+  stopped_by: "user" | "model" | "conversation" | "undo" | "run_end" | "app_quit" | null;
   exit_code: number | null;
   started: number;
   ended: number | null;
@@ -17,6 +18,10 @@ export interface BackgroundTask {
   ran_s: number;
   log: string | null;
   last_lines: string | null;
+  /** A capability being added, not a command. */
+  adding?: boolean;
+  /** How that ended; absent while it runs, and where nothing was added. */
+  capability?: AddedCapability;
 }
 
 export interface BackgroundTaskList {

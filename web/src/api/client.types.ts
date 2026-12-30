@@ -1,4 +1,4 @@
-import type { HtmlArtifact, MessageAttachment } from "../types";
+import type { AttachedFile, HtmlArtifact, MessageAttachment } from "../types";
 
 export interface RegistryTool { key: string; description: string; tier: string; status: string; }
 export interface RegistryToolset {
@@ -92,19 +92,51 @@ export interface ContextParts {
 
 import type { ChangeBy } from "../components/changes/ChangeTie";
 
+/** One path the undo sheet lists. */
+export interface ListedChange {
+  folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy;
+  /** A change of several paths (a move, the repository): one tick, back whole or not at all. */
+  unit?: string; unit_kind?: "repository" | "move" | "unsorted";
+  /** A large folder made during the turn (a fresh clone), one row: `path` is `dir/`, `count` its new files. */
+  count?: number;
+}
+
 /** 0.1.58 §1: GET /runs/{id}/process. */
 /** 0.1.63 S3: what undoing a turn covers (GET /runs/{id}/checkpoint); S3b adds the conversation. */
 export interface RunCheckpoint {
   exists: boolean;
   changed?: number;
   created?: number;
-  skipped?: { path: string; reason: string }[];
+  /** Whether any of the turn's folders was saved; without one there are no files to undo. Older servers omit it. */
+  saved?: boolean;
+  /** `wrote`: the turn may have written into it, as far as its record tells. */
+  skipped?: { path: string; reason: string; wrote?: boolean }[];
   excluded?: string[];
   later?: number[];
   /** #1258: how many of `later` ran in another conversation (a scheduled task's included). */
   later_elsewhere?: number;
   running?: boolean;
   restored_at?: number | null;
+  /** When the saved copy goes (UTC, no zone: lib/localeFormatting reads it so). */
+  expires_at?: string;
+  /** What the undo can't bring back, by why, names only, cut and counted as `listed` is. `secret`: secret-shaped files
+   *  that changed or were deleted (never copied); `maybe`: the record can't tell whether they did; `other`: couldn't be
+   *  read or copied; `unreadable`: couldn't be read when the folder was saved. `gone`: deleted, or else changed; absent
+   *  when the record doesn't tell. */
+  unsaved?: Record<"secret" | "maybe" | "other" | "unreadable", { folder: string; path: string; gone?: boolean }[]>;
+  unsaved_counts?: Record<"secret" | "maybe" | "other" | "unreadable", number>;
+  /** What else the sheet names, cut and counted as `listed` is. Files with no saved copy that have another name now,
+   *  `from` the old one, which an undo leaves: `renamed`, unchanged, and `maybe`, changed too. `over`: saved files that
+   *  not only Arslan's own tools changed; the older version goes back and this one to the Trash (`later`: a later
+   *  run's; `waits`: only once it is ticked, or `tick`, the path of the box that does it, so not counted). */
+  kept?: Record<"renamed" | "maybe" | "over",
+    { folder: string; path: string; from: string | null; later?: boolean; waits?: boolean; tick?: string }[]>;
+  kept_counts?: Record<"renamed" | "maybe" | "over", number>;
+  /** What the delete tool moved to the Trash, in this turn and in the later ones that go back with it. */
+  to_trash?: TrashedItem[];
+  /** v0.1.69: commands of what goes back that still run. The undo stops those it is sent (by `id`) first, and refuses
+   *  (`commands`) while another one runs. */
+  commands?: { id: string; command: string }[];
   conversation: boolean;
   /** Why the conversation can't be undone: none | job | not_own_turn | already | summarised | running | finishing. */
   reason: string | null;
@@ -114,18 +146,15 @@ export interface RunCheckpoint {
   later_turns?: number;
   facts?: number;
   /** D1 (2026-12-12): `changed`/`created` count what "Undo this turn" puts back by default: what the turn certainly
-   *  wrote. `listed` names the paths by group (at most 200 rows of each; `counts` has the totals), each row one tick, a
+   *  changed. `listed` names the paths by group (at most 200 rows of each; `counts` has the totals), each row one tick, a
    *  move or `.git` one row with its `unit`, a large new folder one row (`dir/`, `count`). `legacy`: recorded before
-   *  v0.1.66 (no list, undo takes all). */
+   *  v0.1.66 (no list, undo takes all). `new`: new files that aren't as Arslan's file tools left them; they can't be
+   *  ticked, the server refuses them too. Older servers list them under `changed`. */
   legacy?: boolean;
   /** v0.1.66: an earlier undo of this turn left some paths; the counts and lists are what's still undoable. */
   partly?: boolean;
-  listed?: Record<"certain" | "changed", { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy;
-    /** A change of several paths (a move, the repository): one tick, back whole or not at all. */
-    unit?: string; unit_kind?: "repository" | "move" | "unsorted";
-    /** A large folder made during the turn (a fresh clone), one row: `path` is `dir/`, `count` its new files. */
-    count?: number }[]>;
-  counts?: Record<"certain" | "changed", number>;
+  listed?: Record<"certain" | "changed", ListedChange[]> & { new?: ListedChange[] };
+  counts?: Record<"certain" | "changed", number> & { new?: number };
 }
 
 /** POST /runs/{id}/checkpoint/restore {what: "conversation" | "both"}: `history` is the conversation now. */
@@ -137,15 +166,34 @@ export interface TurnUndone {
   runs?: UndoneRun[];
 }
 
+/** One item the delete tool moved to the Trash, by its whole path. `in_trash`: whether it is there now. `undo`: how much of it
+ *  the saved copy brings back; "older": an earlier version of it, and the newest is in the Trash. */
+export interface TrashedItem { path: string; trash: string; is_folder: boolean; at: string;
+  in_trash: "there" | "gone" | "unknown"; undo: "whole" | "older" | "part" | "none" }
+
 /** v0.1.66: one run an undo put back. `trash`: every version it moved to the Trash, by its name there. */
 export interface UndoneRun { run_id: number; trash?: Record<string, string>; left?: string[]; failed?: string[];
   /** a version that couldn't come back: its place in the Trash */
   in_trash?: Record<string, string>; unconfirmed?: Record<string, string>; no_trash?: string[];
-  git?: string | null }
+  git?: string | null;
+  restored?: string[]; trashed?: string[];
+  /** left as they are: changed since the run; not in the saved copy; one change that goes back whole or not at all */
+  user_changed?: string[]; not_saved?: string[];
+  /** those of `not_saved` that the turn deleted */
+  gone?: string[];
+  /** left, because it is (`renamed`) or may be the only copy of `from`, which wasn't saved */
+  held?: { path: string; from: string; renamed: boolean }[];
+  /** those of `user_changed` whose version from before the run is still saved: another undo can bring it back */
+  again?: string[];
+  /** a version in the Trash (by its name there) that may be the only copy of a file that wasn't saved */
+  only_copy?: Record<string, string | null>;
+  /** what the delete tool moved in it */
+  to_trash?: TrashedItem[];
+  kept_whole?: { paths: string[]; changed_since: string[]; copy_changed: string[] }[] }
 
-/** INB7-c3: GET /runs/{id}/changes. `state`: running (not ended), finishing (ended, not recorded yet), kept (`paths` an undo can
- *  still take back), none (nothing to list), expired (its copy is gone), not_saved (no folder could be saved) or interrupted (ended
- *  while no process held it, so it will never be recorded). */
+/** INB7-c3: what one run changed, as Progress reads it. `state`: running (not ended), finishing (ended, not recorded yet), kept
+ *  (`paths` an undo can still take back), none (nothing to list), expired (its copy is gone), not_saved (no folder could be saved)
+ *  or interrupted (ended while no process held it, so it will never be recorded). */
 export interface RunChangesOut {
   state: "running" | "finishing" | "interrupted" | "kept" | "none" | "expired" | "not_saved";
   undone: boolean;
@@ -200,6 +248,24 @@ export interface ProcessSummary {
    *  its failed steps the sandbox stopped (named apart: "1 步被沙盒拦下"). Older backends omit both. */
   tools?: { tool: string; failed: boolean; sandbox: boolean }[];
   sandboxed?: number;
+  /** v0.1.69: the turn's commands that still run, or were stopped before they ended by themselves. */
+  commands?: UnfinishedCommand[];
+}
+
+/** v0.1.69 (slow commands, rule 6): a command its turn's reply can't be complete without (server
+ *  `background_tasks.fact`): what the app's own line under the reply says, from what the server stored. */
+export interface UnfinishedCommand {
+  id: string;
+  command: string;
+  state: "running" | BackgroundEnd["state"];
+  stopped_by: BackgroundEnd["stopped_by"];
+  exit_code: null;
+  /** Seconds since the epoch. */
+  started: number;
+  /** null: it still runs, or nobody saw when it ended. */
+  ran_s: number | null;
+  /** A capability being added, not a command. */
+  adding?: boolean;
 }
 
 /** One scope's slice of a conversation's cumulative usage (spawn/answer/router/…). */
@@ -220,62 +286,22 @@ export interface ConversationUsage {
   by_scope: ScopeUsage[];
 }
 
-/** One provider×model×scope aggregate row of GET /usage/summary. */
-export interface UsageSummaryRow {
-  provider: string | null;
-  model: string | null;
-  scope: string;
-  tokens_total: number;
-  usd: number | null;
-  estimated_any: boolean;
-}
-
-/** One day of the summary's daily-tokens series (UTC "YYYY-MM-DD"). */
-export interface UsageDailyPoint {
-  date: string;
-  tokens_total: number;
-}
-
-/** GET /usage/summary?range=24h|7d|30d — fleet-wide usage, visibility only.
- *  not_covered lists the LLM call sites that don't feed the ledger yet — the
- *  summary never pretends full coverage. */
-export interface UsageSummary {
-  range: string;
-  rows: UsageSummaryRow[];
-  daily: UsageDailyPoint[];
-  not_covered: string[];
-  /** 0.1.50 Activity dashboard (absent from older backends). */
-  tokens_total?: number;
-  usd_total?: number | null;
-  estimated_any?: boolean;
-  runs?: UsageRuns;
-  bin_seconds?: number;
-  duration_bands?: string[];
-  bins?: UsageBin[];
-}
-
-/** What the work in the range did: answers, background jobs, scheduled runs. */
-export interface UsageRuns {
-  total: number; done: number; failed: number; stopped: number; running: number;
-  p50_ms: number | null; p95_ms: number | null;
-}
-
-/** One time slice: work started in it, how it ended, how long finished work took. */
-export interface UsageBin {
-  start_ts: number;          // epoch seconds
-  runs: number;
-  failed: number;
-  tokens_total: number;
-  durations: number[];       // finished runs per duration band
-  /** 0.1.58 hover card; absent on older backends. */
-  p50_ms?: number | null;
-  max_ms?: number | null;
-  usd?: number | null;
-  models?: { model: string; tokens: number }[];
+/** When a task runs, as it is stored: on a task's row and on the card that asks for one (`lib/scheduleWords` words it). */
+export interface ScheduleParts {
+  schedule_kind: "interval" | "cron" | "once" | string;
+  interval_s: number | null;
+  cron: string | null;
+  /** A cron line that is one time of day on some days of the week: the days, Monday first, in cron's numbers (0 = Sunday; all
+   *  seven: every day), and "HH:MM" on this Mac's clock. Null: only the line itself says it. */
+  cron_days: number[] | null;
+  cron_time: string | null;
+  /** Once: its instant, UTC. */
+  run_at: string | null;
+  next_due_at: string | null;
 }
 
 /** One row of GET /scheduled-tasks (S3-M4). Mirrors ScheduledTaskOut. */
-export interface ScheduledTaskDto {
+export interface ScheduledTaskDto extends ScheduleParts {
   id: number;
   name: string;
   prompt: string;
@@ -283,16 +309,20 @@ export interface ScheduledTaskDto {
   /** Joined display name; null when the spawn was deleted. */
   spawn_name: string | null;
   conversation_id: string | null;
-  schedule_kind: "interval" | "cron" | string;
-  interval_s: number | null;
-  cron: string | null;
   enabled: boolean;
+  /** Once: where it stands; a finished one is no pause (resume refuses it, a new `run_at` makes it wait again). Null: it repeats. */
+  once_state: "waiting" | "running" | "finished" | "paused" | null;
+  /** Once, finished: since when. How it went is `last_outcome`. */
+  finished_at: string | null;
+  /** Once: its run began more than five minutes after its time (the Mac slept, or Arslan was closed). */
+  ran_late: boolean;
   last_fired_at: string | null;
-  next_due_at: string | null;
   consecutive_failures: number;
   /** Non-null ONLY on the 3-fail auto-pause (manual pause leaves it null). */
   paused_reason: string | null;
   created_at: string | null;
+  /** The list only: the conversation its runs wrote into was deleted, so there is nothing to open. */
+  conversation_deleted?: boolean;
   /** Latest run outcome ("ok"|"error"|"skipped_overlap"); null = no runs yet OR in flight. */
   last_outcome: string | null;
 }
@@ -316,9 +346,11 @@ export interface ScheduledTaskCreateBody {
   prompt: string;
   /** 0.1.44: omitted = Arslan runs it. */
   spawn_id?: number | null;
-  schedule_kind: "interval" | "cron";
+  schedule_kind: "interval" | "cron" | "once";
   interval_s?: number | null;
   cron?: string | null;
+  /** Once: with a zone (`toISOString()`), or UTC without one. */
+  run_at?: string | null;
   /** null/empty = the task's own conversation: on create the server stores a new `scheduled-<uuid>`, and on save a task keeps
    *  its own (a row made before v0.1.64 writes into `scheduled-{id}`). */
   conversation_id?: string | null;
@@ -352,6 +384,7 @@ export interface ToolStep {
   why?: string;
   /** v0.1.66 reply area: the sandbox stopped this command (its tool_result frame's `sandbox_denied`). */
   sandboxDenied?: boolean;
+  refused?: string;   // it never ran (its tool_result frame's `refused`): the refusal's code
   /** v0.1.66 reply area: a command's exit code (its tool_result frame's `exit_code`): it ran. */
   exitCode?: number;
   /** v0.1.66 reply area: a card for this step was answered yes (set by the card's code): "你确认过" on its row. */
@@ -362,6 +395,14 @@ export interface ToolStep {
   artifactChart?: Record<string, unknown>;
   /** Downloadable .pptx from a backend render_deck tool_result artifact (kind: "pptx"). NEVER from LLM message text. */
   artifactPptx?: { filename: string; bytesB64: string; slides: number };
+}
+
+/** A web page Arslan opened for a reply and got text from (server: services/opened_pages.py), in the order opened.
+ *  `title` is the page's own words: text to show, never markup. `partial`: only the beginning of its text was read. */
+export interface OpenedPage {
+  url: string;
+  title: string | null;
+  partial?: true;
 }
 
 export interface StoredArtifact {
@@ -409,11 +450,13 @@ export interface AppSettings {
   sandbox_system_certificates?: string; // SBX settings: "true" | "false" (default off)
   sandbox_allowed_sites?: string; // NET-b: a JSON list of host strings ("" = none); the server refuses a public suffix
   voice_input_locale?: string;   // BCP-47, "" = follow the UI language
-  voice_mode?: string;            // "off" | "push_to_talk" | "conversation" (default push_to_talk)
+  voice_mode?: string;            // "off" hides the sound button; anything else shows it
   voice_endpoint_silence_ms?: string; // integer ms as a string (default "900")
+  call_language?: string; // the one language of a call, BCP-47; "" = the app's
+  voice_english?: string; // which of the English voices made on this Mac; "" = the first
+  voice_google_config_id?: string; // the Gemini key Google's voice uses in a call; "" = this Mac's own voice
+  voice_google_voice?: string;
   tool_timeout_s?: string; // v0.1.66 (7): seconds a tool may run when it declares no limit (default "20"; 10-120)
-  /** Embedding provider override: "" (or absent) = auto, "local", or a provider-config id. */
-  embedding_config_id?: string;
   router_model?: string;
   vision_model?: string;
   router_config_id?: string;
@@ -510,7 +553,9 @@ export type ServerMessage =
   | { type: "stream_chunk"; content: string }
   | { type: "stream_end"; message_id: number }
   | { type: "message"; message_id: number; content: string; role: string }
-  | { type: "error"; code: string; message: string; recoverable?: boolean; message_i18n?: Record<string, string>; call?: ModelCall }
+  | { type: "error"; code: string; message: string; recoverable?: boolean; message_i18n?: Record<string, string>; call?: ModelCall;
+      /** The `client_id` of the user's message whose turn failed; null: one no window of the Mac sent. */
+      answers?: string | null }
   | { type: "ping"; ts: number };
 
 export interface SuggestDraft {
@@ -588,7 +633,7 @@ export interface GoalState {
   // L7-5h: a newer goal took over from this one while it waited; it is kept as it was, and its buttons name its id.
   left?: boolean;
   spend_usd: number | null; tier: "lean" | "standard" | "ample";
-  blocker: { code: "no_progress" | "protected_changed" | "unprotected" | "user_checks" | "budget"; files: string[] } | null;
+  blocker: { code: "no_progress" | "sandbox_not_started" | "protected_changed" | "unprotected" | "user_checks" | "budget"; files: string[] } | null;
   step: string | null; unprotected: boolean; missing_files: string[]; checks: GoalCheckState[];
 }
 export interface JobCard {
@@ -609,6 +654,12 @@ export interface RememberedFact {
   sensitive: boolean;
   entryId?: string | null;
   version?: number | null;
+  /** It took an older note's place: Undo puts that one back. */
+  replaced?: boolean;
+  /** They asked for it, but no conversation has it in view by itself: the line says how it gets there. */
+  outOfView?: boolean;
+  /** They asked to take it out of what every conversation sees: said of it instead of "Remembered". */
+  takenOut?: boolean;
   /** "active" took effect (undoable); "proposed" waits for the user in Memory. */
   status: "active" | "proposed";
   /** INB2: a waiting one names its proposal and why it waits (sensitive, external_seen, not_present or
@@ -773,6 +824,8 @@ export interface EarlierDraft {
 }
 
 export interface ArslanThreadItem {
+  /** Sent from this window before the conversation's history came: not in that history, so it is kept when it arrives. */
+  aheadOfHistory?: boolean;
   id: number;
   kind: "message" | "fact" | "system" | "job" | "lesson" | "plan" | "capability" | "sandbox";
   /** kind === "sandbox" (SBX settings): a card for a command the sandbox stopped. Live only, like a clarify card. */
@@ -802,6 +855,7 @@ export interface ArslanThreadItem {
   replyMessageId?: number | null;
   /** A user message forwarded from a paired iPhone (history row source "phone"). */
   fromPhone?: boolean;
+  turnFailed?: import("../types").TurnFailure;
   /** kind === "lesson" (0.1.52 S5): the practice just learned. */
   lesson?: { id: number; status: string; notInEffect?: string | null };
   runId?: number | null; // trace+eval replay id (stream_end / history row)
@@ -826,6 +880,10 @@ export interface ArslanThreadItem {
   files?: StoredArtifact[];
   /** The pictures connected servers' tools returned in the turn, from a history row. */
   pictures?: StoredArtifact[];
+  /** The web pages opened for the reply. Absent when there are none, and after "Erase details". */
+  openedPages?: OpenedPage[];
+  /** role === "user": its attached files, from a history row (`ArslanHistoryRow.attached`). */
+  attached?: AttachedFile[];
   /** role === "user": its picture lines' saved pictures, from a history row (`ArslanHistoryRow.pasted`). */
   pasted?: PastedPicture[];
   /** role === "user": attachments sent with this message (session-only display echo —
@@ -839,15 +897,30 @@ export interface ArslanThreadItem {
 
 /** 0110: the program's own record of a background command that ended (server `background_tasks.ended_record`), kept on
  *  the notice of its end and sent with it live and in the history: the window draws one quiet line from it. */
+export interface AddedCapability { state: CapabilityResult["state"]; source_id?: string | null; name: string; tools: number;
+  stage?: string; code?: string; detail?: string }
+
 export interface BackgroundEnd {
   id: string;
   command: string;
-  state: "exited" | "failed" | "stopped" | "time_limit";
+  state: "running" | "exited" | "failed" | "stopped" | "time_limit";
   exit_code: number | null;
-  stopped_by: "user" | "model" | "conversation" | "app_quit" | null;
-  ran_s: number;
+  /** `running`, after the user's Stop of its turn: a command kept because it listens on a port; a process one of them
+   *  left outside its group (`command` names the program), or how many more it left; or that this couldn't be read. */
+  left?: "listens" | "outside" | "more" | "unknown";
+  more?: number;
+  /** next_start, app_gone: found at Arslan's next start, still running then, or gone with nobody having seen its end. */
+  stopped_by: "user" | "model" | "conversation" | "undo" | "run_end" | "app_quit" | "next_start" | "app_gone" | null;
+  /** Seconds since the epoch; none on a notice from before v0.1.69. */
+  started?: number;
+  /** null: nobody saw when it ended. */
+  ran_s: number | null;
   /** Where its output was saved; null: nothing was saved. */
   log: string | null;
+  /** A capability that was being added, not a command. */
+  adding?: boolean;
+  /** How adding a capability ended (`capability_result`'s fields); absent for a command, and where nothing was added. */
+  capability?: AddedCapability;
 }
 
 /** A row from the server `history` frame. */
@@ -870,6 +943,10 @@ export interface ArslanHistoryRow {
   /** 0.1.58 §2: the files the reply produced — its file cards after a reload. */
   files?: StoredArtifact[];
   pictures?: StoredArtifact[];
+  opened_pages?: OpenedPage[];
+  turn_failed?: import("../types").TurnFailure;
+  /** A user message: the files attached to it, in order (server: ws/protocol.attached). */
+  attached?: AttachedFile[];
   /** A user message: its picture lines in order, each with the saved picture's id (null: not saved or gone). */
   pasted?: PastedPicture[];
 }
@@ -903,6 +980,8 @@ export type ArslanServerMessage =
   // S3-M2 reattach: sent between the history push and the journal replay when the
   // conversation has an in-flight run — arms the stop button before any stream frame.
   | { type: "run_in_progress"; run_id: number }
+  // v0.1.69: a turn's unfinished commands as they are now: once its reply is stored, and when one of them ends.
+  | { type: "unfinished_commands"; run_id: number; commands: UnfinishedCommand[] }
   // L7-5h: `/goal` is drafting its checks (one model request, which can take minutes). The run's own stop cancels it.
   | { type: "goal_drafting"; run_id?: number }
   // stream_end may carry an HTML deliverable packaged by the backend spawn-output
@@ -916,6 +995,7 @@ export type ArslanServerMessage =
       temporary?: boolean;
       run_id?: number;
       usage?: StreamUsage;
+      opened_pages?: OpenedPage[];
       artifact?: { kind: string; filename?: string; title?: string; bytes?: number;
                    complete?: boolean; content?: string };
     }
@@ -926,14 +1006,16 @@ export type ArslanServerMessage =
   | ({ type: "propose_workspace_write"; call_id: string; workspace: string; action: string; path: string; background?: boolean;
       /** #1266: it replaces this file where undo can't put it back (the card says so). */
       no_undo?: boolean } & CardV2Fields)
-  | ({ type: "propose_schedule"; call_id: string; name: string; when: string; prompt?: string; background?: boolean } & CardV2Fields)
+  | ({ type: "propose_schedule"; call_id: string; name: string; when: string; prompt?: string; background?: boolean;
+      /** The values behind `when`, which is English; the window words these. Absent on an older frame. */
+      schedule?: ScheduleParts } & CardV2Fields)
   // 0.1.57 §3.1: add a capability and retry — answered only in this window (it may carry a key).
   | ({ type: "propose_capability"; call_id: string } & (CapabilityCard | AuthoredSkillCard | MemoryImportCard))
   | { type: "capability_result"; call_id: string | null; source_id: string | null; state: CapabilityResult["state"];
       name: string; tools: number; stage?: string; code?: string; detail?: string }
   | ({ type: "propose_action"; call_id: string; kind: ActionKind | (string & {}); target: string;
       detail: string; background?: boolean } & CardV2Fields)
-  | { type: "fact_saved"; content: string; sensitive: boolean; entry_id?: string | null; version?: number | null; reply_message_id?: number }
+  | { type: "fact_saved"; content: string; sensitive: boolean; entry_id?: string | null; version?: number | null; reply_message_id?: number; replaced?: boolean; out_of_view?: boolean; taken_out?: boolean }
   | { type: "memory_proposed"; content: string; sensitive: boolean; entry_id?: string | null; version?: number | null; reply_message_id?: number;
       proposal_id?: number | null; reason?: string | null; waits_because?: string | null }
   | { type: "plan_proposed"; project_id: string; proposal_id: string; diff: import("./projects").PlanDiffLine[]; reason: string; cleared: number }
@@ -942,7 +1024,8 @@ export type ArslanServerMessage =
   | { type: "lesson_learned"; lesson: { id: number; text: string; status: string; not_in_effect?: string | null } }
   // source "phone": the paired iPhone's message, shown live in a window open on its conversation.
   | { type: "message"; message_id: number; content: string; role: string; job_id?: string; outcome?: JobOutcome | null;
-      source?: string | null; background_end?: BackgroundEnd; run_id?: number | null; process?: ProcessSummary; files?: StoredArtifact[]; pictures?: StoredArtifact[] }
+      source?: string | null; background_end?: BackgroundEnd; run_id?: number | null; process?: ProcessSummary; files?: StoredArtifact[]; pictures?: StoredArtifact[];
+      opened_pages?: OpenedPage[] }
   // A card shown in more than one place (a background job's, or a turn the iPhone started)
   // was decided — by this window, another, or the phone — or expired: close this copy.
   | { type: "card_resolved"; call_id: string; outcome: "approved" | "declined" | "expired"; by?: "phone" | "mac" | "inbox" | "island" }
@@ -959,6 +1042,7 @@ export type ArslanServerMessage =
       /** v0.1.66 reply area: Arslan's serial for this call, and the sandbox stopped it. Older backends omit both. */
       call?: number;
       sandbox_denied?: boolean;
+      refused?: string;
       /** v0.1.66 reply area: a command that ran has its exit code; one a card's No or no answer kept from running has none. */
       exit_code?: number;
       artifacts?: StoredArtifact[];
@@ -971,7 +1055,9 @@ export type ArslanServerMessage =
       artifact?: { kind: string; content?: string; spec?: Record<string, unknown>;
                    filename?: string; bytes_b64?: string; slides?: number };
     }
-  | { type: "error"; code: string; message: string; recoverable?: boolean; message_i18n?: Record<string, string>; call?: ModelCall }
+  | { type: "error"; code: string; message: string; recoverable?: boolean; message_i18n?: Record<string, string>; call?: ModelCall;
+      /** The `client_id` of the user's message whose turn failed; null: one no window of the Mac sent. */
+      answers?: string | null }
   | { type: "propose_staffing"; candidates: StaffingCandidate[]; create_draft: SuggestDraft | null }
   | { type: "clarify_options"; question: string; options: ClarifyOption[] }
   // SBX settings: the sandbox stopped a command (protocol.sandbox_card). 🔒 Backend only; a device card's answer goes
@@ -999,7 +1085,6 @@ export interface RunStepDto {
 }
 
 export interface RunDto {
-  no_learning?: boolean;
   id: number;
   conversation_id: string;
   spawn_name: string | null;
@@ -1021,6 +1106,8 @@ export interface RunDto {
    * replay) runs whose conversation is unreachable from the sidebar; null for
    * plain live runs. */
   final_output: string | null;
+  /** The number of the call's sentence that began it. */
+  sentence?: number | null;
 }
 
 export interface RunDetailDto {
@@ -1042,20 +1129,6 @@ export interface CollectionOut {
   spawn_ids: number[];
 }
 
-/** Embedding ops status: active provider/model, backfill counts, reindex + local-model download progress. */
-export interface EmbeddingStatus {
-  provider: string | null;
-  model: string | null;
-  embedded: number;
-  /** NULL-or-STALE rows when a provider is active — a stale row is ALSO counted in
-   * `embedded`, so `embedded + pending` is not the corpus size. Use `total`. */
-  pending: number;
-  /** real corpus size (COUNT of knowledge_chunks). Optional because an older backend
-   * does not send it; the UI falls back rather than inventing a denominator. */
-  total?: number;
-  reindex: { running: boolean; done: number; total: number; error: string | null };
-  local_model: { status: string; error: string | null };
-}
 export interface EvolveGate {
   passed: boolean;
   reason: string;
@@ -1066,25 +1139,6 @@ export interface EvolveProposal {
   candidate_prompt: string | null;
   gate: EvolveGate;
   evidence: Record<string, unknown> | null;
-}
-
-export interface RunListItem {
-  id: number;
-  spawn_name: string | null;
-  status: string;
-  total_ms: number | null;
-  user_message: string;
-  created_at?: string | null;
-  /** 0.1.58: where the work came from; older backends omit it (treated as chat). */
-  origin?: "chat" | "job" | "scheduled" | "phone" | "browser";
-  model?: string | null;
-  tokens?: number | null;
-  /** INB7-b: still running with a card open in its conversation, so it waits on you. Older backends omit it. */
-  waiting?: boolean;
-  /** INB7-b: when it ended (naive UTC, like created_at); a run the boot sweep interrupted has this and no total_ms. */
-  ended_at?: string | null;
-  /** INB7-c4c: it used Mac apps (Hands), by the 「应用」 chip's rule. Older backends omit it. */
-  used_apps?: boolean;
 }
 
 /** GET /runs/vitals — bucketed run-rate + error overlay + duration heatmap. */
@@ -1204,7 +1258,10 @@ export interface SshAuditEntry {
 /** What a confirmation card for an action asks about (0.1.45 browser / Mac;
  * 0.1.53 Mac apps through Arslan Hands; 0.1.61: looking at an app and acting in it is one
  * `desktop_app` card, for this task, the conversation or always; a risky button every time). */
-export type ActionKind = "browser_site" | "mac_shortcut" | "mac_script" | "desktop_app" | "desktop_risky";
+export type ActionKind = "browser_site" | "mac_shortcut" | "mac_script" | "desktop_app" | "desktop_risky" | "trash";
+
+/** One line of the delete tool's card. `changing`: a yes covers the folder, whatever is in it then. `unread`: part of it can't be read. */
+export interface TrashItem { size: string; date: string; path: string; changing?: boolean; unread?: boolean }
 
 /** 0.1.61 §A4: what a card from the permission layer carries (server permissions._ask). All absent
  *  on an old frame, which is shown and answered exactly as before. `expires_at` is Unix seconds. */
@@ -1221,6 +1278,8 @@ export interface CardV2Fields {
   still_asks?: string;
   /** The detail is code that the yes runs on this Mac: drawn as code, all of it. */
   runs_code?: boolean;
+  /** The delete tool's card: every item a yes moves to the Trash, as the card shows it (sizes in the user's words). */
+  items?: TrashItem[];
   /** The model's one-line reason, if any: for a kind the card has no words for, it is the question (spec §A4). */
   why?: string;
   expires_at?: number;
@@ -1229,3 +1288,22 @@ export interface CardV2Fields {
 
 /** SMART-3 (v0.1.64): which model call failed: the chat's own model ("chat") or a helper ("vision" and the like). */
 export interface ModelCall { role: string; provider: string; model: string }
+
+/** What Settings offers for the voice of a call: the Gemini keys that talk to Google itself, by name, and Google's voices;
+ *  and `chosen`, the key that is in use now, null for the Mac's own voice. */
+/** A model of a call on the server's Mac, the second ear's or the voice: `why` its download stopped, or null when the app
+ *  went away meanwhile. */
+export interface CallModel {
+  state: "absent" | "downloading" | "stopped" | "ready" | "unfit";
+  done: number;
+  total: number;
+  /** "wrong": what came was not the pinned file, and it was deleted. */
+  why: "network" | "space" | "wrong" | "failed" | null;
+}
+export interface EarModel extends CallModel { offered: boolean }
+
+export interface VoiceOptions {
+  keys: { id: number; label: string }[];
+  voices: string[];
+  chosen: number | null;
+}

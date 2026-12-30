@@ -1,5 +1,13 @@
 import "@testing-library/jest-dom";
+import { configure } from "@testing-library/dom";
 import { vi } from "vitest";
+
+// From `dom`, never from `react`: that loads React here, before a test's own stubs of what React takes when it loads
+// (`setImmediate`, in helpers/heldTasks.ts), and those stubs then do nothing.
+//
+// How long `findBy` and `waitFor` wait for what never comes. What does come ends the wait at once. Kept short: a screen that only
+// the app's next look puts right passes when that look comes sooner, as the ones of 3 s and less do; those of 5 s and more don't.
+configure({ asyncUtilTimeout: 4_000 });
 
 // Recent Node versions expose their own Web Storage globals. Vitest keeps
 // pre-existing globals when populating jsdom, so bare localStorage can otherwise
@@ -37,6 +45,10 @@ vi.stubGlobal("Worker", class {
 import { beforeEach } from "vitest";
 import { useCardRecords } from "../stores/cardRecords";
 beforeEach(() => { useCardRecords.getState().reset(); });
+
+// The window's hold on its cards outlives a component, and so a test: what closed at the end of one must not hold the next one's card.
+import { windowGuard } from "../components/kit/guard";
+beforeEach(() => { windowGuard.reset(); });
 
 // jsdom lays nothing out: every box is 0 x 0 at the top. A waiting card drawn at no size is not on screen (placement.tsx), so here a
 // waiting card's box is a plain one inside the window; a test that moves it (cards-in-conversation) sets its own.

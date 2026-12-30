@@ -1,20 +1,33 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, FileText, Folder, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { companionApi, type Project } from "../../api/companion";
 import { openCheckpointsOf, projectsApi, type Leftover, type Level, type Plan, type ProjectEvent } from "../../api/projects";
 import { OPEN_CONVERSATION_EVENT } from "../../lib/openConversation";
-import { Button, Dialog, Notice, Tag, confirmSheet, toast } from "../kit";
+import { Button, Dialog, Notice, Tag, confirmSheet, toast, windowGuard } from "../kit";
 import LeftoverSheet from "./LeftoverSheet";
 import { ProjectEditor } from "../companion/ProjectsSection";
 import { companionError } from "../companion/errors";
+import DropArea from "./DropArea";
 import LevelMap from "./LevelMap";
+import MaterialsPicker from "./MaterialsPicker";
+import MaterialsTab from "./MaterialsTab";
 import PlanProposalCard from "./PlanProposalCard";
 import RetroCard from "./RetroCard";
 import { templateOf } from "./NewProject";
 import PlanEditor, { planIsValid } from "./PlanEditor";
 import { daysSince, evidenceText } from "./projectUi";
+import { useProjectMaterials } from "./useProjectMaterials";
 import { treeOrder } from "../../lib/subTree";
+
+/** Arslan's changed plan, waiting on the page. It comes and goes as a card of the conversation does: for a moment after, nothing answers a
+ *  card of the window (kit/guard.ts), so a press or a click already on its way is not for it. */
+function WaitingPlan(props: Parameters<typeof PlanProposalCard>[0]) {
+  const place = useRef({}).current;
+  const { id } = props.proposal;
+  useLayoutEffect(() => { windowGuard.shown(id, place); return () => windowGuard.shown(null, place); }, [id, place]);
+  return <PlanProposalCard {...props} />;
+}
 
 type Tab = "levels" | "conversations" | "files" | "materials" | "settings";
 
@@ -40,13 +53,16 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
   const [error, setError] = useState<string | null>(null);
   // 0.1.58 §5: the open checkpoints the "提前过关…" sheet asks about (null = closed).
   const [leftover, setLeftover] = useState<{ id: string; text: string }[] | null>(null);
+  const materials = useProjectMaterials(projectId);
+  // #1378: whole types were linked before v0.1.69: the page says what the project holds now, until he has said "Got it".
+  const [noticeRead, setNoticeRead] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const [all, p, ev, conv] = await Promise.all([companionApi.projects(true), projectsApi.plan(projectId),
         projectsApi.events(projectId, 40), projectsApi.conversations(projectId)]);
-      setProject(all.find(x => x.id === projectId) ?? null);
-      setPlan(p); setEvents(ev); setConversations(conv);
+      const found = all.find(x => x.id === projectId) ?? null;
+      setProject(found); setPlan(p); setEvents(ev); setConversations(conv);
     } catch (cause) { setError(companionError(cause)); }
   }, [projectId]);
   useEffect(() => { void load(); }, [load]);
@@ -103,7 +119,7 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
     { key: "settings", label: t("projectsUI.tab_settings") },
   ];
 
-  return (
+  const page = (
     <section className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto px-5 py-4 sm:px-8" data-testid="project-page">
       <button type="button" onClick={onBack} className="inline-flex items-center gap-1 self-start text-[12px] text-muted-foreground hover:text-foreground"
         data-testid="project-back"><ChevronLeft size={13} />{t("projectsUI.title")}</button>
@@ -126,13 +142,22 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
             ? "border-foreground font-semibold" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{x.label}</button>)}
       </nav>
       {error && <Notice tone="error">{t(error)}</Notice>}
+      {project.materials_notice && !noticeRead && !!materials.held?.length && <div role="status" data-testid="project-materials-notice"
+        className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-xl bg-fill px-3.5 py-3 text-[13px]">
+        <span className="flex-1 basis-[280px]"><span className="block">{t("projectsUI.materialsKept", { count: materials.held.length })}</span>
+          {tab !== "materials" && <span className="block">{t("projectsUI.materialsUse")}</span>}</span>
+        {tab !== "materials" && <Button size="sm" tone="outline" onClick={() => setTab("materials")}>{t("projectsUI.seeMaterials")}</Button>}
+        <Button size="sm" tone="outline" onClick={() => {
+          setNoticeRead(true);
+          void projectsApi.materialsNoticeShown(projectId).catch(() => undefined);     // not recorded: it says it again
+        }}>{t("projectMaterials.gotIt")}</Button></div>}
 
       {tab === "levels" && !levels.length && (
         <Notice tone="info" title={t("projectsUI.noPlan")} action={<Button size="sm" onClick={() => onPlan(project)}>{t("projectsUI.planIt")}</Button>}>
           {t("projectsUI.noPlanBody")}</Notice>)}
 
       {tab === "levels" && levels.length > 0 && <>
-        {plan.plan_proposal && <PlanProposalCard key={plan.plan_proposal.id} projectId={projectId} proposal={plan.plan_proposal}
+        {plan.plan_proposal && <WaitingPlan key={plan.plan_proposal.id} projectId={projectId} proposal={plan.plan_proposal}
           onDone={() => { void load(); onChanged(); }} />}
         {plan.stage === "done" && <RetroCard projectId={projectId} />}
         <LevelMap levels={levels} />
@@ -239,10 +264,8 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
         </>}
       </div>}
 
-      {tab === "materials" && <div className="flex flex-col gap-2" data-testid="project-materials">
-        <p className="text-[13px] text-muted-foreground">{t("projectsUI.materialsBody", { count: project.collection_ids.length })}</p>
-        <Button size="sm" className="self-start" onClick={() => setSettings(true)}>{t("projectsUI.chooseMaterials")}</Button>
-      </div>}
+      {tab === "materials" && <MaterialsTab materials={materials} />}
+      {materials.picking && <MaterialsPicker project={project.name} materials={materials} />}
 
       {tab === "settings" && <div className="flex flex-col gap-2" data-testid="project-settings">
         <dl className="grid grid-cols-[140px_1fr] gap-x-4 gap-y-1.5 text-[13px]">
@@ -263,4 +286,5 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
       {settings && <ProjectEditor project={project} onClose={() => setSettings(false)} onSaved={() => { setSettings(false); void load(); onChanged(); }} />}
     </section>
   );
+  return <DropArea on={tab === "materials"} title={t("projectMaterials.drop")} note={t("feed.image_goes_to_model")} onFiles={materials.addFiles}>{page}</DropArea>;
 }

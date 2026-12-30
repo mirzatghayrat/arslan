@@ -5,6 +5,7 @@ editing; every other provider: the tool loop's local bound, by the same numbers)
 the earlier turns' calls returned, not an outcome line, while it fits; near the limit the oldest results go first, and
 compaction folds the oldest turns. What came from outside stays framed as outside content. Synthetic data only.
 """
+import asyncio
 import json
 
 import pytest
@@ -474,17 +475,24 @@ async def test_over_the_budget_a_native_turn_goes_as_text_first(execution_db, mo
     assert "pier nine" in json.dumps(tight["history"])                 # the results still go, as text
 
 
-async def test_a_reply_with_the_host_footer_goes_as_text(execution_db, monkeypatch):
-    """The source footer (or the promise correction) is the host's, not in the model's reply: the turn is replayed as
-    text, so the next turns see the reply the user saw."""
-    from arslan.companion import source_links
-    monkeypatch.setattr(source_links, "source_link_footer", lambda *a, **k: "\n\nSources: ferry.test")
-    sent: list[dict] = []
-    await _claude_turn_one(monkeypatch, "t1b-footer", sent)
+@pytest.mark.parametrize("correction", [None, "Nothing is running."])
+async def test_a_reply_the_host_corrected_goes_as_text(execution_db, monkeypatch, correction):
+    """The promise correction is the host's, not in the model's reply: the turn is replayed as text, so the next turns
+    see the reply the user saw."""
+    from arslan.llm import param_heal
+    from server.orchestrator import promise_guard
+
+    async def correct(full, *, conversation_id):
+        return correction and {"correction": correction, "pattern": "made up", "corrected": False}
+    monkeypatch.setattr(promise_guard, "correct", correct)
+    param_heal.forget()
+    _claude(monkeypatch, [], [_end("I'll look it up.")])
+    await arslan.handle_user_message("t1b-corrected", "when is the first ferry?", lambda event: None)
     async with execution_db() as db:
-        row = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "t1b-footer",
+        row = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "t1b-corrected",
                                                             ArslanMessage.role == "arslan"))).scalars().one()
-    assert "Sources: ferry.test" in row.display_content and row.native_turn is None
+    assert (row.native_turn is None) == bool(correction)
+    assert row.content == "I'll look it up." + (f"\n\n{correction}" if correction else "")
 
 
 # ── max review of #1302: the receipt, outside content, erase at rest, credentials ──────────────────────────────────
@@ -501,6 +509,7 @@ async def receipt_world(execution_db):
     from server.services import lessons, personal_context
     from server.services.memory_migration import migrate_legacy_sync
     from server.services.memory_repository import repository
+    from tests.server.v2_retrieval import hold
     async with execution_db.kw["bind"].begin() as conn:
         await conn.run_sync(migrate_legacy_sync)
     async with execution_db() as db:
@@ -511,7 +520,8 @@ async def receipt_world(execution_db):
         lesson = Lesson(situation="ferry questions", advice="give the pier", polarity="do", source="detour",
                         status="active")
         summary = ArslanSummary(conversation_id="world", summary="Earlier: ferries.", up_to_message_id=1)
-        db.add_all([chunk, lesson, summary, Project(id="harbor", name="Harbor", collection_ids=[collection.id])])
+        db.add_all([chunk, lesson, summary, Project(id="harbor", name="Harbor")])
+        await hold(db, collection.id, project_id="harbor")
         await db.commit()
         ids = {"chunk": chunk.id, "lesson": lesson.id, "summary": summary.id, "collection": collection.id}
         chunk_row = (chunk.id, chunk.source, chunk.text)
@@ -545,7 +555,7 @@ async def test_a_native_turn_is_current_while_its_own_receipt_is(receipt_world, 
     from sqlalchemy import delete, update
 
     from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
-    from server.db.models import KnowledgeChunk, Lesson, MemoryEntry, MemoryRevision, Project
+    from server.db.models import KnowledgeChunk, Lesson, MemoryEntry, MemoryRevision, ProjectMaterial
     from server.orchestrator import turn_replay
     from server.services import personal_context
     from server.services.memory_repository import repository
@@ -568,7 +578,7 @@ async def test_a_native_turn_is_current_while_its_own_receipt_is(receipt_world, 
             await db.execute(update(KnowledgeChunk).where(KnowledgeChunk.id == ids["chunk"])
                              .values(source="other.md", text="Another document's words"))
         elif change == "chunk left the project":
-            await db.execute(update(Project).where(Project.id == "harbor").values(collection_ids=[]))
+            await db.execute(delete(ProjectMaterial).where(ProjectMaterial.project_id == "harbor"))
         elif change == "practice stale":
             await db.execute(update(Lesson).where(Lesson.id == ids["lesson"]).values(status="stale"))
         elif change == "practice edited":
@@ -877,9 +887,9 @@ async def test_a_turn_whose_history_replays_an_off_list_result_is_off_the_list(e
     seen: list[bool] = []
     real = turn_replay.capture
 
-    async def watched(request, state, *, outside, known_local):
+    async def watched(request, state, *, known_local, **marks):
         seen.append(known_local)
-        return await real(request, state, outside=outside, known_local=known_local)
+        return await real(request, state, known_local=known_local, **marks)
     monkeypatch.setattr(turn_replay, "capture", watched)
     param_heal.forget()
     sent: list[dict] = []
@@ -898,6 +908,67 @@ async def test_a_turn_whose_history_replays_an_off_list_result_is_off_the_list(e
     await arslan.handle_user_message("off-list", "thanks", lambda event: None)
     assert "harbor-notes.md" in json.dumps(sent[first:])          # turn 2 does carry the listing
     assert seen == [False, False]                                  # turn 1 took it in; turn 2 replays it
+
+
+@pytest.mark.parametrize("held, read", [("a page", True), ("an attached text", True), ("a listing", False)])
+async def test_a_turn_sent_natively_marks_the_next_by_what_its_own_messages_hold(execution_db, monkeypatch, held, read):
+    """With a page or an attached text in them the next turn is given it again, and its reply says so. Those of a turn that only followed
+    one that read mark the next turn too, and its reply doesn't."""
+    from arslan.llm import param_heal
+    from server.orchestrator import turn_replay
+    from server.registry import executors
+    param_heal.forget()
+    marks, real = [], turn_replay.marks
+
+    def watched(history, adapter):
+        marks.append(real(history, adapter)[:2])
+        return *marks[-1], False, ""
+    monkeypatch.setattr(turn_replay, "marks", watched)
+    attached = held == "an attached text"
+    _claude(monkeypatch, [], [*([] if attached else [_use("toolu_1", "https://ferry.test/a")]), _end("At 07:40.")])
+    if not read:
+        monkeypatch.setitem(executors.EXECUTORS, "web_extract", _Listing())
+        monkeypatch.setattr(untrusted, "counts_as_external", lambda *_: False)
+    with untrusted.carried(not read, by=untrusted.FOLLOWED):
+        await arslan.handle_user_message("native-mark", "when is the first ferry?", lambda event: None,
+                                         attached_context=PAGE if attached else None)
+    _claude(monkeypatch, [], [_end("Sure.")])
+    await arslan.handle_user_message("native-mark", "thanks", lambda event: None)
+    async with execution_db() as db:
+        reply = (await db.scalars(select(ArslanMessage).where(ArslanMessage.role == "arslan")
+                                  .order_by(ArslanMessage.id.desc()).limit(1))).one()
+    assert marks == [(False, False), (True, read)] and turn_tools.says_it_read(reply.content) is read
+
+
+@pytest.mark.parametrize("how, marked", [("stopped", False), ("failed", False), ("empty", True)])
+async def test_a_turn_that_ends_without_a_reply_on_the_native_path(execution_db, monkeypatch, how, marked):
+    """Stopped or failed after a page: no message, so nothing of it is sent again. Replies with nothing in them: Arslan's
+    closing words carry the page and the line, as text."""
+    from arslan.llm import param_heal
+    param_heal.forget()
+    ends, run_native = [], tool_loop.run_native
+
+    async def watched(**kwargs):
+        ends.append(await run_native(**kwargs))
+        return ends[-1]
+    monkeypatch.setattr(tool_loop, "run_native", watched)
+
+    class Replies(list):
+        def pop(self, _index):
+            if self:
+                return super().pop(0)
+            if how == "stopped":
+                raise asyncio.CancelledError
+            if how == "failed":
+                raise RuntimeError("the provider failed")
+            return {**_end(""), "content": []}
+    sent: list[dict] = []
+    _claude(monkeypatch, sent, Replies([_use("toolu_1", "https://ferry.test/a")]))
+    await arslan.handle_user_message("no-reply", "when is the first ferry?", lambda event: None)
+    first = len(sent)
+    _claude(monkeypatch, sent, [_end("Sure.")])
+    await arslan.handle_user_message("no-reply", "thanks", lambda event: None)
+    assert ("pier nine" in json.dumps(sent[first:])) is marked and ends[-1]["external_seen"] is marked
 
 
 def test_a_listing_of_only_allowlisted_or_bodiless_calls_keeps_a_turn_on_the_list():

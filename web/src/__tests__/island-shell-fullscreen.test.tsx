@@ -27,6 +27,7 @@ describe('the shell says a full-screen app is in front', () => {
   it('turns the waiting card into the tab, and back when full screen ends', async () => {
     render(<IslandApp />);
     await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    await vi.waitFor(() => expect(handlers['island-geometry']).toBeDefined());
     const island = screen.getByRole('region', { name: 'Arslan Island' });
     expect(island.dataset.mode).toBe('expanded');
     await act(async () => { handlers['island-geometry']({ payload: { notch: true, notchWidth: 188, barHeight: 32, fullscreen: true } }); });

@@ -2,6 +2,13 @@
 
 Never point this at a user's data. This module refuses non-temporary directories.
 It is not part of production startup or release packaging.
+
+    HOME=<scratch> ARSLAN_DATA_DIR=<temp dir>/companion-ui-<name> \
+        .venv/bin/python -m uvicorn scripts.companion_smoke_app:app --port <p>      (any free port but the app's 8741)
+
+A marker word in a message plays a state (scripts/smoke_app.py has the list): UI_FAILED_TURN, UI_CARD_WAIT,
+UI_SLOW_STEP, UI_FAILED_STEP, UI_BG_JOB, UI_BROKEN_FILE. Their commands run in the working folder, which is
+`<data dir>-workspace` here, never the user's own.
 """
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,6 +19,9 @@ import httpx
 data = Path(os.environ.get("ARSLAN_DATA_DIR", "")).resolve()
 if not data.is_relative_to(Path(tempfile.gettempdir()).resolve()) or "companion-ui" not in data.name:
     raise RuntimeError("The companion UI harness requires its own companion-ui temporary data directory")
+workspace = data.with_name(f"{data.name}-workspace")
+workspace.mkdir(parents=True, exist_ok=True)
+os.environ["ARSLAN_DEFAULT_WORKSPACE"] = str(workspace)
 
 from scripts.smoke_app import app  # noqa: E402
 from arslan.llm.locality import loopback_endpoint  # noqa: E402

@@ -52,7 +52,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 import server.db.session as db_session
-from server.db.migrations.versions._0009_knowledge import upgrade_sync
+from server.db.migrations.versions._0117_material_words import upgrade_sync
 from server.db.models import Base
 
 # Headers whose media type is NOT multipart, but which contain the literal string

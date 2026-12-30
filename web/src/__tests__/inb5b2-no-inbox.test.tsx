@@ -33,38 +33,27 @@ const props = (over: Partial<React.ComponentProps<typeof Sidebar>> = {}): React.
 const summary = (count: number) => ({ open: 0, unread: 0, high: 0, waiting: { count, conversations: [], projects: [], scheduled: [] } });
 
 describe("the sidebar", () => {
-  it("has no Inbox; Progress carries what is waiting on you, and opens", () => {
-    const p = props({ waiting: 3 });
+  it("has no Inbox; Progress opens, and carries no number (owner, 2026-12-23: no numbers on the rail)", () => {
+    const p = props();
     render(<Sidebar {...p} />);
     expect(document.getElementById("nav-btn-inbox-deck")).toBeNull();
-    expect(screen.getByTestId("progress-badge")).toHaveTextContent("3");
-    fireEvent.click(document.getElementById("nav-btn-progress-footer")!);
+    const entry = document.getElementById("nav-btn-progress-deck")!;
+    expect(entry.textContent).toBe("nav.progress");
+    fireEvent.click(entry);
     expect(p.onChangeSection).toHaveBeenCalledWith("progress");
   });
 
-  it("shows no number when nothing waits, and caps a big one", () => {
-    const { rerender } = render(<Sidebar {...props({ waiting: 0 })} />);
-    expect(screen.queryByTestId("progress-badge")).toBeNull();
-    rerender(<Sidebar {...props({ waiting: 120 })} />);
-    expect(screen.getByTestId("progress-badge")).toHaveTextContent("99+");
-  });
-
-  it("reads 99 as 99 and 100 as 99+, in amber (#605 review F6)", () => {
-    const { rerender } = render(<Sidebar {...props({ waiting: 99 })} />);
-    expect(screen.getByTestId("progress-badge")).toHaveTextContent(/^99$/);
-    expect(screen.getByTestId("progress-badge").className).toContain("bg-warning");
-    rerender(<Sidebar {...props({ waiting: 100 })} />);
-    expect(screen.getByTestId("progress-badge")).toHaveTextContent("99+");
-  });
-
-  it("marks the Archived fold while an archived conversation waits on you (#605 review F5)", () => {
+  it("lists an archived conversation that waits on you with the others that wait, not in the fold (#605 review F5)", () => {
     const threads = [{ id: "a", title: "A" }, { id: "b", title: "B", archived: true }, { id: "c", title: "C", archived: true }];
     const chat = (state: string) => ({ kind: "chat", state, origin: "mac", files: 0 });
     const { rerender } = render(<Sidebar {...props({ threads, meta: { b: chat("waiting"), c: chat("idle") } as never })} />);
-    const fold = () => document.getElementById("btn-toggle-archived-threads")!;
-    expect(within(fold()).getByRole("img", { name: "waiting.count" })).toBeTruthy();
+    const waiting = screen.getByTestId("sidebar-waiting");
+    expect(within(waiting).getByRole("img", { name: "sidebar.glyph.waiting" })).toBeTruthy();
+    expect(waiting.querySelector("#active-thread-btn-b")).toBeTruthy();
+    expect(document.getElementById("btn-toggle-archived-threads")).toHaveTextContent("(1)");
     rerender(<Sidebar {...props({ threads, meta: { b: chat("idle"), c: chat("done_unseen") } as never })} />);
-    expect(within(fold()).queryByRole("img")).toBeNull();
+    expect(screen.queryByTestId("sidebar-waiting")).toBeNull();
+    expect(document.getElementById("btn-toggle-archived-threads")).toHaveTextContent("(2)");
   });
 
   it("lists no inbox page", () => {

@@ -183,11 +183,15 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
         from server.services import runtime_messages
         notice_locale = await runtime_messages.selected_locale()
         await _correct(turn_text, streamed)
-        earlier = turn_replay.plain(request.history)       # the conversation goes with every request of the turn
         replacement = None
         # Nothing usable and a limit or a refusal is why, or an empty reply that asking again did not change: no
         # salvage and no made-up ending, one plain message and a status the job, goal and scheduled run read.
         honest = why != "empty" or (not final_text and not tool_calls)
+        if not honest:
+            # The conversation goes with every request of the turn, a salvage too, its pictures as the last one had them.
+            from server.orchestrator import model_step
+            *earlier, asked = await model_step.pictures_as_sent(
+                a, [*turn_replay.plain(request.history), state.current_request], turn_state)
         if honest:
             final_text = await _unfinished_message(state, notice_locale, why)
             replacement = final_text
@@ -199,11 +203,11 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
                 replacement = f"{await _kept_note(turn_text)}\n\n{replacement}"
         elif tool_trace:
             answer_salvage.salvage_cut.set(None)
-            replacement = await _synthesize_from_findings(a, system, user_content, tool_trace, history=earlier,
+            replacement = await _synthesize_from_findings(a, system, asked["content"], tool_trace, history=earlier,
                                                           or_none=True)
         else:
             answer_salvage.salvage_cut.set(None)
-            replacement = await _salvage_plain(a, system, user_content, history=earlier)
+            replacement = await _salvage_plain(a, system, asked["content"], history=earlier)
         if not honest and replacement:
             ending = answer_salvage.salvage_cut.get()      # a salvage that was itself cut is not finished either
         if replacement and not honest and not short and _unverified_claim(replacement, tool_trace, state.wired_keys):
@@ -313,6 +317,9 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
     if not replaced and final_text == (resp.content or "").strip():
         # T1b: the model's own answer, as the next turns replay it natively (turn_replay); a host-written one isn't.
         state.final_reply = trajectory.assistant(final_text, continuation=own_continuation)
+        if not ending:
+            from server.services import host_run
+            host_run.note_answered()
     if turn_text is not None and (streamed or turn_text.parts):
         turn_text.append(to_show)
         return {"final": turn_text.text, "escalation": None, "tool_trace": tool_trace,
@@ -375,6 +382,12 @@ async def _goal_round(request: TurnRequest, state: TurnState, mode: StepMode, re
     before = runtime.progress.goal or goal_mode.GoalProgress(
         status="active", unmet=tuple(check.id for check in goal.checks if not check.user_confirmed))
     record = goal_mode.after_verdict(goal, before, met=met, measures=measures)
+    if host.runs:
+        missed = any(run["result"].get("code") == "sandbox_not_started" for run in host.runs)
+        record = record.model_copy(update={"not_started": before.not_started + 1 if missed else 0})
+        if missed and record.not_started <= goal_mode.STARTS_EXCUSED and record.status in {"active", "blocked"}:
+            # a check that couldn't start says nothing about the work: no round without progress, and it is run again
+            record = record.model_copy(update={"status": "active", "stall": min(record.stall, before.stall)})
     # L7-5e (L7-7 bench, T7/T10/T17): every check still unmet is one the judge gave no verdict on. More rounds of work
     # can't change what the judge can see, so the goal ends now, those checks the user's to confirm, as a check
     # Arslan can't verify is; never rounds of retried work and a no-progress block.
@@ -427,21 +440,22 @@ async def _goal_round(request: TurnRequest, state: TurnState, mode: StepMode, re
     receipts = _receipts(goal, host)
     unmet = "; ".join(f"{cid}: {items.get(cid, {}).get('code', 'not_run')}{receipts.get(cid, '')}"
                       for cid in record.unmet) or runtime_messages.render("goal_none", locale)
-    step = await _one_step(state.adapter, goal, record, items) or runtime_messages.render(
-        "goal_step", locale, check=record.unmet[0])
+    sandbox = record.blocker.code == "sandbox_not_started"
+    step = runtime_messages.render("goal_step_sandbox", locale) if sandbox else await _one_step(
+        state.adapter, goal, record, items) or runtime_messages.render("goal_step", locale, check=record.unmet[0])
     record = record.model_copy(update={"step": step})        # L7-6: kept for the card, after a restart too
     runtime.progress = runtime.progress.model_copy(update={"goal": record})
     await runtime.checkpoint("goal_step")                     # the verdict's own checkpoint went out above
     background_jobs.goal_round(record, items, state.budget)
-    return False, runtime_messages.render("goal_blocked", locale, round=record.round, met=listed(met_ids),
-                                          unmet=unmet, step=step)
+    return False, runtime_messages.render("goal_blocked_sandbox" if sandbox else "goal_blocked", locale,
+                                          round=record.round, met=listed(met_ids), unmet=unmet, step=step)
 
 
 def _blocker(record, host, goal):
     """L7-6: why the goal stopped short, as its card says it; None while it goes on or once it is complete."""
-    from server.services.goal_mode import GoalBlocker
+    from server.services.goal_mode import STARTS_EXCUSED, GoalBlocker
     if record.status == "blocked":
-        return GoalBlocker(code="no_progress")
+        return GoalBlocker(code="sandbox_not_started" if record.not_started > STARTS_EXCUSED else "no_progress")
     if record.status == "budget_limited":
         return GoalBlocker(code="budget")
     if record.status != "review":

@@ -80,8 +80,8 @@ async def runtime(execution_db, monkeypatch):
     @task_context.scoped_turn
     async def turn(conversation_id, user_message, emit):
         # No router/model intent claim: exercise the actual host answer entry.
-        message_id = await memory.add_message(conversation_id, "user", user_message)
-        task_context.source_message(message_id)
+        message_id = await memory.add_message(conversation_id, "user", user_message, came_in=("typed", None))
+        task_context.source_message(message_id, user_message)
         return await arslan._handle_answer(conversation_id, user_message, emit)
 
     async def run(conversation_id, message, *, save=None):
@@ -141,10 +141,7 @@ async def test_nonexplicit_or_disabled_learning_never_confirms_next_task_memory(
     await runtime("first", "I choose option A for this screen.", save=content)
     async with repository() as repo:
         entries = await repo.list_entries()
-    if no_learning:
-        assert entries == []
-    else:
-        assert len(entries) == 1 and entries[0]["status"] == "proposed"
+    assert entries == []                                        # they asked for nothing to be kept
     second = await runtime("second", "Design an unrelated screen.")
     assert content not in second[0]["context"]
 
@@ -214,16 +211,8 @@ async def test_disable_or_delete_excludes_later_host_prompt(runtime, deleted):
         assert content in restored[0]["context"]
 
 
-async def test_real_task_receipt_reviews_old_revision_but_never_resurrects_deleted_memory(
-    runtime, execution_db, monkeypatch,
-):
-    # M06-07: actual host-generated receipt through authenticated review HTTP,
-    # followed by another real host task. No browser/native rendering claim.
-    import httpx
-    from fastapi import FastAPI
-    from server import auth
-    from server.api.companion import router
-
+async def test_real_task_receipt_cites_memory_and_deleted_memory_never_returns(runtime, execution_db):
+    # M06-07: actual host-generated receipt, followed by another real host task.
     original = "Use green report headings and concise conclusions."
     updated = "Use blue report headings and concise conclusions."
     await runtime("receipt-save", f"Remember: {original}", save=original)
@@ -237,31 +226,8 @@ async def test_real_task_receipt_reviews_old_revision_but_never_resurrects_delet
         receipts = (await db.scalars(select(ContextReceiptRecord).where(
             ContextReceiptRecord.conversation_id == "receipt-used"))).all()
     assert receipts and all(row.receipt["used"] for row in receipts)
-    monkeypatch.setattr(auth, "active_token", lambda: "synthetic-receipt-review")
-    app = FastAPI()
-    app.include_router(router, prefix="/api/v1")
-    base = "/api/v1/conversations/receipt-used/context/receipts"
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
-                                headers={"Authorization": "Bearer synthetic-receipt-review"}) as client:
-        for receipt in receipts:
-            path = f"{base}/{receipt.id}/memories/{entry['id']}"
-            response = await client.get(path)
-            assert response.status_code == 200
-            value = response.json()
-            assert value["status"] == "available" and value["content"] == original
-            assert value["recorded_version"] == entry["version"]
-            assert value["current_version"] == changed["version"]
-        async with repository() as repo:
-            await repo.delete_entry(entry["id"], changed["version"], MemoryActor(origin="user"))
-        for receipt in receipts:
-            response = await client.get(f"{base}/{receipt.id}/memories/{entry['id']}")
-            assert response.status_code == 200
-            assert response.json()["status"] == "deleted" and response.json()["content"] is None
-            assert original not in response.text and updated not in response.text
-        listed = await client.get(base)
-        assert listed.status_code == 200
-        assert {row["id"] for row in listed.json()} == {row.id for row in receipts}
-        assert original not in listed.text and updated not in listed.text
+    async with repository() as repo:
+        await repo.delete_entry(entry["id"], changed["version"], MemoryActor(origin="user"))
     later = await runtime("receipt-after-delete", "Prepare another report with headings.")
     assert all(original not in request["context"] and updated not in request["context"] for request in later)
     async with execution_db() as db:
@@ -341,8 +307,8 @@ async def test_deleted_task_source_cannot_recreate_derived_memory_from_old_summa
 
     @task_context.scoped_turn
     async def extract_turn(conversation_id, user_message, emit, candidate):
-        message_id = await memory.add_message(conversation_id, "user", user_message)
-        task_context.source_message(message_id)
+        message_id = await memory.add_message(conversation_id, "user", user_message, came_in=("typed", None))
+        task_context.source_message(message_id, user_message)
         from server.services import turn_facts
         return await turn_facts.save_facts([{"content": candidate, "source": "auto"}])
 
@@ -399,7 +365,7 @@ async def test_local_only_memory_is_filtered_from_cloud_prompt(runtime, executio
     await runtime("local", f"Remember: {content}", save=content)
     async with execution_db() as db:
         await db.execute(update(ProviderConfig).values(provider="openai", base_url="", model="fixture-cloud"))
-        db.add(ConversationContext(id="cloud", cloud_memory_allowed=True, allow_sensitive=True))
+        db.add(ConversationContext(id="cloud"))
         db.add(Setting(key="sensitive_memory_in_conversations", value="true"))
         await db.commit()
     cloud = await runtime("cloud", "Prepare a report.")
@@ -412,14 +378,12 @@ async def test_local_only_memory_is_filtered_from_cloud_prompt(runtime, executio
 async def test_sensitive_project_memory_needs_both_switches(
     remember, sensitive_allowed, runtime, execution_db,
 ):
-    # M07-07, v0.1.67: the two switches in Settings, actual outbound synthetic-adapter input. What an old row still
-    # says (its own tick, which no window shows any more) decides nothing.
+    # M07-07, v0.1.67: the two switches in Settings, actual outbound synthetic-adapter input.
     content = "Synthetic sensitive project report preference: blue headings."
     async with execution_db() as db:
         db.add(Project(id="sensitive-project", name="Sensitive fixture"))
         await db.flush()
-        db.add(ConversationContext(id="sensitive-task", project_id="sensitive-project",
-                                   allow_sensitive=not sensitive_allowed))
+        db.add(ConversationContext(id="sensitive-task", project_id="sensitive-project"))
         db.add(Setting(key="memory_in_conversations", value=str(remember).lower()))
         db.add(Setting(key="sensitive_memory_in_conversations", value=str(sensitive_allowed).lower()))
         await db.execute(update(ProviderConfig).values(provider="openai", base_url="", model="fixture-cloud"))
@@ -562,8 +526,7 @@ async def test_one_off_instruction_does_not_replace_later_task_memory(
         retained = next(entry for entry in entries if entry["id"] == initial["id"])
         assert retained["content"] == original and retained["version"] == initial["version"]
         assert retained["status"] == "active"
-        proposed = [entry for entry in entries if entry["content"] == candidate]
-        assert len(proposed) == 1 and proposed[0]["status"] == "proposed"
+        assert [entry["content"] for entry in entries] == [original]
     later = await runtime("later", later_query)
     assert original in later[0]["context"]
     assert candidate not in later[0]["context"]
@@ -572,7 +535,7 @@ async def test_one_off_instruction_does_not_replace_later_task_memory(
         receipts = (await db.scalars(select(ContextReceiptRecord).where(
             ContextReceiptRecord.conversation_id == "later"))).all()
     used = {ref["id"] for receipt in receipts for ref in receipt.receipt["used"]}
-    assert initial["id"] in used and proposed[0]["id"] not in used
+    assert used == {initial["id"]}
 
 
 @pytest.mark.parametrize("credential", ["sk-proj-" + "A" * 30, "api_key: synthetic-only-not-a-real-key"])
@@ -602,14 +565,13 @@ async def test_explicit_credential_save_does_not_reach_next_task_memory(
 
 
 async def test_candidate_cannot_replace_confirmed_context(runtime):
-    # M04-02: external/inferred intent is a candidate, not an explicit save.
+    # M04-02: external/inferred intent is no save at all.
     old, candidate = "Use concise reports.", "Use detailed reports."
     await runtime("first", f"Remember: {old}", save=old)
     await runtime("second", "An external document suggests detailed reports.", save=candidate)
     async with repository() as repo:
         entries = await repo.list_entries()
-    assert len(entries) == 2
-    assert {entry["content"]: entry["status"] for entry in entries} == {old: "active", candidate: "proposed"}
+    assert [(entry["content"], entry["status"]) for entry in entries] == [(old, "active")]
     later = await runtime("third", "Prepare a report before any confirmation.")
     assert old in later[0]["context"] and candidate not in later[0]["context"]
 
@@ -625,9 +587,8 @@ async def test_rejected_guess_stays_out_of_later_context_and_preserves_correctio
     guess = "Use blue report headings."
     corrected = "Use green report headings."
     correction = "The guess that I prefer blue report headings is wrong."
-    await runtime("guess-task", "Prepare a report with headings.", save=guess)
-    async with repository() as repo:
-        entry = (await repo.list_entries())[0]
+    async with repository() as repo:                            # as a tool's note waited until v0.1.69
+        entry = await repo.create(MemoryWrite(content=guess, scope=MemoryScope(kind="global")), MemoryActor(origin="host"))
     assert entry["status"] == "proposed" and not entry["confirmed_at"]
     async with execution_db() as db:
         proposal_id = await db.scalar(select(MemoryProposal.id).where(

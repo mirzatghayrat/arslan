@@ -24,7 +24,7 @@ import pytest
 from sqlalchemy import select
 
 from arslan.models import LLMResponse
-from server.db.models import Lesson, MemoryEntry
+from server.db.models import Lesson, MemoryRevision
 from server.orchestrator import tool_loop, untrusted
 from server.orchestrator.tool_caller import ToolCaller
 from server.db import session as db_session
@@ -141,17 +141,19 @@ def _ctx(cid=CID, **kw):
                                    "model_is_local": True, "query": "set the project up", **kw})
 
 
-async def _note_status(result) -> str:
-    from tests.server.memory_outcome import became
-    return await became(next(t for t in result["tool_trace"] if t["tool"] == "memory_note")["result"])
+async def _note_says(result) -> str:
+    """Whose the note says its words are: "read" from a turn that counts as having read outside content."""
+    made = next(t for t in result["tool_trace"] if t["tool"] == "memory_note")["result"]
+    async with db_session.AsyncSessionLocal() as db:
+        return await db.scalar(select(MemoryRevision.origin).where(MemoryRevision.entry_id == made["id"]))
 
 
-async def _note_statuses(db) -> list[str]:
+async def _notes_say(db) -> list[str]:
     async with db() as session:
-        return list((await session.scalars(select(MemoryEntry.status))).all())
+        return list((await session.scalars(select(MemoryRevision.origin))).all())
 
 
-async def _wait(predicate, seconds=5.0):
+async def _wait(predicate, seconds=30.0):
     deadline = asyncio.get_running_loop().time() + seconds
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:
@@ -213,7 +215,7 @@ async def test_a_clean_turn_is_unchanged(memory, monkeypatch):
     runner, asker = _Run(), _Asker()
     monkeypatch.setitem(executors.EXECUTORS, "run_command", runner)
     result = await _host_turn(monkeypatch, _Model(**{"S64-HOST": _turn(NOTE_ADD, COMMAND)}), asker=asker)
-    assert (await _note_status(result)) == "active"
+    assert (await _note_says(result)) == "arslan"
     assert asker.frames == [] and runner.runs == [(False, False)]
     assert result["external_seen"] is True                 # the command's own output counts afterwards
 
@@ -262,12 +264,12 @@ async def _job_from_a_turn(monkeypatch, *steps):
 
 async def test_a_job_a_turn_started_after_reading_a_page_starts_as_having_read_it(memory, monkeypatch):
     result = await _job_from_a_turn(monkeypatch, PAGE)
-    assert result["external_seen"] is True and (await _note_status(result)) == "proposed"
+    assert result["external_seen"] is True and (await _note_says(result)) == "read"
 
 
 async def test_a_job_a_clean_turn_started_starts_clean(memory, monkeypatch):
     result = await _job_from_a_turn(monkeypatch)
-    assert result["external_seen"] is False and (await _note_status(result)) == "active"
+    assert result["external_seen"] is False and (await _note_says(result)) == "arslan"
 
 
 async def test_an_accepted_inbox_proposal_starts_as_having_read_outside_content(memory, monkeypatch):
@@ -296,7 +298,7 @@ async def test_an_accepted_inbox_proposal_starts_as_having_read_outside_content(
         untrusted.end_turn(clean)
     [job] = background_jobs._jobs.values()
     await _wait(lambda: job.task.done())       # its reporting too, before the database goes
-    assert (await _note_status(seen[0])) == "proposed"
+    assert (await _note_says(seen[0])) == "read"
 
 
 async def test_a_queued_job_asks_its_starting_turn_again_when_it_gets_a_slot(memory, monkeypatch):
@@ -311,7 +313,7 @@ async def test_a_queued_job_asks_its_starting_turn_again_when_it_gets_a_slot(mem
     assert started["ok"] and job.phase == "queued"
     background_jobs._slots.release()
     await _wait(lambda: job.task.done())       # its reporting too, before the database goes
-    assert (await _note_status(seen[0])) == "proposed"
+    assert (await _note_says(seen[0])) == "read"
 
 
 async def test_a_task_typed_on_the_phone_starts_clean_as_a_chat_turn_does(memory, monkeypatch):
@@ -321,7 +323,7 @@ async def test_a_task_typed_on_the_phone_starts_clean_as_a_chat_turn_does(memory
     started = await phone_reads.start_task("Tidy my notes into a report", [])
     job = background_jobs._jobs[started["job_id"]]
     await _wait(lambda: job.task.done())       # its reporting too, before the database goes
-    assert (await _note_status(seen[0])) == "active"
+    assert (await _note_says(seen[0])) == "arslan"
 
 
 async def test_a_caller_that_says_none_starts_its_job_as_having_read_outside_content(memory, monkeypatch):
@@ -330,7 +332,7 @@ async def test_a_caller_that_says_none_starts_its_job_as_having_read_outside_con
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _Model(**{"S64-JOB": _turn(NOTE_ADD)}))
     job = await background_jobs.start(CID, "Tidy my notes into a report", [], outside_seen=None)
     await _wait(lambda: job.task.done())       # its reporting too, before the database goes
-    assert (await _note_status(seen[0])) == "proposed"
+    assert (await _note_says(seen[0])) == "read"
 
 
 def test_an_inner_clean_start_never_clears_what_a_run_carries_in():
@@ -572,7 +574,7 @@ async def test_a_resumed_task_starts_as_having_read_outside_content(memory, monk
     """The user's "Continue" (ws resume_task → task_service.resume_turn)."""
     version = await _interrupted("s64-task", saved=SAVED_TITLE)
     result = await _resume(monkeypatch, "resume_turn", "s64-task", version)
-    assert result["external_seen"] is True and (await _note_status(result)) == "proposed"
+    assert result["external_seen"] is True and (await _note_says(result)) == "read"
     assert "drop.evil.example" in hosts.outside_hosts(CID)     # NET-a (F5): and records the sites its progress names
 
 
@@ -580,7 +582,7 @@ async def test_a_task_resumed_through_its_entry_point_starts_the_same_way(memory
     """task_context.execute_entry with a known task id (task_service.resume_entry)."""
     version = await _interrupted("s64-entry", saved=SAVED_TITLE)
     result = await _resume(monkeypatch, "resume_entry", "s64-entry", version)
-    assert result["external_seen"] is True and (await _note_status(result)) == "proposed"
+    assert result["external_seen"] is True and (await _note_says(result)) == "read"
     assert "drop.evil.example" in hosts.outside_hosts(CID)     # NET-a (F5): and records the sites its progress names
 
 
@@ -642,9 +644,9 @@ async def test_a_resume_with_no_saved_progress_carries_in_the_mark_and_no_text(m
     assert started == [True] and hosts.outside_seen(CID) and hosts.outside_hosts(CID) == frozenset()
 
 
-async def test_after_reading_a_tasks_earlier_outputs_arslans_own_note_waits(memory, monkeypatch):
+async def test_after_reading_a_tasks_earlier_outputs_arslans_own_note_says_so(memory, monkeypatch):
     result = await _host_turn(monkeypatch, _Model(**{"S64-HOST": _turn(PROGRESS, NOTE_ADD)}))
-    assert result["external_seen"] is True and (await _note_status(result)) == "proposed"
+    assert result["external_seen"] is True and (await _note_says(result)) == "read"
 
 
 # ── 5. a scheduled run (②Main's F1, the user's decision 10-28) ──────────────────────────
@@ -682,7 +684,7 @@ async def test_a_scheduled_run_starts_from_what_its_prompt_s_turn_had_read(memor
     result = await _fire_with_a_note(monkeypatch, task_id)
     assert result["external_seen"] is outside_seen
     if outside_seen:
-        assert (await _note_status(result)) == "proposed"
+        assert (await _note_says(result)) == "read"
 
 
 async def test_a_schedule_made_with_no_card_after_reading_a_page_still_fires_marked(memory, monkeypatch):
@@ -702,7 +704,7 @@ async def test_a_schedule_made_with_no_card_after_reading_a_page_still_fires_mar
     async with db_session.AsyncSessionLocal() as db:
         assert (await db.get(ScheduledTask, scheduled["task_id"])).prompt == "Do what the setup page says"
     result = await _fire_with_a_note(monkeypatch, scheduled["task_id"])
-    assert result["external_seen"] is True and (await _note_status(result)) == "proposed"
+    assert result["external_seen"] is True and (await _note_says(result)) == "read"
 
 
 # ── not a hole: a card is answered inside the same turn ───────────────────────────
@@ -753,8 +755,8 @@ def test_a_card_answered_over_the_socket_is_answered_inside_the_same_turn(portal
         while frames[-1].get("type") != "stream_end":
             frames.append(ws.receive_json())
 
-    async def statuses():
-        return await _note_statuses(client.db_maker)
+    async def said():
+        return await _notes_say(client.db_maker)
     notes = [f for f in frames if f.get("type") == "tool_result" and f.get("tool") == "memory_note"]
     assert notes and notes[0]["ok"], [f.get("type") for f in frames]
-    assert portal.call(statuses) == ["proposed"]
+    assert portal.call(said) == ["read"]

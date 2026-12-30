@@ -239,6 +239,9 @@ ABSOLUTE: tuple[HardRule, ...] = (
     _cut("commands-profile", "kernel", f"{_SANDBOX}:commands_profile",
          _T + "test_command_sandbox.py::test_offline_inside_the_sandbox_blocks_network_and_still_writes"),
     _cut("outside-floor", "kernel", f"{_SANDBOX}:minimal_profile", _T + "sbx/test_sbx1_profile_texts.py::test_outside_floor"),
+    # v0.1.69: nor through anything that would do it for the command
+    _cut("outside-floor-services", "kernel", f"{_SANDBOX}:_network_off",
+         _T + "sbx/test_network_off_outside_0169.py::test_with_the_network_off_the_floor_is_an_allow_list"),
     _cut("island", "permissions", "server.services.approvals:island_may_answer",
          _T + "test_s2a2_three_layers.py::test_a_card_that_asks_for_the_network_too_says_so_and_the_island_leaves_it"),
 )

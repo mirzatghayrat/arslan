@@ -14,7 +14,8 @@ from server.services import phone_ids, sub_sessions
 
 
 def explicit_save_digest(user_message: str) -> str | None:
-    """A narrow deterministic command, never a model's interpretation of intent.
+    """A narrow deterministic command, never a model's interpretation of intent. `user_message` is the user's own part
+    of it (`whose_words.part`).
 
     Only an exact content match receives direct-save authority; paraphrases still
     produce proposals. Unrecognized phrasing is safe to confirm through the UI.
@@ -42,7 +43,7 @@ def precise_text_request(message: str) -> bool:
     ))
 
 
-async def load(conversation_id: str, *, user_message="", retrieval_query: str | None = None) -> pc.TaskMemoryContext:
+async def load(conversation_id: str, *, user_message="") -> pc.TaskMemoryContext:
     async with db_session.AsyncSessionLocal() as db:
         row = await db.get(ConversationContext, conversation_id)
         if sub_sessions.is_deleted(conversation_id, row):
@@ -60,7 +61,7 @@ async def load(conversation_id: str, *, user_message="", retrieval_query: str | 
         from server.services import settings_service
         from server.services.llm_factory import memory_models_are_local
         model_is_local = await memory_models_are_local(db)
-        # 0.1.52 (D1): "Remember me and use it in conversations", default on.
+        # 0.1.52 (D1): "Remember what I say and use it in chats", default on.
         remember = await settings_service.memory_in_conversations(db)
         sensitive = await settings_service.sensitive_memory_allowed(db)
         if not model_is_local and not (settings and settings.temporary):
@@ -80,10 +81,9 @@ async def load(conversation_id: str, *, user_message="", retrieval_query: str | 
     except sub_sessions.SubSessionError:
         sub_folder = None                   # its chain can't be read: no folder, never the whole workspace
     identity = str(uuid4())
-    digest = explicit_save_digest(user_message)
     return pc.TaskMemoryContext(
         task_id=identity, run_id=f"turn-{identity}", conversation_id=conversation_id,
-        query=user_message if retrieval_query is None else retrieval_query,
+        query=user_message,
         owner_id=row.owner_id if row else "local", project_id=settings.project_id if settings else None,
         model_is_local=model_is_local,
         no_memory=settings.no_memory if settings else False,
@@ -92,17 +92,13 @@ async def load(conversation_id: str, *, user_message="", retrieval_query: str | 
         no_learning=(bool(settings and settings.no_learning)
                      or phone_ids.kind_of(conversation_id, row.kind if row else None) == "quick"),
         temporary=settings.temporary if settings else False,
-        cloud_memory_allowed=settings.cloud_memory_allowed if settings else False,
-        # On: a cloud model may use NORMAL entries in every conversation; the
-        # per-conversation switches (no memory, temporary) keep their meaning.
+        # On: a cloud model may use NORMAL entries in every conversation but a temporary one.
         cloud_memory_default=remember and not (settings and settings.temporary),
         auto_activate_noticed=remember,
         # v0.1.67: the one switch in Settings, read each turn. A phone's quick question never gets them, as before.
         allow_sensitive=(sensitive and not (settings and settings.temporary)
                          and not (settings.quick if settings
                                   else phone_ids.kind_of(conversation_id, None) == "quick")),
-        explicit_save_digest=digest, explicit_save_ref=f"turn:{identity}" if digest else None,
-        allow_global_save=bool(digest) and not (settings and settings.project_id),
         sub_session=bool(row and row.kind == sub_sessions.SUB), sub_folder=sub_folder,
     )
 
@@ -113,11 +109,15 @@ async def is_temporary(conversation_id: str) -> bool:
         return bool(row and (await sub_sessions.effective_settings(db, row)).temporary)
 
 
-def source_message(message_id: int):
+def source_message(message_id: int, typed: str = ""):
+    """The message the turn answers, once it is stored, and the user's own part of it: the only words that can ask for a
+    direct save. A turn nobody typed never comes here."""
     ctx = pc.current()
     if ctx:
-        pc._current.set(replace(ctx, source_message_id=message_id,
-                               explicit_save_ref=f"message:{message_id}" if ctx.explicit_save_digest else None))
+        digest = explicit_save_digest(typed)
+        pc._current.set(replace(ctx, source_message_id=message_id, explicit_save_digest=digest,
+                                explicit_save_ref=f"message:{message_id}" if digest else None,
+                                allow_global_save=bool(digest) and not ctx.project_id))
 
 
 def scoped_turn(function):
@@ -145,8 +145,7 @@ async def execute_entry(conversation_id, instruction, emit, body, *, driver=None
     from server.services import task_service
     if task_service.current() is not None:
         return await body(emit)
-    ctx = pc.current() or await load(conversation_id, user_message="" if headless else instruction,
-                                   retrieval_query=instruction)
+    ctx = pc.current() or await load(conversation_id, user_message=instruction)
     if ctx.temporary:
         from arslan.companion.memory import MemoryError
         raise MemoryError("temporary_tools_unavailable")

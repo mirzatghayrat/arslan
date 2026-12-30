@@ -31,21 +31,29 @@ conversation's later commands out (`permissions._ONCE_ONLY`).
 """
 from __future__ import annotations
 
+import contextlib
+import fnmatch
 import logging
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
+from itertools import chain, repeat
 from pathlib import Path
 
+from server.mcp.spawn_env import path_so_far
 from server.services import root_pin, run_later
+from server.services.folder_signins import CLOSED_NAMES
 from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_private, close_trash,
-                                             default_deny_profile, file_or_folder, literal, real as _real, regex,
-                                             subpath)
+                                             default_deny_profile, file_or_folder, literal, mach_services, path_of,
+                                             real as _real, regex, subpath, written_devices)
 
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's setting
@@ -62,7 +70,20 @@ _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's
 #: only, where the need is measured; run_python, the artifact checks and MCP servers keep the base list. Anthropic's
 #: sandbox-runtime (Claude Code's sandbox) grants it in its base list.
 _MEMBERSHIP_SERVICE = '(global-name "com.apple.system.opendirectoryd.membership")'
+#: v0.1.69, for the outside floor with the network off only (measured on macOS 27.2). libinfo tells who an account is:
+#: without it a signed `git commit`, ssh-keygen, getpwuid and node's os.userInfo() fail. With it no host name gets an
+#: address (tested); that no question leaves the Mac rests on which services are closed and wasn't captured. sysmond
+#: tells which processes run: without it pgrep and pkill fail. So a command here sees every process's command line,
+#: other users' included, and one can hold a key; with the network off, what it reads can only go into a file or
+#: into its output, which the model reads. A request to it is a kind, flags and the columns wanted, the answer a table,
+#: and it serves only programs with Apple's own entitlement for it. Neither is there to fetch or start anything.
+_ACCOUNT_AND_PROCESS_LOOKUPS = ('(global-name "com.apple.system.opendirectoryd.libinfo")',
+                                '(global-name "com.apple.sysmond")')
+#: What the start test said last: None while it has given no answer.
 _available: bool | None = None
+_CARRIED: ContextVar[bool | None] = ContextVar("sandbox_answer", default=None)       # `one_answer`
+#: He clicked this command's own card (`tool_execute`). With no sandbox here it said so, and that holds (`_confines`).
+CLICKED: ContextVar[bool] = ContextVar("sandbox_card_clicked", default=False)
 _log = logging.getLogger(__name__)
 
 # strerror(EPERM): what seatbelt returns for a denied file operation, and what
@@ -283,7 +304,34 @@ def cache_environment(folder: Path) -> dict[str, str]:
 #: `UV_TOOL_DIR=…` still wins. Not CACHE_ENV: a capability server keeps its own home and installed Python
 #: (`capability_install`). UV_PYTHON_INSTALL_DIR stays: no measured route writes it, and moving it would hide the
 #: user's uv-managed Pythons. UV_TOOL_BIN_DIR and PIPX_BIN_DIR aren't added to PATH: an installed tool runs by its path.
-TOOL_ENV = ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "PIPX_HOME", "PIPX_BIN_DIR", "PIPX_MAN_DIR")
+#: v0.1.69: clang's module cache too, which the Swift compiler shares: its default is the per-user cache folder, closed to
+#: commands, and a package that imports `CompilerPluginSupport` (one with macros) stopped there as its manifest was
+#: compiled. `SWIFTPM_MODULECACHE_OVERRIDE` isn't needed beside it: it only names SwiftPM's own `-module-cache-path` for a
+#: manifest, which without it takes the compiler's default, this one.
+TOOL_ENV = ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "PIPX_HOME", "PIPX_BIN_DIR", "PIPX_MAN_DIR", "CLANG_MODULE_CACHE_PATH")
+
+
+#: v0.1.69: the tools' own switches that turn their usage reports off, each as its documentation gives it, for every
+#: command in the sandbox: such a report is no part of an install or a build, and the proxy would refuse some and let
+#: others through by where they go. A command that sets one itself keeps what it sets.
+TELEMETRY_OFF = {
+    "NEXT_TELEMETRY_DISABLED": "1",               # https://nextjs.org/telemetry
+    "ASTRO_TELEMETRY_DISABLED": "1",              # https://astro.build/telemetry/
+    "STORYBOOK_DISABLE_TELEMETRY": "1",           # https://storybook.js.org/docs/configure/telemetry
+    "TURBO_TELEMETRY_DISABLED": "1",              # https://turborepo.dev/docs/telemetry
+    "NUXT_TELEMETRY_DISABLED": "1",               # https://github.com/nuxt/telemetry
+    "EXPO_NO_TELEMETRY": "1",                     # https://docs.expo.dev/more/expo-cli/
+    "WRANGLER_SEND_METRICS": "false",             # https://developers.cloudflare.com/workers/wrangler/
+    "HF_HUB_DISABLE_TELEMETRY": "1",              # https://huggingface.co/docs/huggingface_hub/
+    "GH_TELEMETRY": "false",                      # https://docs.github.com/en/github-cli/github-cli/github-cli-telemetry
+    "HOMEBREW_NO_ANALYTICS": "1",                 # https://docs.brew.sh/Analytics
+    "YARN_ENABLE_TELEMETRY": "0",                 # https://yarnpkg.com/advanced/telemetry, named as /configuration/yarnrc says
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",           # https://learn.microsoft.com/en-us/dotnet/core/tools/telemetry
+    "CHECKPOINT_DISABLE": "1",                    # https://developer.hashicorp.com/terraform/cli/commands (its version check too)
+    "PRISMA_DISABLE_TELEMETRY": "1",              # https://www.prisma.io/docs/cli/environment-variables
+    "VERCEL_TELEMETRY_DISABLED": "1",             # https://vercel.com/docs/cli/about-telemetry
+    "SUPABASE_TELEMETRY_DISABLED": "1",           # https://supabase.com/docs/guides/local-development/cli/getting-started
+}
 
 
 def tool_environment(folder: Path) -> dict[str, str]:
@@ -403,6 +451,7 @@ class RunLaterHold:
     #: #813 review 10: filters to deny `file-write*` over, the held names at the real path of each held name and held
     #: folder name the walk found as a link (`run_later.link_filters`)
     at_targets: tuple[str, ...] = ()
+    links: tuple[tuple[Path, Path], ...] = ()       # those links themselves, as `HeldWalk.links`
 
     @property
     def aliased(self) -> bool:
@@ -443,7 +492,53 @@ def run_later_folders(folders, *, roots=(), closed=(), walk_roots=()) -> RunLate
                      "name in this run, so a new one (a .git, a first .vscode) can't be made, and dependency folders "
                      "get no exemption")
         by_name = (*by_name, *run_later.folder_filters(folders, roots=roots, aliased=True))
-    return RunLaterHold(kept, by_name, walk.complete, walk.aliases, walk.link_filters)
+    return RunLaterHold(kept, by_name, walk.complete, walk.aliases, walk.link_filters, walk.links)
+
+
+class KeptFromCommands:
+    """What a sandboxed command in the work folder `work` can't move away because other programs run it or load it later,
+    for a tool that moves things itself (`move_to_trash`): it asks first there, and goes without asking only where a
+    command could have done the same. No list of its own: the names, folders and paths are the ones `commands_profile`
+    denies, looked up by identity instead of by the kernel's filters. Held equal to the kernel by
+    tests/server/sbx/test_move_to_trash_kernel.py; where the work folder couldn't be mapped whole, a folder that holds
+    such a name or can't be seen whole is kept too, though a command could move it. Where they can't be told, no command
+    starts there, and all is kept."""
+
+    def __init__(self, work: Path) -> None:
+        self.work, self.known = work, True
+        try:
+            self.hold = run_later_folders([work])
+            denied = [*run_later.home_filters(Path.home()), *chain(*run_later.home_startup_filters(Path.home(), [_real(work)])),
+                      *chain(*run_later.kernel_filters([work])[len(run_later.FAMILIES):])]
+            self.itself = set(map(_identity, held_ancestors([work], [], kept=self.hold.kept)))
+            self.and_below = set()
+            for path, below in filter(None, map(path_of, denied)):
+                (self.and_below if below else self.itself).add(_identity(Path(path)))
+            self.and_below.discard(None)                        # what isn't there
+        except (OSError, run_later.TooManyLinks):
+            self.known = False
+
+    def has(self, path: Path, ident: tuple[int, int], above, is_folder: bool) -> bool:
+        """Whether the entry `path` (as the disk spells it; `ident`, and `above`, its folders' identities) is kept."""
+        from server.services import workspace_paths
+        if not self.known or ident in self.itself or not self.and_below.isdisjoint((ident, *above)):
+            return True
+        if (run_later.matches(path, self.work, aliased=self.hold.aliased)
+                or workspace_paths._through_links(path, self.hold.links, self.work, self.hold.aliased)):
+            return True
+        if self.hold.complete:
+            return False
+        # The work folder couldn't be mapped whole: the kernel then holds the folder names wherever they are, in a
+        # dependency folder too, and what else this folder holds is looked for by itself.
+        if run_later.held_by_name(path):
+            return True
+        if not is_folder or run_later.in_dependency(path, self.work):
+            return False
+        try:
+            walk = run_later.held_folders([path], roots=[self.work])
+        except run_later.TooManyLinks:
+            return True
+        return bool(walk.folders) or not walk.complete
 
 
 def _identity(path: Path) -> tuple[int, int] | None:
@@ -487,12 +582,13 @@ def arslan_protected() -> list[Path]:
 
 # S2a-1: the user's credentials and browser profiles. Closed inside the sandbox; a command the user
 # lets out of it (ssh, git push, gh, aws) needs them, so they are not part of `arslan_protected`.
-_SECRETS = (".ssh", "Library/Keychains", ".aws", ".config/gcloud", ".kube", ".docker/config.json", ".netrc",
+#: Those of them that are another app's data: its keychain, its browser profile, its cookies.
+_APP_SECRETS = ("Library/Keychains", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+                "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
+                "Library/Application Support/Arc", "Library/Safari", "Library/Cookies")
+_SECRETS = (".ssh", *_APP_SECRETS, ".aws", ".config/gcloud", ".kube", ".docker/config.json", ".netrc",
             ".npmrc", ".pypirc", ".config/gh", ".git-credentials", ".gnupg", ".azure",
             ".config/rclone", ".rclone.conf", ".s3cfg", ".boto", ".gsutil",
-            "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
-            "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
-            "Library/Application Support/Arc", "Library/Safari", "Library/Cookies",
             # Other agents' config, which can hold API keys in MCP entries, its backups and their sign-ins. `codex mcp
             # list` now stops with EPERM here; `codex exec` already did under this profile. A run outside can still read them.
             ".claude.json", ".claude/backups", ".claude/.credentials.json", ".codex/config.toml", ".codex/auth.json",
@@ -521,6 +617,51 @@ _UNREAD_SECRETS = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.
                    # #1110 round 2: Poetry stats its auth.toml at startup (a closed one fails every Poetry command:
                    # PermissionError on Python 3.9/3.11/3.12), and pub reads its third-party server tokens on install
                    "Library/Application Support/pypoetry/auth.toml", "Library/Application Support/dart/pub-tokens.json")
+
+
+#: The one list of the protected places at home: `protected-write`'s card asks for each of them
+#: (`terminal_policy._PROTECTED_HOME_NAME`) and the commands' profile holds each of them, with a project and with home
+#: as the work folder, so in the sandbox no card rests on reading the command alone.
+#: In the sandbox the user's own click on that card opens for writing the places the card names, for that command.
+#: Never opened there is a place that
+#:   (a) has a card of its own: what starts at login (`run_later.HOME_NAMES`), another app's data (`_APP_SECRETS`);
+#:   (b) this user can't write anyway: `_SYSTEM_PLACES`;
+#:   (c) lets somebody log in: everything in ~/.ssh but its two settings files.
+#: Every other place opens, for writing where it is: it is never moved, replaced or linked.
+#: A new name goes on this list; only one of those three reasons keeps it from opening.
+HOME_PROTECTED = (*run_later.HOME_STARTUP_FILES, *run_later.HOME_STARTUP_FOLDERS, *run_later.HOME_TOOL_FOLDERS,
+                  *run_later.HOME_NAMES, *_SECRETS)
+_NEVER_OPENED = (*run_later.HOME_NAMES, "Library/LaunchDaemons", *_APP_SECRETS, ".ssh")
+_SSH_SETTINGS = (".ssh/config", ".ssh/known_hosts")
+_SYSTEM_PLACES = ("/etc", "/private/etc", "/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/StartupItems")
+
+
+def opens_on_click(path: str) -> bool | None:
+    """Whether the user's click opens `path` (absolute, `..` folded) for writing in the sandbox; None for a path that
+    isn't on the list. By its name, in any letter case: a link is never followed."""
+    if _within(_SYSTEM_PLACES, path):
+        return False
+    name = _home_name(path)
+    if name is None or not _within(HOME_PROTECTED, name):
+        return None
+    return name in _SSH_SETTINGS or not _within(_NEVER_OPENED, name)
+
+
+def in_tool_folder(path: str) -> bool:
+    """Whether `path` is an AI tool's folder at home, or in one, and on the list for nothing else (a sign-in there is)."""
+    name = _home_name(path) or ""
+    return _within(run_later.HOME_TOOL_FOLDERS, name) and not _within(
+        (n for n in HOME_PROTECTED if n not in run_later.HOME_TOOL_FOLDERS), name)
+
+
+def _within(names, name: str) -> bool:
+    return any(name.casefold() == n.casefold() or name.casefold().startswith(n.casefold() + "/") for n in names)
+
+
+def _home_name(path: str) -> str | None:
+    """`path` from home, folded; None for one that isn't there."""
+    home = os.path.realpath(Path.home()).casefold() + "/"
+    return path.casefold()[len(home):] if path.casefold().startswith(home) else None
 
 
 def unread_secrets() -> list[Path]:
@@ -607,13 +748,63 @@ def app_data_folders() -> list[tuple[str, Path]]:
     return out
 
 
+#: What a sandboxed command can't read, as run_command's description and the stop notes say it.
+CANT_READ = "~/.ssh, the keychain, apps' data (Mail, Photos), the Trash or Arslan's data"
+_HOME = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)")       # a word's start that is the home folder
+
+
+def closed_classes(closed=()) -> dict[str, list[Path]]:
+    """`closed_to_reads` by what each folder is, in the words `left_out` uses. Each has to be named in run_command's
+    description too (a test). The user's own folders are said there when they are closed; verify's root is Arslan's.
+    `TemporaryItems` isn't one: only its own listing is refused, and what is in it opens (`_temporary_items`)."""
+    from server.services import run_temp
+    from server.services.sandbox_profile import trash_paths
+    return {"the folders closed in Settings": [*closed], "sign-ins and browsers' data": user_secrets(),
+            "other apps' data": app_data(), "the Trash": trash_paths(),
+            "Arslan's data": [*arslan_protected(), _real(run_temp.verify_root())]}
+
+
 def closed_to_reads(closed=()) -> list[Path]:
     """The folders a sandboxed command can't read, for server code that reads for it (`move_report`'s summary): the
     user's closed folders, the protected paths, other apps' data, (#1168 review) every Trash and (#1188 review, F1)
     verify's root."""
-    from server.services import run_temp
-    from server.services.sandbox_profile import trash_paths
-    return [*closed, *default_protected(), *app_data(), *trash_paths(), _real(run_temp.verify_root())]
+    return [path for paths in closed_classes(closed).values() for path in paths]
+
+
+def left_out(command: str, cwd: Path, closed=(), opened=()) -> str | None:
+    """What a finished command's output leaves out, said to the model: the kinds of closed place its own words name (at
+    or below one) or hold (above one that is there). By the path only, whatever the program, and as text: a command
+    `shell_grammar` doesn't read, or a relative word where it can't place the folder, gets no line. `opened`: what this
+    command reads all the same inside a closed place (its work folder, project folders, saved outputs, an app's folder
+    by a click)."""
+    from server.services import shell_grammar
+    from server.services.sandbox_profile import VOLUMES
+    home, named = str(_real(Path.home())), set()
+
+    def parts(path) -> tuple[str, ...]:
+        return Path(os.path.normpath(path).casefold()).parts
+    reading = shell_grammar.read(command)
+    for (program, *words), folders in zip(reading.commands, reading.folders):
+        # a bare / of tr or cut is a character, not a folder (awk isn't read at all)
+        for word in () if program in ("cd", "pushd", "popd") else [w for w in words if w != "/" or program not in ("tr", "cut")]:
+            for folder in folders or ("/dev/null",):        # not known: only a word that is a whole path counts
+                named.add(parts(os.path.join(cwd, *(_HOME.sub(lambda _: home, part) for part in (folder, word)))))
+    inside = [parts(p) for p in opened if p is not None]
+
+    def missed(place: Path) -> bool:
+        top = parts(place)
+        kept = [p for p in inside if p[:len(top)] == top]
+        for word in named:
+            if word[:len(top)] == top:
+                if not any(word[:len(p)] == p for p in kept):
+                    return True
+            # above it, or a pattern that matches it: only one that is there. Another disk is never looked at.
+            elif (all(fnmatch.fnmatchcase(p, w) and (p[0] != "." or w[0] == ".") for w, p in zip(word, top))
+                  and top not in kept and VOLUMES not in place.parents and os.path.lexists(place)):
+                return True
+        return False
+    kinds = [kind for kind, places in closed_classes(closed).items() if any(map(missed, places))] if named else []
+    return f"Commands can't read: {', '.join(kinds)}. What this one printed leaves that out." if kinds else None
 
 
 def app_data() -> list[Path]:
@@ -704,12 +895,13 @@ def _inside(path: Path, folders: list[Path]) -> bool:
 #: v0.1.66 (the launchd gap): the system's launchctl, by its real path. launchd's disabled-services database (`launchctl
 #: disable`/`enable`, and an override `unload -w` writes) is changed by launchd for its caller, so no file rule sees it,
 #: and launchd lets a sandboxed caller do it (measured on macOS 27.2.1: `disable gui/UID/<label>` succeeded from the
-#: commands profile). So the commands profile, and the outside floor where it holds the run-later files, never start
-#: it: a link to it is judged by its real path. `LAUNCHCTL_ANY` adds every other executable named launchctl, in any letter case (#1052
-#: review: Xcode's simulator runtimes ship their own; on 27.2.1 none of them changed launchd's state even unsandboxed,
-#: and a copy under another name is killed by code signing, both measured on 27.2.1 only, not on macOS 11-12). Not
-#: covered: another program that talks to launchd itself through libxpc (an interpreter the system ships can), which
-#: no exec rule sees; it is open, assumed reachable (the user's decision, 2026-12-01).
+#: commands profile). So the commands profile, and the outside floor where it holds the run-later files or the network
+#: is off (v0.1.69), never start it: a link to it is judged by its real path. `LAUNCHCTL_ANY` adds every other
+#: executable named launchctl, in any letter case (#1052 review: Xcode's simulator runtimes ship their own; on 27.2.1
+#: none of them changed launchd's state even unsandboxed, and a copy under another name is killed by code signing,
+#: both measured on 27.2.1 only, not on macOS 11-12). Not covered: another program that talks to launchd itself
+#: through libxpc (an interpreter the system ships can), which no exec rule sees; it is open, assumed reachable (the
+#: user's decision, 2026-12-01).
 LAUNCHCTL = "/bin/launchctl"
 #: Any letter case (#1052 round 2): APFS is case-insensitive, and SBPL's regex has no `(?i)` (measured on 27.2.1: with
 #: it, the rule refused nothing, not even the lower-case name), so each letter is a class.
@@ -719,6 +911,42 @@ LAUNCHCTL_ANY = r"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"
 def _no_launchctl() -> tuple[str, str]:
     """The two `process-exec` filters that keep launchctl from starting (`LAUNCHCTL`)."""
     return literal(Path(LAUNCHCTL)), regex(LAUNCHCTL_ANY)
+
+
+#: v0.1.69: tools that work through a macOS service and don't say when it is closed to them. As measured on macOS
+#: 27.2, `mdfind`, `mdimport` and `lsappinfo` print nothing or an empty value and `say` writes an empty sound file,
+#: all with exit 0, and `mdls` says the file isn't there. The model passed that on as a fact. So where those services
+#: are closed (in the sandbox, and outside it with the network off) they don't start, and the kernel's own words say
+#: so, in a script too. By real path; a tool that isn't here behaves as before. Not here: a tool that fails by itself
+#: (`pbcopy`, `pbpaste`, `afplay`), and one that is still right for some uses (`mdutil -t`, `softwareupdate
+#: --schedule`).
+SILENT_TOOLS = ("/usr/bin/mdfind", "/usr/bin/mdls", "/usr/bin/mdimport", "/usr/bin/lsappinfo", "/usr/bin/say")
+
+
+#: v0.1.68: `_CS_DARWIN_USER_TEMP_DIR` in <unistd.h>, asked for by number: not every Python names it (`os.confstr_names`).
+_USER_TEMP_CONFSTR = 65537
+
+
+def _temporary_items() -> Path | None:
+    """v0.1.68: `TemporaryItems` in the per-user temp folder. Apple's Foundation makes the new version of a file there
+    when it saves atomically (`textutil`, `swift build`, most Mac programs), then moves it over the old one. A command
+    can't write there, so while it could see the folder the save failed (NSCocoaErrorDomain 513). When the folder can't
+    be seen, or isn't there, Foundation uses a folder of its own beside the file and removes it after the save (measured
+    on macOS 27.2.1). Its metadata decides: refusing only the listing changes nothing.
+
+    Only the folder itself is refused, not what is in it: a path the user hands over (a screenshot dragged from its
+    thumbnail lies there) still opens, and `cd` into an item's own folder works. What stops: resolving such a path's
+    links first (`realpath`, Node, `ditto`); `sips` on it, which reports it not a valid file and exits 0, reading
+    nothing (copy the file out first, or `cd` into its folder); and reaching `TemporaryItems` itself -- `ls -l` or
+    `find` of the per-user temp folder, and from inside an item's folder `cd ..`, `git status` or `ls -la`.
+
+    It is the folder `confstr` names, as Foundation finds it, never TMPDIR's, which Arslan moves (`run_temp`,
+    `server_temp`). None where there is no such name (not a Mac): no rule."""
+    try:
+        folder = os.confstr(_USER_TEMP_CONFSTR)
+    except (OSError, ValueError):
+        return None
+    return _real(folder) / "TemporaryItems" if folder else None
 
 
 def _verify_root() -> Path:
@@ -736,7 +964,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      git_config_ok: bool = False, walk_root: Path | None = None,
                      open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False,
                      unread: bool = False, decided: dict | None = None, private: Path | None = None,
-                     closed_again: Sequence[Path] = (), shared_tmp: bool = False) -> str:
+                     closed_again: Sequence[Path] = (), shared_tmp: bool = False, opens: Sequence[Path] = ()) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
     devices and IPC names, listening only online (#1266), and writes only to the writable roots.
@@ -788,6 +1016,10 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     a folder inside one. Unsafe ones raise ValueError (`_check_allowed`; one in a closed folder is refused, not
     reopened): no profile is built. None leaves the profile byte for byte as it was.
 
+    `opens`, the protected places the user's click on this command's own card opened for it (`HOME_PROTECTED`): the last
+    rules, writes only (its size and dates are seen, and its folders'), each by its own path, so nothing beside it, nor a
+    link's target; it isn't moved, replaced or linked. A place that never opens, or one not on the list, raises ValueError.
+
     v0.1.66, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or set; a pty
     the command opens itself is its own.
 
@@ -803,6 +1035,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     root, the server's temp, and the runs' root but for `temp`, its own run's folder. `private`, a
     verify run's own area there: its profile leaves that area as the rest of this profile has it (#1190: flags and ACLs
     included; the cleanup clears them, `project_verify._remove_tree`). `workspace`, `temp` and `cache` must all be in it, or no profile is built (ValueError)."""
+    if not all(opens_on_click(str(place)) for place in opens):
+        raise ValueError(f"not places a click opens: {', '.join(map(str, opens))}")
     root = PLUGIN_FOLDER if plugin_folder is None else plugin_folder
     if plugin_read is not None and (root is None or _real(plugin_read) != plugin_read or not plugin_read.is_dir()
                                     or _real(root) not in plugin_read.parents):
@@ -904,7 +1138,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     after.deny("file-write*", *run_later.home_filters(Path.home()))      # LaunchAgents and login items, always
     # v0.1.66-beta.4 (the max review of #1303, P3): shell startup files and git's, fish's and ssh's per-user config,
     # always, the work folder at home included, as Claude Code's sandbox-runtime does; no hard link to one either.
-    startup, anchored = run_later.home_startup_filters(Path.home())
+    startup, anchored = run_later.home_startup_filters(Path.home(), [_real(p) for p in writable])
     after.deny("file-write* file-link", *startup)
     if anchored:                            # ~/.config: made freely, never moved aside (`home_startup_filters`)
         after.deny("file-write-unlink", *anchored)
@@ -928,9 +1162,25 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if trust_service and network == NetworkMode.PROXY:
         after.allow("mach-lookup", _TRUST_SERVICE)
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
+    after.deny("process-exec", *map(literal, map(Path, SILENT_TOOLS)))      # v0.1.69: their services are closed here
     after.allow_paths("file-read*", given_copies(copies), literal)
+    # v0.1.69: files that hold nothing but a sign-in, by name at any depth of the work folder: not read, nor given another
+    # name (a move, a hard link) under which they could be. Written as before, so that a clone that brings one works.
+    for folder in _resolved([workspace, *walk, *allowed]):
+        after.deny("file-read-data file-link file-write-unlink", *(
+            f"(require-all {regex(run_later.pattern_regex(name))} {subpath(folder)})" for name in CLOSED_NAMES))
+    items = _temporary_items()
+    if items is not None:                   # v0.1.68: out of sight, so an atomic save goes beside its file; after every allow
+        after.deny("file-read* file-read-metadata", literal(items))
     close_private(after, own_run=temp, own_verify=private, own_cache=own_cache)  # #1188, #1190: the temp roots, but its own run or area
-    close_trash(after)                      # #1162: last, after every grant and reopen above
+    close_trash(after)                      # #1162: after every grant and reopen above
+    after.allow_paths("file-write* file-read-metadata", opens, literal)     # `cp` and `touch` look at the file first
+    if opens:                               # and at the folders on the way; a link there would be written through later
+        home = Path.home().resolve()
+        after.allow_paths("file-read-metadata",
+                          sorted({above for p in map(Path, opens) for above in p.parents if home in above.parents}), literal)
+        after.deny("file-write-unlink file-link", *map(literal, opens))     # written where it is: a sign-in moved out could be read
+        after.deny("file-write-create", *(f"(require-all (vnode-type SYMLINK) {literal(place)})" for place in opens))
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
 
@@ -968,10 +1218,10 @@ def _profile_name() -> str:
 _PINS: dict[str, list[root_pin.Pin]] = {}
 
 
-def write_profile(text: str) -> Path:
+def write_profile(text: str, kind: str = "") -> Path:
     """A new file holding `text`, for `sandbox-exec -f`. Raises (FileExistsError for anything already at its path, a
-    link included) without following it; on a failed write the file is removed."""
-    path = profile_folder() / _profile_name()
+    link included) without following it; on a failed write the file is removed. `kind`: what its name begins with."""
+    path = profile_folder() / f"{kind}{_profile_name()}"
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -1047,7 +1297,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             walk_root: Path | None = None, open_once: Path | None = None,
             allowed: Sequence[Path] = (), read_only: bool = False, unread: bool = False,
             decided: dict | None = None, private: Path | None = None,
-            closed_again: Sequence[Path] = ()) -> list[str] | None:
+            closed_again: Sequence[Path] = (), opens: Sequence[Path] = ()) -> list[str] | None:
     """The sandbox-exec prefix for a command in `workspace`, or None where seatbelt
     is missing or cannot start (then the caller runs as before and says so). #813 review 11: `-f` and a profile file
     (`write_profile`) the caller removes (`remove_profile(profile_path(prefix))`) once the process has exited.
@@ -1070,7 +1320,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
     #1188: `private`, a verify run's own area (`project_verify`): its commands cache is `private/cache` (made already,
     pinned like the shared one) instead of the shared one, and `commands_profile` leaves only that area open in
     verify's root."""
-    if not available():
+    if not _confines():
         return None
     from server.services import run_temp
     cache = run_temp.cache_area(workspace, temp) if private is None else Path(private) / "cache"    # #1190: its folder's
@@ -1091,7 +1341,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
                                     open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
                                     unread=unread, decided=decided, private=private, closed_again=closed_again,
-                                    shared_tmp=private is None,          # D3: run_command's commands only
+                                    opens=opens, shared_tmp=private is None,          # D3: run_command's commands only
                                     cache=pins[2 if temp is not None else 1].path
                                     if private is not None and cache.exists() else None)
     except BaseException:
@@ -1116,6 +1366,33 @@ def _pin_all(names, *, extra=()) -> list[root_pin.Pin]:
 #: Every operation on a terminal device, by name: a deny must name the exact operation an allow names (S1 table, note 8).
 #: #1079 review: `file-revoke` too, since revoke() on a tty the user owns hangs that terminal up.
 _TERMINAL_OPS = "file-read* file-read-data file-write* file-write-data file-ioctl file-revoke"
+
+
+#: v0.1.69: what a command outside the sandbox may still do with the network off, by operation: files, its own
+#: processes, signals, memory shared with other processes, reading preferences and ptys. Everything not named is
+#: refused, so what a later macOS adds is refused too. No new operation names: a profile naming one an older macOS
+#: doesn't know wouldn't start.
+_OFFLINE_OPERATIONS = ("file-read* file-write* file-map-executable file-link file-revoke file-ioctl",
+                       "process* signal sysctl-read",
+                       "ipc-posix* ipc-sysv* pseudo-tty user-preference-read")
+
+
+def _network_off(rules: Profile) -> None:
+    """v0.1.69: the start of the outside floor with the network off, an allow list on `(deny default)`. Refusing the
+    command's own sockets wasn't enough: work it handed to something outside its profile kept the network. So it also
+    can't look up a macOS service but the ones a command in the sandbox may (`mach_services`, `_MEMBERSHIP_SERVICE`)
+    and `_ACCOUNT_AND_PROCESS_LOOKUPS` (none of them fetches or starts anything), open an app or a file in one, run
+    `launchctl`, mount a disk or a network share, drive hardware (a serial device still opens for reading), or write or
+    set a device but its own descriptors and terminals (`written_devices`).
+
+    Not held: launchd itself still answers a program that asks it directly (it lists the jobs; whether it starts one
+    that exists wasn't tried). And files stay as on the online floor, so nor is what another program does later with a
+    file it wrote (a synced folder, a mounted share, a file that runs later). SECURITY.md says both."""
+    for operations in _OFFLINE_OPERATIONS:
+        rules.allow(operations)
+    rules.deny("file-write* file-write-data file-ioctl file-revoke",
+               f"(require-all {subpath('/dev')} (require-not (require-any {' '.join(written_devices())})))")
+    rules.allow("mach-lookup", *mach_services(NetworkMode.NONE), _MEMBERSHIP_SERVICE, *_ACCOUNT_AND_PROCESS_LOOKUPS)
 
 
 def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_folder: Path | None = None,
@@ -1151,8 +1428,15 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     runs it with no profile); a terminal server's socket (tmux, screen, wezterm's or kitty's control socket).
 
     #1190: the per-user temp folder's roots are closed out here too (`close_private`): another run's folder, verify's
-    areas and the server's own temp. `temp`, the command's run folder (its TMPDIR), stays its own."""
-    rules = Profile("allow")
+    areas and the server's own temp. `temp`, the command's run folder (its TMPDIR), stays its own.
+
+    v0.1.69: `offline` holds the network itself, not only the command's sockets: the floor is then an allow list
+    (`_network_off`, which says what it doesn't hold), and the `launchctl` program never starts, the user's click on
+    this command's card or not, since a job it starts has the network; nor do the tools that don't say their service is
+    closed (`SILENT_TOOLS`). The online floor is unchanged."""
+    rules = Profile("deny" if offline else "allow")
+    if offline:
+        _network_off(rules)
     rules.deny("appleevent-send")
     if offline:
         rules.deny("network*")
@@ -1175,8 +1459,11 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
         rules.deny("file-write*", *run_later.home_filters(Path.home()))   # LaunchAgents and login items
         if hold.at_targets:                 # #813 review 10: the held names at a link's real path
             rules.deny("file-write*", *hold.at_targets)
-    if hold is not None or no_launchctl:    # v0.1.66: a yes that wasn't the user's click on this card (`LAUNCHCTL`)
+    if hold is not None or no_launchctl or offline:     # no click on this card (`LAUNCHCTL`), or v0.1.69: offline
         rules.deny("process-exec", *_no_launchctl())
+    if offline:
+        rules.deny("process-exec", *map(literal, map(Path, SILENT_TOOLS)))      # their services are closed here
+    if hold is not None or no_launchctl:
         ttys = TTY_DEVICES[2]               # 2026-12-02: nor another terminal; a pty it opens is its own
         rules.deny(_TERMINAL_OPS, ttys, BSD_PTYS)
         rules.allow("file-read-metadata", ttys, BSD_PTYS)
@@ -1227,7 +1514,7 @@ def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
     command outside the sandbox runs as before). As `wrapper`: `-f` and a file the caller removes; `TooManyLinks`
     past the link cap when it holds the run-later files. SBX-9: the work folder it holds them in is pinned, as in
     `wrapper` (`root_pin.Swapped`)."""
-    if not available():
+    if not _confines():
         return None
     pins = _pin_all([run_later_in] if run_later_in is not None else [])
     try:
@@ -1302,27 +1589,149 @@ def _pty_issue_ops() -> str:
 
 
 def available() -> bool:
-    """Probed once per process: present, and able to start here (it cannot nest
-    inside another sandbox — Arslan under the bench's sandbox-exec, for one).
-    SBX-3: the probe starts the real commands profile, for a scratch working folder,
-    so a profile this macOS cannot start reads as unavailable (today's card path)
-    instead of failing every command."""
-    global _available
-    if _available is None:
-        ok = False
-        if sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists():
-            path = None
+    """Whether commands run in the sandbox here. An open answer counts as yes: a command is judged and started as confined,
+    and where the sandbox can't start after all, `sandbox-exec` ends before the command does anything
+    (`terminal_exec.NOT_STARTED`). Only a definite no is "no sandbox": the test ran and came back with an error (it can't
+    nest inside another sandbox, for one), or there is nothing to test (`_testable`). Never waits for the test."""
+    carried = _CARRIED.get()
+    return carried if carried is not None else _available is not False and _testable()
+
+
+def sure() -> bool:
+    """The test has started the sandbox here."""
+    return _available is True
+
+
+@contextlib.contextmanager
+def one_answer():
+    """One tool call keeps the answer it began with, from its gate to its command's start: what was judged as confined is
+    started through `wrapper` or not at all, whatever the test says meanwhile."""
+    token = _CARRIED.set(_available is not False and _testable())
+    try:
+        yield
+    finally:
+        _CARRIED.reset(token)
+
+
+def _confines() -> bool:
+    """Whether a command starting now is confined: as its call began, and also where the test has started the sandbox
+    since then, unless he clicked a card that said it runs without one."""
+    return available() or _CARRIED.get() is False and sure() and not CLICKED.get()
+
+
+def _testable() -> bool:
+    return sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists()
+
+
+#: What the names of the start test's own profile files begin with, and its time limit.
+_START_TEST = "start-test-"
+_START_TEST_S = 10
+
+
+def _starts(begun=lambda child: None) -> bool | None:
+    """Start the real commands profile (SBX-3), for a scratch working folder, so a profile this macOS can't start reads as
+    no sandbox. None is no answer: out of time, it couldn't be started at all (too many processes, no folder to write
+    in), or killed by a signal. `begun` is given the process, to end it sooner."""
+    path = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="arslan-sandbox-probe-") as scratch:
+            path = write_profile(commands_profile(Path(scratch)), _START_TEST)     # as commands start (`-f`, review 11)
+            child = subprocess.Popen([_SANDBOX_EXEC, "-f", str(path), "/usr/bin/true"], stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
-                with tempfile.TemporaryDirectory(prefix="arslan-sandbox-probe-") as scratch:
-                    path = write_profile(commands_profile(Path(scratch)))     # as commands start (`-f`, review 11)
-                    ok = subprocess.run([_SANDBOX_EXEC, "-f", str(path), "/usr/bin/true"],
-                                        capture_output=True, timeout=10).returncode == 0
-            except (OSError, subprocess.SubprocessError):
-                ok = False
+                begun(child)
+                code = child.wait(_START_TEST_S)
             finally:
-                remove_profile(path)
-        _available = ok
-    return _available
+                child.kill()                    # one that has ended is left alone
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    child.wait(1)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        remove_profile(path)
+    return None if code < 0 else code == 0
+
+
+#: How long after each test the next one starts, in seconds; the last from then on.
+_AGAIN_S = (5, 15, 60, 300)
+
+
+class _Asking(threading.Thread):
+    """The one thread that tests: at once, then at `_AGAIN_S` until the sandbox started. After an error too: its cause can
+    pass. `changed` is called, in this thread, when what the windows show about it is no longer right."""
+
+    def __init__(self, changed):
+        super().__init__(name="sandbox-start", daemon=True)
+        self.changed, self.poke, self.stopped, self.child = changed, threading.Event(), False, None
+
+    def begun(self, child) -> None:
+        self.child = child
+        if self.stopped:
+            child.kill()
+
+    def end(self) -> None:
+        """The process of a test under way ends too, and its thread is given a moment to remove its files."""
+        self.stopped = True
+        self.poke.set()
+        if self.child is not None:
+            self.child.kill()
+        if self.is_alive():
+            self.join(1)
+
+    def run(self) -> None:
+        global _available
+        with contextlib.suppress(Exception):            # what a server that was killed during a test left behind
+            for left in profile_folder().glob(f"{_START_TEST}*"):
+                remove_profile(left)
+        for wait in chain(_AGAIN_S, repeat(_AGAIN_S[-1])):
+            try:
+                answer = _starts(self.begun)
+            except Exception:  # noqa: BLE001 — a fault of Arslan's own is no answer, and never the end of the tests
+                _log.warning("the sandbox's start test failed", exc_info=True)
+                answer = None
+            if self.stopped:
+                return
+            if answer is not None and answer is not _available:
+                shown, _available = _available is not False, answer
+                _log.info("the sandbox starts here: %s", answer)
+                if shown is not answer:
+                    with contextlib.suppress(Exception):       # a window's notice never ends the tests
+                        self.changed()
+            if answer:
+                return
+            self.poke.wait(wait)
+            self.poke.clear()
+            if self.stopped:
+                return
+
+
+_asking: _Asking | None = None
+
+
+def start_asking(changed) -> None:
+    """With the server. Nothing where there is nothing to test. Without a thread the answer stays open."""
+    global _asking
+    if not _testable() or _available is True:
+        return
+    stop_asking()
+    _asking = _Asking(changed)
+    try:
+        _asking.start()
+    except RuntimeError:
+        _log.warning("no thread for the sandbox's start test", exc_info=True)
+
+
+def stop_asking() -> None:
+    global _asking
+    if _asking is not None:
+        _asking.end()
+        _asking = None
+
+
+def ask_now() -> None:
+    """A command's sandbox didn't start: test now, not at the next turn."""
+    if _asking is not None:
+        _asking.poke.set()
 
 
 def stopped_by_sandbox(result: dict) -> bool:
@@ -1356,14 +1765,12 @@ def heredoc_refused(result: dict) -> bool:
     return result.get("sandbox") == "workspace" and bool(_HEREDOC_REFUSED.search(str(result.get("stderr") or "")))
 
 
-#: SBX-6a (#668 ruling): the local proxy's refusal of a destination the sandbox keeps closed (`sandbox_proxy.DENIED`,
-#: NET-a's `OUTSIDE_ONLY`, and `UNREAD_REFUSED`, which v0.1.66-beta.4 adds here). Python prints its reason, and curl
+#: SBX-6a (#668 ruling): the local proxy's refusal of a destination the sandbox keeps closed (`sandbox_proxy.DENIED`
+#: and every other 403 there; v0.1.69: by the words they all begin with). Python prints its reason, and curl
 #: without -f its body; curl and git print a refused CONNECT by its code only, which is enough because only those
 #: refusals are a 403 from the proxy. A plain-http refusal under curl -f reads like any server's 403 and is not counted
 #: (its run's note still names the host: `net_policy.Run.denied`).
-_PROXY_REFUSED = re.compile(r"Forbidden by Arslan's sandbox: (?:local or non-public destination|a site seen only in "
-                            r"outside content|a command Arslan couldn't read reaches only sites the user approved)"
-                            r"|CONNECT tunnel failed, response 403\b|"
+_PROXY_REFUSED = re.compile(r"Forbidden by Arslan's sandbox: |CONNECT tunnel failed, response 403\b|"
                             r"Received HTTP code 403 from proxy after CONNECT")
 
 
@@ -1401,6 +1808,33 @@ def trust_service_failed(result: dict) -> bool:
         _TRUST_SERVICE_FAILED.search(f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
 
 
+#: v0.1.69: a program that says only that it couldn't connect to an https site, on one line with its address (Next.js's
+#: build, fetching a font: "There was an issue establishing a connection while requesting https://…"). Where the proxy
+#: had let that site through in the same run, the closed trust service may be why: with the user's setting on, the
+#: same build passed. The words can't tell it from an ordinary network failure, so it is said as a possibility, with no
+#: card. A line that names another cause isn't one.
+_CANT_CONNECT = re.compile(r"\b(?:issue|error|fail(?:ed|ure)?|unable|cannot|can.t|couldn.t|could not)\b"
+                           r"[^\n]{0,80}?\bconnect(?:ion|ing)?\b[^\n]{0,80}?\bhttps://([^\s/'\"`<>()]+)([^\n]*)", re.I)
+_CONNECT_CAUSE = re.compile(r"timed? ?out|\breset\b|\brefused\b|\bresolve\b", re.I)
+MAYBE_CERTIFICATE_NOTE = (
+    "Arslan let the connection to {site} through, but the program says it failed. That may be the sandbox, which closes "
+    "macOS's trust service (trustd): some programs check a site's certificate through it. It may also be an ordinary "
+    "network failure. "
+    "If the tool can use certificates of its own, by a variable or an option, try that. Otherwise the user can allow it "
+    "in Settings (\"Allow system certificate checks in the sandbox\").")
+
+
+def maybe_certificate(result: dict, reached: set[str]) -> str | None:
+    """The site of `reached` (what the proxy opened in this run) that a sandboxed run's output says it couldn't connect
+    to (`_CANT_CONNECT`), at any exit code; None also where it names a certificate (`trust_check_failed` has it)."""
+    from server.services import net_policy
+    text = f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"
+    if result.get("sandbox") != "workspace" or result.get("offline") or _TRUST_FAILED.search(text):
+        return None
+    return next((site for said in _CANT_CONNECT.finditer(text) if not _CONNECT_CAUSE.search(said[0])
+                 and (site := net_policy.normalize(said[1])) in reached), None)
+
+
 #: HR-1 (#813 review 4): what may be a path in a line of git's, in any language. git translates its words (LANG,
 #: LC_ALL) but never a path, so a run of characters that are none of white space, quotes, brackets, colons, commas and
 #: semicolons, ASCII or full width (git's Chinese messages put a full-width colon right after a path), is a candidate.
@@ -1433,7 +1867,15 @@ def _held_for_git(token: str, folder: Path, root: Path, target: Path | None) -> 
                for base in (folder, *folder.parents))
 
 
-def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = False) -> list[str]:
+def _refused_tokens(result: dict) -> list[str]:
+    """What may be a path in a run's refusal lines, on either stream."""
+    lines = [line for stream in (result.get("stderr") or "", result.get("stdout") or "")
+             for line in stream.splitlines() if _DENIED.search(line)]
+    return [t for line in lines for t in (run.rstrip(".") for run in _PATH_RUN.findall(line)) if t.strip(".")]
+
+
+def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = False,
+                      any_program: bool = False) -> list[str]:
     """HR-1 (#813 reviews 4 and 5): the held paths a git command's refusal lines name, whatever the exit code. A line
     counts only when it carries the EPERM text (`_DENIED`) and names a file the kernel holds from git; on stdout as well
     as stderr (`2>&1`). checkout and switch exit 0 with a held tracked file left as it was; a tracking checkout, `push
@@ -1441,14 +1883,13 @@ def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = Fal
     LC_ALL) but not the path, and macOS doesn't translate strerror, so "Operation not permitted" ends the line in
     every language git speaks. Without that text a held path is only named (a hook printing its own path, a hint, a
     pathspec error, a diff), not refused. In the workspace sandbox, and under the outside floor when it holds them
-    (`hold`: let out under this conversation's grant with no click on its own card)."""
+    (`hold`: let out under this conversation's grant with no click on its own card). `any_program` (v0.1.69): also of a
+    command that doesn't name git, which a script or a build tool may have called."""
     where = result.get("sandbox")
     if not (where == "workspace" or (where == "outside" and hold)):
         return []
-    lines = [line for stream in (result.get("stderr") or "", result.get("stdout") or "")
-             for line in stream.splitlines() if _DENIED.search(line)]
-    tokens = [t for line in lines for t in (run.rstrip(".") for run in _PATH_RUN.findall(line)) if t.strip(".")]
-    if not tokens or not _is_git(command):
+    tokens = _refused_tokens(result)
+    if not tokens or not (any_program or _is_git(command)):
         return []
     folder = Path(os.path.abspath(cwd))
     try:
@@ -1457,6 +1898,26 @@ def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = Fal
         target = None           # only a note: the profile itself failed closed on this already
     root = _real(folder)
     return [token for token in tokens if _held_for_git(token, folder, root, target)]
+
+
+#: v0.1.69: what the model reads when a refusal line names a file of `folder_signins.CLOSED_NAMES`, and how to go on
+#: where no other note says it. Fixed texts: the program's own line says which file it was.
+SIGN_IN_KEPT_NOTE = ("`.netrc`, `.pypirc` and `.git-credentials` files hold only sign-ins, so the sandbox lets no command read, "
+                     "move or delete one: the file named above was kept as it was, and what this command does isn't complete "
+                     "there, even if it exited 0.")
+SIGN_IN_KEPT_WAY = ("If it's needed, run what is missing (after a branch switch, `git restore` of that file: the same switch "
+                    "again changes nothing) with outside_sandbox: true and a short why, which the user reads before "
+                    "deciding, or tell the user.")
+
+
+def sign_in_kept(result: dict, cwd: Path) -> bool:
+    """A refusal line of a run in the sandbox names such a file, whatever the program and the exit code: `git checkout`
+    leaves the old file in place and ends with 0. Not the ones at the home folder's top, which `_what_was_refused` names."""
+    if result.get("sandbox") != "workspace":
+        return False
+    homes = {str(Path.home()), os.path.realpath(Path.home())}
+    paths = [os.path.normpath(os.path.join(os.path.abspath(cwd), os.path.expanduser(t))) for t in _refused_tokens(result)]
+    return any(os.path.basename(path).casefold() in CLOSED_NAMES and os.path.dirname(path) not in homes for path in paths)
 
 
 def git_refused(result: dict, *, command: str, cwd: Path, hold: bool = False) -> bool:
@@ -1480,18 +1941,38 @@ def git_setup_failed(result: dict, held: list[str]) -> bool:
         any(part.casefold() == ".git" for part in Path(token).parts) for token in held)
 
 
+def _hooks_of_a_new_repository(token: str, cwd: Path) -> bool:
+    """`token` is the `.git/hooks` folder itself, as git names it, by its whole path, when it can't copy its template
+    into a repository it is making. That comes before git writes HEAD, and what a failed clone made is removed, so
+    where a HEAD is, the repository isn't new."""
+    if not token.rstrip("/").casefold().endswith("/.git/hooks"):
+        return False
+    bases = {os.path.abspath(cwd), os.path.realpath(cwd)}
+    whole = [token] if os.path.isabs(token) else [      # or what is left of it after the last space in the work folder's
+        base + token[len(last):] for base in bases if (last := base.split()[-1]) != base and token.startswith(last + "/")]
+    return bool(whole) and not any(os.path.lexists(os.path.join(os.path.dirname(os.path.normpath(path)), "HEAD"))
+                                   for path in (*whole, *(os.path.join(base, token) for base in bases)))
+
+
 def git_config_only(held: list[str], cwd: Path) -> bool:
     """HR-1b: every held path git named is a repository config file (`run_later.GIT_CONFIG`), which this
-    conversation's git_config grant would let git update."""
-    folder = os.path.abspath(cwd)
-    return bool(held) and all(run_later.is_git_config(os.path.normpath(os.path.join(folder, token))) for token in held)
+    conversation's git_config grant would let git update. v0.1.69: or the hooks folder of a repository git was making,
+    the first thing a refused `init` or `clone` names; under the grant git makes none (`terminal_exec.GIT_CONFIG_ENV`).
+    Only in the work folder: the grant opens no other."""
+    root = os.path.realpath(cwd).rstrip("/") + "/"
+    paths = {token: os.path.normpath(os.path.join(os.path.abspath(cwd), token)) for token in held}
+    return bool(held) and all(os.path.realpath(path).startswith(root) and (
+        run_later.is_git_config(path) or _hooks_of_a_new_repository(token, cwd)) for token, path in paths.items())
 
 
 #: HR-1b: what a refusal on the repository's config only adds, in the sandbox without the grant.
 GIT_CONFIG_HINT = (" If git needed to update this repository's settings (.git/config: an upstream, a remote, "
                    "user.name), call run_command again with git_config: true and a short why: the user is asked once "
-                   "for this conversation. Under it a command can set any setting there, including ones that name "
-                   "programs git runs later (hooks, editors, filters, aliases), and nothing is put back.")
+                   "for this conversation, for git or for the one other program the command runs. A command that runs "
+                   "two of them, sets a variable, writes a file with > or holds inline code is asked for each time; "
+                   "`git push -u origin NAME` alone, the branch written out, isn't. "
+                   "Under it a command can set any setting there, including ones that name programs git runs later "
+                   "(hooks, editors, filters, aliases), and nothing is put back.")
 
 
 def git_note(*, git_config: bool = False) -> str:
@@ -1525,17 +2006,18 @@ def refused_outside(result: dict) -> bool:
 
 def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy: bool = False,
          git_config: bool = False, read_only: bool = False, terminal: bool = False, refused: str = "",
-         temp: str | None = None) -> str:
+         temp: str | None = None, opens: Sequence[str] = ()) -> str:
     """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant.
     `read_only` (B5): a plan-mode command, which writes only in the run's temp folder and can't leave the sandbox: the
     note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`).
     S1-R1 (run 766's note): `refused`, the run's output, names what the sandbox refused when it can: a here-document
     bash couldn't write (D3), or a credential folder from `_SECRETS` (and the tool whose sign-in it holds,
-    `SECRET_TOOLS`). `temp`, the run's own temp folder, is named where the command may write."""
+    `SECRET_TOOLS`). `temp`, the run's own temp folder, is named where the command may write.
+    `opens`: the protected places the user's click opened for this command; it was refused all the same."""
     if read_only:
         return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder "
                 + (f"({temp}, $TMPDIR)" if temp else "($TMPDIR)") + ", not even /tmp, and "
-                "cannot read ~/.ssh, the keychain or Arslan's data." + _closed_line(closed)
+                f"cannot read {CANT_READ}." + _closed_line(closed)
                 + (HEREDOC_NOTE if _HEREDOC_REFUSED.search(str(refused or "")) else "")
                 + " Find a way that works inside it if there is one.")
     shut = _closed_line(closed)
@@ -1545,7 +2027,7 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
     else:
         head = ("The sandbox stopped this command: commands may write only inside the working folder "
                 f"({workspace}), this run's temp folder (" + (f"{temp}, $TMPDIR" if temp else "$TMPDIR") + "), /tmp, "
-                "/var/tmp and Arslan's commands cache, and cannot read ~/.ssh, the keychain or Arslan's data." + shut
+                f"/var/tmp and Arslan's commands cache, and cannot read {CANT_READ}." + shut
                 # HR-1: for these, not outside_sandbox.
                 + " Commands also can't change files that make something run later (git hooks and config, "
                 "editor tasks, agent and package settings), even in the working folder: if that is what it "
@@ -1560,7 +2042,7 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
             names = ", ".join(os.path.relpath(p, _real(workspace)) for p in aliased[:5])
             head += (f" Here some of them link out of their folder ({names}), so they are held inside dependency "
                      "folders (node_modules) too in this run.")
-    return (head + _what_was_refused(refused, temp)
+    return (head + _what_was_refused(refused, temp, opens, _real(workspace))
             + (" This looks like a failed certificate check. If the site's certificate is valid, the sandbox may be "
                "why: it closes macOS's trust service (trustd), which Swift, URLSession, Xcode's tools and Go use, "
                "unless the user allows it in Settings (\"Allow system certificate checks in the sandbox\")."
@@ -1582,22 +2064,46 @@ SECRET_TOOLS = {".ssh": "ssh", ".aws": "aws", ".config/gcloud": "gcloud", ".kube
                 ".rclone.conf": "rclone", ".s3cfg": "s3cmd", ".boto": "gsutil", ".gsutil": "gsutil"}
 
 
-def _what_was_refused(refused: str, temp: str | None) -> str:
-    """S1-R1 (run 766): what the sandbox refused, named from its EPERM lines, and what to do next; "" when it isn't one
+#: How a protected place that opens is written from the sandbox (`HOME_PROTECTED`).
+PLACE_NOTE = (" To write it, name it by its whole path (`> ~/.name`, `>> ~/.name`, `cp file ~/.name`) in a command of its "
+              "own, without `source`, `eval` or a script beside it: the user is asked, and their click opens it for that command.")
+#: What the model reads when the user's click opened the place and the command was refused all the same.
+OPENED_NOTE = (" The user opened {places} for this command, for writing only and by that name only. It still fails when the "
+               "command reads the file first, writes a new file beside it, moves or replaces it, or when "
+               "the name is a link to another file.")
+
+
+def _what_was_refused(refused: str, temp: str | None, opens=(), work: Path | None = None) -> str:
+    """What the click opened (`opens`) comes first where a refused line names it or nothing else can be told; then S1-R1 (run 766): what the sandbox refused, named from its EPERM lines, and what to do next; "" when it isn't one
     of these. Since D3 (v0.1.66-beta.4) /tmp is writable, so a write there is no longer named (it was S1-R1's first
     case); a here-document bash couldn't write is (`HEREDOC_NOTE`)."""
     lines = [line for line in str(refused or "").splitlines() if _DENIED.search(line)]
     said = HEREDOC_NOTE if _HEREDOC_REFUSED.search(str(refused or "")) else ""
     home = str(Path.home())
+    names = [n for p in map(str, opens) for n in (p, *(f"{at}/{p[len(os.path.realpath(home)) + 1:]}" for at in ("~", home)))]
+    others = [line for line in lines if not any(n in line for n in names)]
+    opened = OPENED_NOTE.format(places=", ".join(map(str, opens))) if opens else ""
+    if len(others) < len(lines):
+        said += opened
+    lines = others
     for entry in _SECRETS:
         spellings = (f"{home}/{entry}", f"~/{entry}")
         if any(any(f"{s}/" in line or line.rstrip("'\" :").endswith(s) or f"{s}'" in line or f"{s}:" in line
                    for s in spellings) for line in lines):
             whose = f"{SECRET_TOOLS[entry]}'s sign-in" if entry in SECRET_TOOLS else "a sign-in or a secret"
             said += (f" ~/{entry} holds {whose}, which stays closed to sandboxed commands: a command that needs it "
-                     "has to run outside the sandbox, which the user is asked about.")
+                     "has to run outside the sandbox, which the user is asked about."
+                     + (PLACE_NOTE if opens_on_click(f"{os.path.realpath(home)}/{entry}") else ""))
             break
-    return said
+    else:
+        if work is not None and in_tool_folder(f"{work}/"):     # that folder isn't held here: the run-later rule said no
+            lines = [line for line in lines if f"{work}/" not in line]
+        for entry in HOME_PROTECTED:
+            if entry not in _SECRETS and any(f"{home}/{entry}" in line or f"~/{entry}" in line for line in lines):
+                said += (f" ~/{entry} is held from sandboxed commands: other programs load it later."
+                         + (PLACE_NOTE if opens_on_click(f"{os.path.realpath(home)}/{entry}") else ""))
+                break
+    return said or opened
 
 
 def _closed_line(closed) -> str:
@@ -1642,8 +2148,132 @@ def pty_refused(result: dict) -> bool:
             and bool(_PTY_DEVICE.search(str(result.get("stderr") or ""))))
 
 
+#: v0.1.69: how a program is named that something in the run couldn't start (EPERM), as measured: a shell, `env` or
+#: make ("/bin/bash: /bin/ps: Operation not permitted", "build.sh: line 3: …"), zsh, Ruby, Python (only beside its
+#: subprocess frame: the same words are an open() of a file) and Node. Perl names none.
+_NOT_STARTED = (
+    re.compile(r"^(?:\S+: line \d+|(?:\S*/)?(?:(?:ba|da|k)?sh|env|make|nice|nohup|time|xargs)): "
+               r"([^:]+): Operation not permitted$"),
+    re.compile(r"^\S+:\d+: operation not permitted: (.+)$"),
+    re.compile(r": Operation not permitted - (\S+) \(Errno::EPERM\)$"),
+    re.compile(r"\bspawn(?:Sync)? (\S+) EPERM\b"))
+_PYTHON_NOT_STARTED = re.compile(r"^PermissionError: \[Errno 1\] Operation not permitted: '([^']+)'$")
+_PYTHON_STARTING = re.compile(r"\b_execute_child\b|\bposix_spawnp?\b")
+
+
+def _not_started(line: str, whole: str) -> str | None:
+    """The program `line` of the output `whole` says couldn't be started, as it names it, or None."""
+    for form in _NOT_STARTED:
+        if found := form.search(line):
+            return found.group(1)
+    found = _PYTHON_NOT_STARTED.search(line)
+    return found.group(1) if found and _PYTHON_STARTING.search(whole) else None
+
+
+#: v0.1.69 (W7 6.2): a command that asked what is running and can't be told: ps and top, which no profile starts, or
+#: the process list's service, closed in the sandbox (pgrep, pkill). The note names what was wanted, by whatever program.
+_NO_PROCESS_LIST = re.compile(r"^(?:sysmon request failed\b|\w+: Cannot get process list$)", re.M)
+LISTERS = ("ps", "top")
+RUNNING_NOTE = ('To see what is running on this Mac, with its CPU, memory and ports, use process with action "running" '
+                "(sort: cpu, memory or port; name: part of a name). It shows the user no card.")
+
+
+_SYSTEM_FOLDER = re.compile(r"(?<![^\s;&|(])/(?:usr/)?s?bin/(?=\w)")
+
+
+def _by_name(command: str):
+    """`command` as the shell reader has it, `/bin/ps` read as `ps`: the reader takes no path as a program."""
+    from server.services import shell_grammar
+    return shell_grammar.read(_SYSTEM_FOLDER.sub("", command))
+
+
+def asked_what_runs(result: dict, command: str) -> bool:
+    """Read on stderr at any exit code: `ps aux | grep x` exits as grep does, with nothing found. And in the text, where
+    Arslan reads it: with `2>/dev/null` the refusal isn't printed, and "nothing found" reads as "not running"."""
+    if result.get("sandbox") not in ("workspace", "outside"):
+        return False
+    said = str(result.get("stderr") or "")
+    closed = ("pgrep", "pkill") if result["sandbox"] == "workspace" else ()
+    if any(words[0] in closed or words[0] in LISTERS and never_starts(words[0])
+           for words in _by_name(command).commands):
+        return True
+    return bool(_NO_PROCESS_LIST.search(said)) or any(
+        os.path.basename(_not_started(line, said) or "") in LISTERS for line in said.splitlines())
+
+
+#: v0.1.69 (W7 6.3): what is said in place of the offer to leave the sandbox, or of its card.
+CANT_START_NOTE = ("macOS starts {program} for no command of Arslan's, inside the sandbox or outside it (its file carries "
+                   "the setuid or setgid bit), so running {program} outside the sandbox wouldn't help.")
+
+
+def never_starts(program: str) -> bool:
+    """Whether no profile of a command starts `program` (a path, or a name on the commands' PATH): its file carries the
+    setuid or setgid bit, which macOS refuses under any sandbox profile (measured: the kernel's rule, not ours). Not for
+    a file this user may write: the same EPERM line is then also a write to it refused, which leaving allows. The PATH is
+    the one its commands have had (`path_so_far`): a program not found on it counts as one that may start."""
+    if "/" in program and not os.path.isabs(program):
+        return False
+    try:
+        found = shutil.which(program, path=path_so_far())
+        mode = os.stat(found).st_mode if found else 0
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISREG(mode) and bool(mode & (stat.S_ISUID | stat.S_ISGID)) and not os.access(found, os.W_OK)
+
+
+def only_cant_start(result: dict) -> str | None:
+    """The program because of which leaving the sandbox wouldn't have helped a failed command: every EPERM line of its
+    output says that a program couldn't be started, and `never_starts` says it of each. None when anything else was
+    refused, or can't be told: then the way out stays. A line on stdout counts only at exit code 126, the shell's own for
+    this (`2>&1`): elsewhere it may be a file that quotes one."""
+    said, printed = str(result.get("stderr") or ""), str(result.get("stdout") or "")
+    if result.get("ok") or (_DENIED.search(printed) and result.get("exit_code") != 126):
+        return None
+    if _NO_PROCESS_LIST.search(said) or trust_check_failed(result) or proxy_refused(result) or heredoc_refused(result):
+        return None
+    whole, first = f"{said}\n{printed}", None
+    for line in whole.splitlines():
+        if _DENIED.search(line):
+            program = _not_started(line, whole)
+            if program is None or not never_starts(program):
+                return None
+            first = first or os.path.basename(program)
+    return first
+
+
+#: What reads only the text piped to it, by the words it is given (each ending in NUL): grep with one pattern that is no
+#: path and that the shell can't widen, the rest with plain options. A number counts only where an option takes it: any
+#: other word may name a file.
+_GREP = re.compile(r"(?:-[cinovwxEF]+\0)*(?:[^\0/~$*?{-][^\0/~$*?{]*\0)?")
+_PLAIN = r"-[bcghklnruw]*[\d.,nr+]*\0"
+_CUTS = {**dict.fromkeys(("cat", "uniq", "wc"), re.compile(f"(?:{_PLAIN})*")),
+         **dict.fromkeys(("head", "tail"), re.compile(rf"(?:-[cn]\0\+?\d+\0|{_PLAIN})*")),
+         "sort": re.compile(rf"(?:-[bghnru]*k\0\d[\d.,bnr]*\0|{_PLAIN})*")}
+_ONLY_PIPED = {**dict.fromkeys(("grep", "egrep", "fgrep"), _GREP), **_CUTS}
+
+
+def cant_work_outside(command: str) -> str | None:
+    """Before the card to leave: the program for which leaving wouldn't help, when that is sure from the text. Arslan
+    reads all of it, and it runs only such programs (`never_starts`), `cd`, and what reads only their output.
+    Anything else keeps its card: one he didn't need costs less than one missing."""
+    if not available():
+        return None                     # no profile here: the command would run with none, and start it
+    reading = _by_name(command)
+    if not reading.understood or "<" in command or ">" in command.replace("2>&1", "").replace("2>/dev/null", ""):
+        return None
+    first = None
+    for name, *args in reading.commands:
+        if name == "cd" or (name in _ONLY_PIPED and _ONLY_PIPED[name].fullmatch("".join(f"{arg}\0" for arg in args))):
+            continue
+        if not never_starts(name):
+            return None
+        first = first or name
+    return first
+
+
 # ── "for the rest of this conversation" (memory only) ─────────────────────────
 
 def _reset_for_tests() -> None:
     global _available
+    stop_asking()
     _available = None

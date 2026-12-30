@@ -14,8 +14,8 @@ interface Titled { id: string; title: string; defaultTitle?: boolean; userTitled
 
 /** The user's own name for a conversation (sidebar or header rename). An empty name changes nothing.
  *
- * `userTitled` is what keeps it: a name the user typed can look exactly like a placeholder ("New Session"), so the
- * title alone cannot say "never auto-title this again". It is persisted with the thread (sessionPersistence). */
+ * `userTitled`: a name the user typed can look exactly like a placeholder ("New Session"), so the title alone cannot say
+ * whose it is. It is persisted with the thread (sessionPersistence); the server keeps the name itself. */
 export function renameThread<T extends Titled>(threads: T[], id: string, title: string): T[] {
   const next = title.trim();
   if (!next) return threads;
@@ -29,10 +29,4 @@ export function renameThread<T extends Titled>(threads: T[], id: string, title: 
 export function firstMessageMayRetitle(thread: { title: string; temporary?: boolean; userTitled?: boolean }): boolean {
   return !thread.temporary && !thread.userTitled
     && (thread.title === "New Session" || thread.title.startsWith("Orchestration thread"));
-}
-
-/** A generated title lands only on a thread the user has not named; the titler can answer after a rename. */
-export function applyGeneratedTitle<T extends Titled>(threads: T[], id: string, title: string): T[] {
-  return threads.map((thread) => (thread.id === id && !thread.userTitled
-    ? { ...thread, title, defaultTitle: undefined } : thread));
 }

@@ -47,7 +47,7 @@ describe("feedFile", () => {
     (api.ingestCollectionFile as any).mockResolvedValue({ chunks_added: 2 });
     await feedFile(f("report.pdf"), t);
     expect(api.createCollection).not.toHaveBeenCalled();
-    expect(api.ingestCollectionFile).toHaveBeenCalledWith(3, expect.any(File));
+    expect(api.ingestCollectionFile).toHaveBeenCalledWith(3, expect.any(File), undefined);
   });
   it("creates the bucket when missing", async () => {
     (api.listCollections as any).mockResolvedValue([]);
@@ -55,7 +55,18 @@ describe("feedFile", () => {
     (api.ingestCollectionFile as any).mockResolvedValue({ chunks_added: 1 });
     await feedFile(f("shot.png"), t);
     expect(api.createCollection).toHaveBeenCalledWith("feed.bucket.image");
-    expect(api.ingestCollectionFile).toHaveBeenCalledWith(9, expect.any(File));
+    expect(api.ingestCollectionFile).toHaveBeenCalledWith(9, expect.any(File), undefined);
+  });
+  it("#1378: into a project: the upload carries it, for the type's own collection", async () => {
+    (api.listCollections as any).mockResolvedValue([{ id: 3, name: "feed.bucket.pdf" }, { id: 5, name: "feed.bucket.web" }]);
+    (api.ingestCollectionFile as any).mockResolvedValue({ chunks_added: 2 });
+    (api.ingestCollection as any).mockResolvedValue({ chunks_added: 1 });
+    await feedFile(f("report.pdf"), t, "p1");
+    expect(api.ingestCollectionFile).toHaveBeenLastCalledWith(3, expect.any(File), "p1");
+    await feedTextOrUrl("https://example.com", t, "p1");
+    expect(api.ingestCollection).toHaveBeenLastCalledWith(5, { url: "https://example.com", project_id: "p1" });
+    (api.ingestCollectionFile as any).mockResolvedValue({ chunks_added: 0 });
+    await expect(feedFile(f("report.pdf"), t, "p1")).rejects.toThrow("feed.nothing_read");
   });
   it("throws on unsupported type", async () => {
     await expect(feedFile(f("a.zip"), t)).rejects.toThrow(/feed\.unsupported_format/);

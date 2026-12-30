@@ -96,7 +96,7 @@ async def test_restore_keeps_budget_and_cancellation_but_invalidates_prior_succe
     async with repository() as repo:
         row = await repo.get("task-one")
         assert row.phase == "waiting_user" and row.pause_reason == "backup_restore_review_required"
-        assert row.results == [] and row.privacy["no_learning"] and not row.privacy["cloud_memory_allowed"]
+        assert row.results == [] and row.privacy["no_learning"] and not row.privacy["allow_sensitive"]
         assert row.budget["id"] == initial["budget"]["id"]
         assert (await repo.get("cancelled-task")).phase == "cancelled"
         assert await repo.recover_interrupted() == 0
@@ -122,7 +122,7 @@ async def test_cancel_is_idempotent_retains_completed_work_and_never_boot_resume
             await repo.finish(row.id, attempt, phase="waiting_user")
 
 
-async def test_uncertain_write_requires_readback_and_never_automatically_replays(execution_db):
+async def test_uncertain_write_blocks_resume_and_never_automatically_replays(execution_db):
     initial = await started()
     attempt = initial["state"]["run_id"]
     async with repository() as repo:
@@ -138,16 +138,6 @@ async def test_uncertain_write_requires_readback_and_never_automatically_replays
             await repo.start(row.id, row.version, explicit_resume=True)
         unresolved = await repo.db.get(TaskAction, action["id"])
         assert unresolved.status == "uncertain"
-        with pytest.raises(TaskError, match="evidence_required"):
-            await repo.reconcile_action(row.id, action["id"], expected_version=unresolved.version,
-                                        applied=True, evidence=())
-        await repo.reconcile_action(row.id, action["id"], expected_version=unresolved.version,
-                                    applied=True, evidence=(evidence(),))
-        resumed = await repo.start(row.id, row.version, explicit_resume=True)
-    async with repository() as repo:
-        with pytest.raises(TaskError, match="already_completed"):
-            await repo.prepare_action("task-one", resumed["state"]["run_id"], tool_key="publish_listing",
-                                      arguments={"version": "1", "app_id": "synthetic-app"}, effect="external_write")
 
 
 async def test_failed_write_is_uncertain_not_proof_of_no_effect(execution_db):

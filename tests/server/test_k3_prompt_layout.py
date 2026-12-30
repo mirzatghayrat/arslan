@@ -55,7 +55,7 @@ def _vary(monkeypatch, *, facts: str, now: str):
     from server.services import personal_context
 
     async def assemble(query="", **kwargs):
-        return SimpleNamespace(text=facts, receipt=SimpleNamespace(used=()))
+        return personal_context.PersonalContext(facts, receipt=SimpleNamespace(used=()))
 
     async def record(result):
         return None
@@ -94,6 +94,29 @@ async def test_system_and_tools_are_the_same_bytes_from_turn_to_turn(maker, monk
     assert "likes tea" in one and "2026-10-20" in one and "Reply language for this turn: English." in one
     assert "likes coffee" in two and "2026-12-31" in two and "Reply language for this turn: Chinese." in two
     assert one.endswith("Which book should I read next after this one?") and two.endswith("下一本读什么好?")
+
+
+async def test_the_time_is_read_once_a_turn_and_every_model_call_sends_the_same_request(maker, monkeypatch):  # noqa: F811
+    """The minute is in the turn's request, so a clock read again at the next step would change bytes already sent
+    and miss the prompt cache for everything after them."""
+    sent = _claude(monkeypatch)
+    adapter = tool_loop._get_adapter()
+    call = {**END, "stop_reason": "tool_use",
+            "content": [{"type": "tool_use", "id": "toolu_1", "name": "my_status", "input": {}}]}
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=call if len(sent) == 1 else END)
+    adapter._provider = AnthropicProvider("claude-opus-5-5", api_key="k", transport=httpx.MockTransport(handler))
+    read = []
+    _vary(monkeypatch, facts="", now="")
+    monkeypatch.setattr(arslan, "_now_line", lambda: read.append(1) or f"\n\nCurrent date: 23:{27 + len(read)}")
+    await arslan.handle_user_message("main", "How are you set up?", lambda e: None, confirm_command=_chat_card)
+    await settle_after_turn()
+    assert len(sent) == 2 and len(read) == 1
+    first, second = (content if isinstance(content, str) else "".join(block["text"] for block in content)
+                     for content in (body["messages"][0]["content"] for body in sent))
+    assert first == second and "23:28" in first
 
 
 @pytest.mark.parametrize("native", [True, False])

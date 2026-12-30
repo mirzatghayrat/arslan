@@ -4,7 +4,7 @@
  * Coverage:
  *  1. The "Second Brain" entry renders (by its stable id + i18n key).
  *  2. Clicking it calls onChangeSection('brain').
- *  3. When active, it gets the active-state treatment (border-primary).
+ *  3. When active, it gets the active-state treatment (aria-current).
  */
 
 import { describe, it, expect, vi } from "vitest";
@@ -59,6 +59,6 @@ describe("Sidebar · Second Brain", () => {
   it("shows active state when the brain section is active", () => {
     const { container } = render(<Sidebar {...baseProps({ activeSection: "brain" })} />);
     const btn = container.querySelector("#nav-btn-brain-deck")!;
-    expect(btn.className).toContain("border-primary");
+    expect(btn).toHaveAttribute("aria-current", "page");
   });
 });

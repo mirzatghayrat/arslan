@@ -1,6 +1,6 @@
 /** 0.1.56 P2: the projects board, a new project, and a project's page. */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -15,9 +15,12 @@ import ProjectPage from "../components/projects/ProjectPage";
 import PlanEditor from "../components/projects/PlanEditor";
 import { evidenceText } from "../components/projects/projectUi";
 import type { TFunction } from "i18next";
-import { ConfirmHost } from "../components/kit";
+import { ConfirmHost, ToastHost } from "../components/kit";
+import { api } from "../api/client";
+import { projectsMessages } from "../locales/projects";
+import { projectMaterialsMessages } from "../locales/projectMaterials";
 import { companionApi, type Project } from "../api/companion";
-import { projectsApi, type Board, type BoardCard, type Level, type Plan } from "../api/projects";
+import { projectsApi, type Board, type BoardCard, type Level, type Material, type Plan } from "../api/projects";
 import { OPEN_CONVERSATION_EVENT } from "../lib/openConversation";
 
 const card = (over: Partial<BoardCard>): BoardCard => ({
@@ -143,7 +146,7 @@ describe("a new project", () => {
   });
 });
 
-const PROJECT = { id: "p1", name: "Tidepool", kind: "general", summary: "", workspace_ref: null, collection_ids: [], app_binding: null,
+const PROJECT = { id: "p1", name: "Tidepool", kind: "general", summary: "", workspace_ref: null, app_binding: null,
   status: "active", version: 3, updated_at: "", template: "game", finish_line: "On the App Store", stage: "active" } as Project;
 const PLAN: Plan = {
   project_id: "p1", version: 5, stage: "active", paused: false, column: "doing", levels: [
@@ -155,16 +158,17 @@ const PLAN: Plan = {
   ],
 };
 
-function mountPage(onStart = vi.fn().mockResolvedValue(undefined)) {
-  vi.spyOn(companionApi, "projects").mockResolvedValue([PROJECT]);
-  vi.spyOn(projectsApi, "plan").mockResolvedValue(PLAN);
+function mountPage(onStart = vi.fn().mockResolvedValue(undefined), project: Project = PROJECT, materials: Material[] = [], plan = PLAN) {
+  vi.spyOn(companionApi, "projects").mockResolvedValue([project]);
+  vi.spyOn(projectsApi, "plan").mockResolvedValue(plan);
   vi.spyOn(projectsApi, "events").mockResolvedValue([
     { id: "ev1", kind: "tick", actor: "arslan", payload: { text: "Art direction", evidence: { kind: "said", quote: "go with B" } }, outcome: null, created_at: "" },
     { id: "ev0", kind: "tick", actor: "arslan", payload: { text: "Old" }, outcome: "undone", created_at: "" },
     { id: "ev2", kind: "plan_change", actor: "user", payload: {}, outcome: null, created_at: "" },
   ]);
   vi.spyOn(projectsApi, "conversations").mockResolvedValue([{ conversation_id: "c-9", messages: 4, last_at: null, opening: "Draw the art" }]);
-  render(<><ProjectPage projectId="p1" onBack={() => {}} onStart={onStart} onPlan={() => {}} onChanged={() => {}} /><ConfirmHost /></>);
+  vi.spyOn(projectsApi, "materials").mockResolvedValue(materials);
+  render(<><ProjectPage projectId="p1" onBack={() => {}} onStart={onStart} onPlan={() => {}} onChanged={() => {}} /><ConfirmHost /><ToastHost /></>);
   return onStart;
 }
 
@@ -231,6 +235,66 @@ describe("a project's page", () => {
     fireEvent.click(screen.getByText("Draw the art"));
     window.removeEventListener(OPEN_CONVERSATION_EVENT, on);
     expect(seen).toEqual(["c-9"]);
+  });
+
+  const HELD: Material[] = [{ id: 9, name: "tide.pdf", type: "PDF", added_at: "2026-12-20T09:00:00Z" },
+    { id: 4, name: "tide.pdf", type: "PDF", added_at: "2026-11-02T09:00:00Z" }];
+
+  it("#1378: a project that held whole types says what it holds now until he has read it, and leads to the list", async () => {
+    const shown = vi.spyOn(projectsApi, "materialsNoticeShown").mockResolvedValue(undefined);
+    mountPage(undefined, { ...PROJECT, materials_notice: true }, HELD);
+    const notice = await screen.findByTestId("project-materials-notice");
+    expect(notice).toHaveTextContent('projectsUI.materialsKept:{"count":2}projectsUI.materialsUse');
+    fireEvent.click(within(notice).getByText("projectsUI.seeMaterials"));
+    expect(screen.getByTestId("project-materials")).toBeInTheDocument();
+    expect(within(notice).queryByText("projectsUI.seeMaterials")).toBeNull();
+    expect(shown).not.toHaveBeenCalled();
+    fireEvent.click(within(notice).getByText("projectMaterials.gotIt"));
+    expect(shown).toHaveBeenCalledWith("p1");
+    expect(screen.queryByTestId("project-materials-notice")).toBeNull();
+  });
+
+  it("#1378: no notice for a project without the mark, nor for one that holds nothing now", async () => {
+    const shown = vi.spyOn(projectsApi, "materialsNoticeShown").mockResolvedValue(undefined);
+    mountPage(undefined, PROJECT, HELD);
+    await screen.findByTestId("level-map");
+    expect(screen.queryByTestId("project-materials-notice")).toBeNull();
+    cleanup();
+    mountPage(undefined, { ...PROJECT, materials_notice: true });
+    await screen.findByTestId("level-map");
+    expect(screen.queryByTestId("project-materials-notice")).toBeNull();
+    expect(shown).not.toHaveBeenCalled();
+  });
+
+  it("#1378: the calls the picker will use", async () => {
+    const stopped = [{ conversation_id: "c1", title: "Trip" }];
+    const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ stopped }), { status: 200 }));
+    await projectsApi.allMaterials();
+    await projectsApi.putMaterial("p1", 4);
+    expect(await projectsApi.takeMaterialOut("p1", 4)).toEqual({ stopped });
+    await api.ingestCollectionFile(3, new File(["x"], "a.pdf"), "p1");
+    await api.ingestCollectionFile(3, new File(["x"], "a.pdf"));
+    expect(fetched.mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${String(url).replace(/^.*\/api\/v1/, "")}`)).toEqual([
+      "GET /materials", "PUT /projects/p1/materials/4", "DELETE /projects/p1/materials/4",
+      "POST /collections/3/ingest", "POST /collections/3/ingest"]);
+    expect(fetched.mock.calls.slice(3).map(([, init]) => (init!.body as FormData).get("project_id"))).toEqual(["p1", null]);
+  });
+
+  it("#1378: six languages say it, cloud models by name, what stops, and nothing about archiving (no button does it)", () => {
+    const words = { en: ["cloud models included", "stops", "archiv"], zh: ["\u4e91\u7aef\u6a21\u578b", "\u505c\u4e0b", "\u5f52\u6863"],
+      ja: ["\u30af\u30e9\u30a6\u30c9", "\u505c\u6b62\u3057\u307e\u3059", "\u30a2\u30fc\u30ab\u30a4\u30d6"], es: ["nube", "detiene", "archivar"],
+      de: ["Cloud", "stoppt", "rchivier"], fr: ["cloud", "arrête", "archiv"] };
+    for (const [language, [cloud, stops, archiving]] of Object.entries(words)) {
+      const said = (projectsMessages as Record<string, Record<string, string>>)[language];
+      expect(said.materialsUse).toContain(cloud);
+      expect(said.materialsStop).toContain(stops);
+      const picker = projectMaterialsMessages[language as "en"];
+      expect(picker.stops).toContain(stops);
+      expect(picker.out).toContain("{{name}}");
+      expect(Object.values(picker).filter(text => text.includes(archiving))).toEqual([]);
+      expect(Object.entries(said).filter(([key, text]) => key.startsWith("materials") && text.includes(archiving))).toEqual([]);
+      expect(said.materialsKept_other ?? said.materialsKept).toContain("{{count}}");
+    }
   });
 
   it("changing the plan sends the plan's own version", async () => {
@@ -360,7 +424,44 @@ describe("a changed plan, proposed (P3)", () => {
     vi.spyOn(projectsApi, "plan").mockResolvedValue({ ...PLAN, plan_proposal: PROPOSAL });
     vi.spyOn(projectsApi, "events").mockResolvedValue([]);
     vi.spyOn(projectsApi, "conversations").mockResolvedValue([]);
+    vi.spyOn(projectsApi, "materials").mockResolvedValue([]);
     render(<ProjectPage projectId="p1" onBack={() => {}} onStart={async () => {}} onPlan={() => {}} onChanged={() => {}} />);
     expect(await screen.findByTestId("plan-proposal")).toBeInTheDocument();
+  });
+
+  it("a plan that has just come up on the page is not for the press or the click that was already on its way", async () => {
+    const decide = vi.spyOn(projectsApi, "decidePlan").mockResolvedValue(PLAN);
+    mountPage(undefined, PROJECT, [], { ...PLAN, plan_proposal: PROPOSAL });
+    await screen.findByTestId("plan-proposal");
+    fireEvent.click(screen.getByTestId("plan-proposal-take"));
+    fireEvent.keyDown(document.body, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(decide).not.toHaveBeenCalled();
+    await act(() => new Promise((done) => { setTimeout(done, 550); }));
+    fireEvent.click(screen.getByTestId("plan-proposal-take"));
+    expect(decide.mock.calls).toEqual([["p1", "pp1", true]]);
+    await screen.findByTestId("plan-proposal-decided");
+  });
+
+  it.each([["Enter", true], ["Escape", false]] as const)("%s twice on the page's Drop question answers it only, not the waiting plan behind it", async (key, takes) => {
+    mountPage(undefined, PROJECT, [], { ...PLAN, plan_proposal: PROPOSAL });
+    const stage = vi.spyOn(projectsApi, "stage").mockResolvedValue(PLAN);
+    const decide = vi.spyOn(projectsApi, "decidePlan").mockResolvedValue(PLAN);
+    await screen.findByTestId("plan-proposal");
+    const press = () => { (document.activeElement as HTMLElement | null)?.blur(); fireEvent.keyDown(document.body, { key, metaKey: key === "Enter" }); };
+    const wait = (ms: number) => act(() => new Promise((done) => { setTimeout(done, ms); }));
+    await wait(550);                         // past the hold it has when it comes up
+    fireEvent.click(screen.getByTestId("project-drop"));
+    await screen.findByTestId("confirm-action");
+    press();
+    await wait(120);
+    expect(screen.queryByTestId("confirm-action")).toBeNull();
+    press();
+    expect(decide).not.toHaveBeenCalled();
+    expect(stage).toHaveBeenCalledTimes(takes ? 1 : 0);
+    await wait(550);
+    press();                                 // past the hold it is the plan's
+    expect(decide.mock.calls).toEqual([["p1", "pp1", takes]]);
+    await screen.findByTestId("plan-proposal-decided");
   });
 });

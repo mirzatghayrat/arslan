@@ -38,14 +38,6 @@ USE = _tc("use_tool", {"name": "import_memories", "arguments": WHY})
 LINES = ["Works mostly in Python and Swift", "Prefers the result first, then the reasons", "Has a cat called Miso"]
 
 
-@pytest.fixture(autouse=True)
-def tools_used_this_conversation():
-    """K7 keeps them in this process: a tool used on demand joins the table for the conversation's next turn."""
-    on_demand._used.clear()
-    yield
-    on_demand._used.clear()
-
-
 class _Model:
     """The turn's model, native as a real one is: it makes its calls and reads the loop's answers."""
     _provider = None
@@ -152,7 +144,7 @@ def test_control_the_job_runs_on_this_route_when_no_card_is_reached(window_clien
     post_turn.facts, post_turn.practices = NAMED[1:], [PRACTICE]
     with window_client.websocket_connect("/ws/arslan/main") as window:
         window.receive_json()
-        window.send_json({"type": "user_message", "content": "I have a cat called Miso"})
+        window.send_json({"type": "user_message", "content": "I have a cat called Miso", "came_in": "typed"})
         _turn_ends(window, portal, jobs)
     assert any("I have a cat called Miso" in prompt for prompt in post_turn.prompts)
     entries, lesson_rows = portal.call(_everything)
@@ -170,7 +162,7 @@ def test_the_click_decides_what_is_stored_and_the_model_is_told_counts(window_cl
         card = _paste_to_card(window)
         assert card["kind"] == "memory_import" and [e["text"] for e in card["entries"]] == LINES
         assert set(card) == {"type", "call_id", "kind", "name", "why", "entries", "left_out", "too_many", "lines", "keys",
-                             "folders", "phone_can_approve"}             # MemoryImportCard in client.types.ts; CAP11
+                             "folders", "phone_can_approve", "age_ms"}   # MemoryImportCard in client.types.ts; CAP11
         assert set(card["entries"][0]) == {"id", "text", "ticked", "same_as"}
         assert all(e["ticked"] for e in card["entries"])
         window.send_json({"type": "confirm_capability", "call_id": card["call_id"], "kept": ["e0", "e2"]})
@@ -201,7 +193,7 @@ def test_a_no_stores_nothing_after_the_turn_and_after_the_next(window_client, po
     assert portal.call(_everything)[0] == {}
     with window_client.websocket_connect("/ws/arslan/main") as window:
         window.receive_json()
-        window.send_json({"type": "user_message", "content": "What is the time?"})
+        window.send_json({"type": "user_message", "content": "What is the time?", "came_in": "typed"})
         _turn_ends(window, portal, jobs, count=2 if answer == "no" else 1)
     assert any("What is the time?" in prompt for prompt in post_turn.prompts)     # the job ran, on its own words
     assert not any(line in prompt for prompt in post_turn.prompts for line in LINES)

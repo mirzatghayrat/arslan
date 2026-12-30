@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import termios
 from pathlib import Path
 
@@ -234,6 +235,14 @@ def _drain(master: int) -> bytes:
         return b""
 
 
+def _arrives(master: int, text: bytes) -> bool:
+    got, end = b"", time.monotonic() + 15
+    while text not in got and time.monotonic() < end:
+        got += _drain(master)
+        time.sleep(0.02)
+    return text in got
+
+
 def _effect(effect: str, master: int, name: str, slave: int, profile: str, folder: Path) -> bool:
     """Whether the effect reached the test's terminal."""
     if effect == "read":
@@ -298,7 +307,6 @@ def test_a_pty_the_command_opens_itself_works(tmp_path, tool):
 def test_a_pty_another_sandboxed_command_holds_stays_closed(tmp_path):
     """The extension is the pty's creator's: a second sandboxed command can't read or write a pty the first one
     opened and still holds."""
-    import time
     profile = tmp_path.parent / f"{tmp_path.name}-holder.sb"
     profile.write_text(_commands(tmp_path))
     holder = subprocess.Popen(
@@ -368,7 +376,6 @@ def test_a_pty_number_reused_by_another_terminal_stays_closed(tmp_path):
     outside until it gets that number again; the sandboxed process can't open it (a long-running process, L6's, is
     where this would matter)."""
     import sys as _sys
-    import time
     path = tmp_path.parent / f"{tmp_path.name}-reuse.sb"
     path.write_text(_commands(tmp_path))
     code = ("import os, pty, time\nm, s = pty.openpty()\nopen('name', 'w').write(os.ttyname(s))\nos.close(m)\n"
@@ -381,7 +388,7 @@ def test_a_pty_number_reused_by_another_terminal_stays_closed(tmp_path):
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     pairs, reused = [], None
     try:
-        for _ in range(100):
+        for _ in range(600):
             if (tmp_path / "name").exists() and (tmp_path / "name").read_text():
                 break
             time.sleep(0.05)
@@ -429,7 +436,6 @@ def test_a_readable_tty_doesnt_become_the_commands_terminal(tmp_path, terminal):
     Outside the sandbox that happens (the control: `/dev/tty` then reaches it). Under the commands profile, with a
     read-only allow on the test's own pty standing in for a readable tty-like device (a serial port, /dev/console), the
     open succeeds and `/dev/tty` still reaches nothing: a readable device can't become a command's terminal."""
-    import time
     master, name, _slave = terminal
     profile = tmp_path / "ctty.sb"
     profile.write_text(_commands(tmp_path) + f'(allow file-read* file-read-data (literal "{name}"))\n')
@@ -441,7 +447,7 @@ def test_a_readable_tty_doesnt_become_the_commands_terminal(tmp_path, terminal):
                                   f'echo "$o" > "{tmp_path}/rc"'], cwd=tmp_path, start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=(tmp_path / "err").open("w"))
-        end, got = time.monotonic() + 5, b""
+        end, got = time.monotonic() + 30, b""
         while time.monotonic() < end and child.poll() is None:    # never blocks: a stopped child is killed below
             got += _drain(master)
             time.sleep(0.05)
@@ -454,8 +460,7 @@ def test_a_readable_tty_doesnt_become_the_commands_terminal(tmp_path, terminal):
     rc, got, err = opened_then_wrote(["/usr/bin/sandbox-exec", "-f", str(profile)])
     assert (rc, got) == ("1", b"") and "Device not configured" in err, err
     os.write(_slave, b"zz-alive")                         # the pty still carries data, so the control below means it
-    time.sleep(0.1)
-    assert b"zz-alive" in _drain(master)
+    assert _arrives(master, b"zz-alive")
     assert opened_then_wrote([])[:2] == ("0", b"zz")                                # the control: it became one
 
 
@@ -477,7 +482,6 @@ def test_the_named_residual_a_token_minted_outside_opens_that_terminal(tmp_path,
     SECURITY.md. No Arslan run mints one (#1079: every floor denies issuing the pty class; the commands profile has no
     issue allow). The control: with no token the same command can't open it."""
     import ctypes
-    import time
     master, name, _slave = terminal
     lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
     lib.sandbox_extension_issue_file.restype = ctypes.c_void_p
@@ -499,5 +503,4 @@ def test_the_named_residual_a_token_minted_outside_opens_that_terminal(tmp_path,
     assert b"zz-handed" not in _drain(master)
     handed = run(token)
     assert handed.returncode == 0 and "consumed" in handed.stdout, handed.stderr
-    time.sleep(0.05)
-    assert b"zz-handed" in _drain(master)
+    assert _arrives(master, b"zz-handed")

@@ -48,7 +48,7 @@ def test_explicit_save_parser_is_narrow_and_binds_content():
 
 async def test_headless_query_never_grants_explicit_save_authority(execution_db):
     instruction = "Remember: use concise reports"
-    ctx = await task_context.load("headless", user_message="", retrieval_query=instruction)
+    ctx = await task_context.load("headless", user_message=instruction)
     assert ctx.query == instruction
     assert ctx.explicit_save_digest is None and ctx.explicit_save_ref is None
     assert not ctx.allow_global_save

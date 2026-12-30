@@ -198,7 +198,7 @@ class _Worker:
                 # and `seal` takes its name once the browser is up and after every call.
                 with browser_proxy.launch_folder() as launch:
                     pidfile = launch / "browser.pid"
-                    # #1154 review P3-7: its settings created new in the launch folder, as the preview's
+                    # #1154 review P3-7: its settings created new in the launch folder
                     cfg = launch / "browser.json"
                     browser_proxy.write_launch_file(cfg, settings)
                     args = browser_proxy.recorded([*args, "--config", str(cfg)], pidfile)
@@ -351,6 +351,9 @@ async def run(action: str, arguments: dict, *, who: str | None = None, on: str |
     note = ""
     if reply and "### Error" in reply:
         note = reply[:1500] + "\n"
+    if len(note + snapshot) > TEXT_LIMIT:
+        from server.orchestrator import run_trace
+        run_trace.note_cut()
     return (note + snapshot)[:TEXT_LIMIT]
 
 

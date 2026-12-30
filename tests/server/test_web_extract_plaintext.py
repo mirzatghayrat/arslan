@@ -1,9 +1,11 @@
 """Raw README/code text must not be passed through an HTML article parser."""
+import asyncio
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
+import threading
 from unittest.mock import Mock
 
 import httpx
@@ -46,6 +48,17 @@ async def test_html_or_unspecified_content_keeps_article_extraction(monkeypatch,
     monkeypatch.setattr(net_pin.trafilatura, "extract", parser)
     assert await net_pin._fetch_text("https://example.com/README.md") == "Extracted article"
     parser.assert_called_once()
+
+
+async def test_the_rest_goes_on_while_a_page_is_read(monkeypatch):
+    """Some pages take seconds for each megabyte: chats, calls and cards must not wait for them."""
+    async def get(url, **kwargs):
+        return httpx.Response(200, html="<p>word</p>", request=httpx.Request("GET", url))
+    went_on = threading.Event()
+    monkeypatch.setattr(net_pin, "pinned_get", get)
+    monkeypatch.setattr(net_pin.trafilatura, "extract", lambda _text: "read" if went_on.wait(10) else "all stood still")
+    asyncio.get_running_loop().call_soon(went_on.set)
+    assert await net_pin._fetch_text("https://example.com/") == "read"
 
 
 @pytest.mark.skipif(os.environ.get("ARSLAN_STABLE_PLAINTEXT_EVIDENCE") != "1",

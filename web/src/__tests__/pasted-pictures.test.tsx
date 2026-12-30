@@ -1,6 +1,6 @@
 /** The pictures the user pasted show in their own message: a thumbnail for each picture line Arslan saved (its id comes
  *  only with the history row's `pasted`, never from the text), the name as before for one it did not save, and a click opens the
- *  picture in the reader. The text the server stores and the model reads is not touched here. Synthetic pictures. */
+ *  picture large, over the window. The text the server stores and the model reads is not touched here. Synthetic pictures. */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,9 +16,11 @@ import i18n from "../i18n";
 import { toUiMessages } from "../api/adapters";
 import OrchestratorChat from "../components/OrchestratorChat";
 import { pastedPictures } from "../components/PastedPictures";
+import { useLook } from "../components/look/look";
 import Reader from "../components/workbench/Reader";
 import { initialArslanState, useArslanStore } from "../stores/arslanStore";
 import { useWorkbench } from "../stores/workbenchStore";
+import { cpuMs } from "./helpers/cpu";
 
 const FILE = "20261201-101500-0a1b2c3d-shot.png";
 const ID = `conv1/${FILE}`;
@@ -58,13 +60,13 @@ describe("pictures the user pasted, in their message", () => {
     expect(screen.queryByText(/\[图片:shot\.png\]/)).toBeNull();
   });
 
-  it("opens the picture in the reader on a click", async () => {
+  it("opens the picture large on a click, not in the panel", async () => {
     bubble([row("[图片:shot.png]", [{ name: "shot.png", id: ID }])]);
     fireEvent.click(await screen.findByTestId("pasted-picture"));
-    expect(useWorkbench.getState().reader).toEqual({ kind: "pasted", id: ID, name: "shot.png" });
-    expect(useWorkbench.getState().open).toBe(true);
+    expect(useLook.getState()).toMatchObject({ list: [{ kind: "pasted", id: ID, name: "shot.png" }], at: 0 });
+    expect(useWorkbench.getState()).toMatchObject({ open: false, reader: null });
     cleanup();
-    render(<Reader source={{ kind: "pasted", id: ID, name: "shot.png" }} onBack={vi.fn()} />);
+    render(<Reader source={{ kind: "pasted", id: ID, name: "shot.png" }} />);
     await waitFor(() => expect(screen.getByTestId("reader")).toHaveAttribute("data-kind", "image"));
     expect(await screen.findByRole("img")).toHaveAttribute("src", "blob:pasted");
     expect(apiMock.pastedPicture).toHaveBeenLastCalledWith(ID);
@@ -112,10 +114,10 @@ describe("pictures the user pasted, in their message", () => {
     const line = "[图片:" + ", saved at / (image/a, ".repeat(20_000);
     const text = Array.from({ length: 5 }, () => line).join("\n") + "\n".repeat(50_000) + "x" + "\n".repeat(50_000);
     const pasted = Array.from({ length: 5 }, () => ({ name: "a", id: ID }));
-    const started = performance.now();
+    const started = cpuMs();
     expect(pastedPictures(text, pasted).pictures).toEqual([]);
     expect(pastedPictures(`[图片:a]\n${text}`, [...pasted, { name: "a", id: ID }]).pictures).toHaveLength(1);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(cpuMs() - started).toBeLessThan(500);
   });
 
   it("works out a bubble's pictures once per render", async () => {

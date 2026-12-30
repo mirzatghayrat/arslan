@@ -3,8 +3,9 @@
     HR-1's git note (git couldn't change a protected file, so the tree may be partly updated, and the conversation's
     next `git add` or `commit` asks first) is in the end note, as it is beside a foreground command's output; and
 (b) a change the user made to a repository's settings or hooks while it ran is not undone when it ends: it exits, it
-    was moved at its time limit and exits, it reaches its unattended time limit, the user or the model stops it, its
-    conversation is deleted, or Arslan quits. Main's per-command put-back (`terminal_exec._guarded`) would have undone it.
+    was handed back after the wait and exits, it reaches its unattended time limit, the user or the model stops it,
+    its conversation is deleted, or Arslan quits. Main's per-command put-back (`terminal_exec._guarded`) would have
+    undone it.
 
 These drive the real `terminal_exec.run` through `RunCommandExecutor`, as `test_background_tasks_1266.py` does."""
 from __future__ import annotations
@@ -16,11 +17,11 @@ import sys
 
 import pytest
 
-from server.services import background_tasks, command_sandbox
-from tests.server.test_background_tasks_1266 import CONV, _ended, _run, wired  # noqa: F401, F811 — a fixture
+from server.services import background_tasks, command_sandbox, terminal_exec
+from tests.server.test_background_tasks_1266 import CONV, HELD, _ended, _run, wired  # noqa: F401, F811 — a fixture
 
 HOOK = "#!/bin/sh\necho zz-user-hook\n"
-SLOW = "python3 -c \"import time\nprint('started', flush=True)\ntime.sleep({s})\""
+SLOW = "python3 -c \"import time\nprint('started', flush=True)\ntime.sleep(60)\""
 
 
 def _git(ws, *args, home):
@@ -56,11 +57,11 @@ async def test_the_users_git_changes_while_a_background_command_runs_stay_when_i
         monkeypatch.setattr(background_tasks, "UNATTENDED_LIFE_S", 4)
         monkeypatch.setattr(background_jobs, "inside_job", lambda: True)
     if ending == "moved_then_exits":
-        out = await _run({"command": SLOW.format(s=8), "timeout_s": 5})
-        assert out["moved"] is True
+        monkeypatch.setattr(terminal_exec, "WAIT_S", 2)
+        out = await _run({"command": f"echo started; {HELD}"})
+        assert out["handed_back"] is True
     else:
-        seconds = 3 if ending == "exits" else 60
-        out = await _run({"command": SLOW.format(s=seconds), "run_in_background": True})
+        out = await _run({"command": f"echo started; {HELD}" if ending == "exits" else SLOW, "run_in_background": True})
     task = background_tasks.get(out["background_task"])
     await asyncio.sleep(0.3)
     assert task.state in background_tasks.ACTIVE
@@ -73,7 +74,9 @@ async def test_the_users_git_changes_while_a_background_command_runs_stay_when_i
         await background_tasks.stop_conversation(CONV)
     elif ending == "app_quit":
         await background_tasks.stop_all()
-    task = await _ended(task.id, within=30)
+    elif ending != "time_limit":
+        (ws / "go").touch()
+    task = await _ended(task.id)
     assert task.state == {"exits": "exited", "moved_then_exits": "exited", "time_limit": "time_limit"}.get(
         ending, "stopped")
     # (b): nothing undone
@@ -124,14 +127,14 @@ async def test_a_git_refusal_in_a_background_command_is_told_in_its_end_note(
     command_sandbox.GIT_REFUSED_IN.discard(CONV)
     try:
         if how == "moved":
-            out = await _run({"command": "python3 -c 'import time; time.sleep(7)' && git checkout other && seq 1 20",
-                              "timeout_s": 5})
-            assert out["moved"] is True
+            monkeypatch.setattr(terminal_exec, "WAIT_S", 2)
+            out = await _run({"command": f"{HELD}; git checkout other && seq 1 20"})
+            assert out["handed_back"] is True
         else:
-            out = await _run({"command": "python3 -c 'import time; time.sleep(1)' && git checkout other && seq 1 20",
-                              "run_in_background": True})
+            out = await _run({"command": f"{HELD}; git checkout other && seq 1 20", "run_in_background": True})
         assert CONV not in command_sandbox.GIT_REFUSED_IN
-        task = await _ended(out["background_task"], within=60)
+        (ws / "go").touch()
+        task = await _ended(out["background_task"])
         assert (task.state, task.exit_code) == ("exited", 0)
         assert _git(ws, "rev-parse", "--abbrev-ref", "HEAD", home=home).strip() == "other"
         assert (ws / ".envrc").read_text() == "export A=1\n"                    # git was refused it
@@ -144,22 +147,25 @@ async def test_a_git_refusal_in_a_background_command_is_told_in_its_end_note(
         command_sandbox.GIT_REFUSED_IN.discard(CONV)
 
 
-@pytest.mark.parametrize("said", ["git", "git_config", "git_and_more", "held_output", "sandbox", "none"])
+@pytest.mark.parametrize("said", ["git", "git_config", "git_and_more", "held_output", "sandbox", "none",
+                                  "network_off", "network_off_ask"])
 async def test_only_the_git_note_of_a_background_result_reaches_its_end_note(wired, said):  # noqa: F811
     """Review 11: the end note carries HR-1's git note (fixed text) and nothing else of the result's note: #1252's
-    held-output note is written for a call that returns, and the sandbox's notes can name files or hosts unframed."""
-    from server.services import terminal_exec
+    held-output note is written for a call that returns, and the sandbox's notes can name files or hosts unframed.
+    v0.1.69: nor but the note that it ran with the network off, fixed text too."""
     git, offer = command_sandbox.git_note(), command_sandbox.git_note(git_config=True)
     note = {"git": git, "git_config": offer, "git_and_more": f"{git} {terminal_exec.HELD_OUTPUT_NOTE}",
             "held_output": terminal_exec.HELD_OUTPUT_NOTE,
             "sandbox": "The sandbox refused `zz-a-file-named-by-the-command`. Run it again with outside_sandbox.",
-            "none": None}[said]
+            "none": None, "network_off": terminal_exec.NETWORK_OFF_NOTE,
+            "network_off_ask": f"zz-a-file-named {terminal_exec.NETWORK_OFF_ASK_NOTE}"}[said]
     task = background_tasks.begin("true", conversation_id=CONV, cwd=wired["ws"], run_id=None, unattended=False,
                                   background=True)
     task.future = asyncio.get_running_loop().create_future()
     task.future.set_result({"exit_code": 0, "ok": True, "note": note})
     await background_tasks._ended(task)
-    expected = {"git": git, "git_config": offer, "git_and_more": git}.get(said)
+    expected = {"git": git, "git_config": offer, "git_and_more": git, "network_off": terminal_exec.NETWORK_OFF_NOTE,
+                "network_off_ask": terminal_exec.NETWORK_OFF_ASK_NOTE}.get(said)
     assert task.note == expected
     posted = wired["posted"][0][1]
     assert posted == background_tasks.ended_note(task)

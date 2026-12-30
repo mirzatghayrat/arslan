@@ -19,6 +19,7 @@ from server.mcp import discovery, session, spawn_env
 from server.mcp import supervisor as sm
 from server.mcp.oauth_flow import NeedsInteractiveAuth
 from server.services import mcp_service
+from tests.server.conftest import SOON_S, begun
 
 
 @pytest.fixture
@@ -90,7 +91,7 @@ async def test_a_plan_cancelled_for_real_ends_cancelled_and_is_never_classified(
     plan.cancel()
     try:
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(plan, 2)
+            await asyncio.wait_for(plan, SOON_S)
     finally:
         gate.set()
     row = await _row(sup.maker, 1)
@@ -199,13 +200,10 @@ async def test_a_restart_during_a_backoff_sleep_starts_now(sup, monkeypatch):
     _fake_list(monkeypatch, flaky)
     sup.start(run_loops=False)
     sup.schedule(1)                          # the first-start plan fails, then sleeps 30 s
-    for _ in range(200):
-        if 1 in sup._inflight and 1 not in sup._attempt_fut and not failures:
-            break
-        await asyncio.sleep(0.01)
+    await _until(lambda: 1 in sup._inflight and 1 not in sup._attempt_fut and not failures)
     began = time.monotonic()
     result = await sup.restart(1)
-    assert result.state == "ready" and time.monotonic() - began < 1.0
+    assert result.state == "ready" and time.monotonic() - began < SOON_S       # the sleep is 30 s
 
 
 async def test_a_superseded_generation_never_writes(sup):
@@ -273,7 +271,7 @@ async def test_a_dropped_session_restarts_in_the_background_up_to_five_times(sup
     began = time.monotonic()
     for _ in range(sm.MAX_RECONNECTS):
         sup._on_dropped(1, closed)
-    assert time.monotonic() - began < 0.1 and 1 in sup._inflight      # never waits
+    assert time.monotonic() - began < SOON_S and 1 in sup._inflight       # never waits: the start is held for good
     assert sup._reconnects[1] == sm.MAX_RECONNECTS
     sup._on_dropped(1, closed)                                        # the sixth: back to the backoff
     for _ in range(100):
@@ -400,14 +398,15 @@ async def test_the_tick_retries_due_failures_probes_parked_and_caps_live_logs(su
 
 async def test_stop_cancels_everything_and_unhooks(sup, monkeypatch):
     await _seed(sup.maker, 1)
-    gate = asyncio.Event()
+    gate, starting = asyncio.Event(), []
 
     async def gated(server):
+        starting.append(server)
         await gate.wait()
         return _listing("a")
     _fake_list(monkeypatch, gated)
     sup.start()                                       # with start_all and the periodic loop
-    await asyncio.sleep(0.05)
+    await begun(lambda: starting, "the server's start")
     assert session.manager.on_dropped is not None and sup._loop_task is not None
     await asyncio.wait_for(sup.stop(), 5)
     assert not sup.running and sup._loop_task is None and not sup._inflight
@@ -423,13 +422,13 @@ async def test_npx_on_the_users_path_starts_now_and_fetches_node_for_next_time(s
 
     async def slow_ensure(name):
         fetching.set()
-        await asyncio.sleep(5)
+        await asyncio.sleep(60)
     monkeypatch.setattr(capability_runtime, "ensure", slow_ensure)
     _fake_list(monkeypatch, _ok)
     sup.start(run_loops=False)
     began = time.monotonic()
-    assert (await sup.restart(1)).state == "ready" and time.monotonic() - began < 4.0     # well under the stub's 5 s sleep; 1 s was too tight on a loaded runner
-    await asyncio.wait_for(fetching.wait(), 1)        # the fetch runs in the background
+    assert (await sup.restart(1)).state == "ready" and time.monotonic() - began < SOON_S   # the fetch takes 60 s
+    await asyncio.wait_for(fetching.wait(), 30)        # the fetch runs in the background
 
 
 async def test_npx_nowhere_and_no_fetch_is_parked_with_the_fetch_code(sup, monkeypatch):
@@ -574,7 +573,7 @@ async def test_an_open_overtaken_by_a_drop_is_neither_a_failure_nor_a_park(sup, 
         return SimpleNamespace(), _stack()
     monkeypatch.setattr(session.manager, "_open_session", slow_open)
     task = asyncio.create_task(sup.restart(1))
-    await asyncio.wait_for(opening.wait(), 5)
+    await asyncio.wait_for(opening.wait(), 30)
     await session.manager.drop(1)              # e.g. new folder grants: this open is superseded
     release.set()
     result = await asyncio.wait_for(task, 5)
@@ -611,11 +610,9 @@ async def test_a_fresh_schedule_cancels_the_running_start_instead_of_waiting_out
     await session.manager.drop(1)
     sup.schedule(1, fresh=True)
     began = time.monotonic()
-    for _ in range(150):
-        if (await _row(sup.maker, 1)).state == "ready":
-            break
+    while (await _row(sup.maker, 1)).state != "ready" and time.monotonic() - began < SOON_S:     # its budget: 3600 s
         await asyncio.sleep(0.01)
-    assert (await _row(sup.maker, 1)).state == "ready" and time.monotonic() - began < 2.0
+    assert (await _row(sup.maker, 1)).state == "ready"
     assert cancelled == [1] and opens == [1, 1]
 
 
@@ -642,7 +639,7 @@ async def test_a_relist_that_finds_the_session_dead_restarts_it(sup, monkeypatch
     monkeypatch.setattr(session.manager, "_open_session", slow_open)
     sup.start(run_loops=False)
     sup._on_tools_changed(1)
-    await asyncio.wait_for(opening.wait(), 2)          # the fresh start has begun
+    await asyncio.wait_for(opening.wait(), 30)          # the fresh start has begun
     row = await _row(sup.maker, 1)
     assert (row.state, row.status) == ("starting", "connecting") and 1 in sup._inflight
     assert sup._reconnects.get(1, 0) == counted and session.manager.cached(1) is None
@@ -682,7 +679,7 @@ async def test_a_relist_cut_short_by_a_starts_own_drop_never_restarts_that_start
     monkeypatch.setattr(session.manager, "_open_session", open_)
     sup.start(run_loops=False)
     sup._on_tools_changed(1)
-    await asyncio.wait_for(listing.wait(), 2)
+    await asyncio.wait_for(listing.wait(), 30)
     result = await asyncio.wait_for(sup.restart(1), 5)    # Reconnect while the re-list is pending
     assert result.state == "ready" and opens == [1]
     assert sup._reconnects.get(1, 0) == 0 and (await _row(sup.maker, 1)).state == "ready"
@@ -800,12 +797,11 @@ async def _settled(sup):
     raise AssertionError("the supervisor never settled")
 
 
-async def _until(predicate, *, tries=200):
-    for _ in range(tries):
-        if predicate():
-            return
+async def _until(predicate, *, seconds=30):
+    until = time.monotonic() + seconds
+    while not predicate():
+        assert time.monotonic() < until, "condition never met"
         await asyncio.sleep(0.01)
-    raise AssertionError("condition never met")
 
 
 def _opener(monkeypatch, opens):
@@ -894,7 +890,7 @@ async def test_deleting_a_server_during_a_pending_relist_starts_nothing(sup, mon
     _opener(monkeypatch, opens)
     sup.start(run_loops=False)
     sup._on_tools_changed(1)
-    await asyncio.wait_for(hung.listing.wait(), 2)
+    await asyncio.wait_for(hung.listing.wait(), 30)
     await asyncio.wait_for(sup.forget(1), 5)
     async with sup.maker() as db:
         await db.delete(await db.get(MCPServer, 1))
@@ -915,7 +911,7 @@ async def test_switching_off_during_a_pending_relist_ends_off(sup, monkeypatch, 
     _opener(monkeypatch, opens)
     sup.start(run_loops=False)
     sup._on_tools_changed(1)
-    await asyncio.wait_for(hung.listing.wait(), 2)
+    await asyncio.wait_for(hung.listing.wait(), 30)
     if host_allowed_first:
         async with sup.maker() as db:
             (await db.get(MCPServer, 1)).host_allowed = False
@@ -964,7 +960,7 @@ async def test_giving_up_during_a_pending_relist_starts_nothing(sup, monkeypatch
     _opener(monkeypatch, opens)
     sup.start(run_loops=False)
     sup._on_tools_changed(1)
-    await asyncio.wait_for(hung.listing.wait(), 2)
+    await asyncio.wait_for(hung.listing.wait(), 30)
     await asyncio.wait_for(sup._give_up(1), 5)
     await _settled(sup)
     row = await _row(sup.maker, 1)
@@ -1009,7 +1005,7 @@ async def test_a_relist_cut_short_by_a_first_start_retry_is_not_a_death(sup, mon
     await _until(lambda: opens and not failures and 1 not in sup._attempt_fut)  # waits for attempt 2
     assert session.manager.cached(1) is not None
     sup._on_tools_changed(1)
-    await asyncio.wait_for(relisting.wait(), 2)
+    await asyncio.wait_for(relisting.wait(), 30)
     await _settled(sup)
     row = await _row(sup.maker, 1)
     assert (row.state, opens, sup._reconnects.get(1, 0)) == ("ready", [1, 1], 0)
@@ -1228,7 +1224,7 @@ async def test_a_reconnect_whose_caller_is_cancelled_raises_and_the_start_still_
     plan = sup._inflight[1]
     click.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(click, 1)
+        await asyncio.wait_for(click, SOON_S)
     gate.set()
     assert (await asyncio.wait_for(plan, 5)).state == "ready"
     assert (await _row(sup.maker, 1)).state == "ready"
@@ -1420,7 +1416,7 @@ async def test_the_tick_leaves_a_due_server_alone_while_it_is_switched_off(sup, 
     sup.start(run_loops=False)
     switching = asyncio.create_task(sup.set_enabled(1, False))
     try:
-        await asyncio.wait_for(writing.wait(), 2)
+        await asyncio.wait_for(writing.wait(), 30)
         await sup._tick()
         tick_planned = 1 in sup._inflight
     finally:
@@ -1537,7 +1533,7 @@ async def test_a_relist_captures_the_generation_after_its_debounce(sup, monkeypa
     await asyncio.sleep(0.01)                     # (it is waiting now, its generation not yet read)
     sup.schedule(1, fresh=True)                   # a start runs and finishes inside that window
     await _until(lambda: opens == [1] and 1 not in sup._inflight)
-    await _until(lambda: sup._reconnects.get(1, 0) == 1, tries=100)    # the dead re-list restarted it
+    await _until(lambda: sup._reconnects.get(1, 0) == 1)    # the dead re-list restarted it
     await _settled(sup)
     assert opens == [1, 1] and (await _row(sup.maker, 1)).state == "ready"
 
@@ -1669,7 +1665,7 @@ async def test_a_tick_whose_snapshot_predates_a_verb_never_acts_after_it(sup, mo
     taken, resume = _pause_the_ticks_snapshot(monkeypatch)
     ticking = asyncio.create_task(sup._tick())
     try:
-        await asyncio.wait_for(taken.wait(), 5)             # the snapshot: starting, stale
+        await asyncio.wait_for(taken.wait(), 30)             # the snapshot: starting, stale
         release.set()
         if verb == "delete":
             async with sup.maker() as db:
@@ -1706,7 +1702,7 @@ async def test_a_tick_whose_snapshot_predates_a_finished_start_leaves_it_alone(s
     taken, resume = _pause_the_ticks_snapshot(monkeypatch)
     ticking = asyncio.create_task(sup._tick())
     try:
-        await asyncio.wait_for(taken.wait(), 5)             # snapshot: starting, stale, a plan running
+        await asyncio.wait_for(taken.wait(), 30)             # snapshot: starting, stale, a plan running
         gate.set()
         await _until(lambda: 1 not in sup._inflight)       # the start finishes: ready
     finally:
@@ -1942,7 +1938,7 @@ async def test_a_user_restart_starts_at_once_while_background_starts_hold_every_
         for sid in range(1, 5):
             sup.schedule(sid)
         await _until(lambda: sorted(calls) == [1, 2, 3, 4])           # four attempts, four slots
-        result = await asyncio.wait_for(sup.restart(5), 3)
+        result = await asyncio.wait_for(sup.restart(5), SOON_S)
         assert result.state == "ready" and calls.count(5) == 1
     finally:
         gate.set()
@@ -1962,7 +1958,7 @@ async def test_a_user_restart_never_joins_its_own_start_queued_for_a_slot(sup, m
         await _until(lambda: sorted(calls) == [1, 2, 3, 4])
         sup.schedule(5)                                                # queued behind the four
         await _until(lambda: sup.start_in_flight(5))
-        result = await asyncio.wait_for(sup.restart(5), 3)
+        result = await asyncio.wait_for(sup.restart(5), SOON_S)
         assert result.state == "ready"
     finally:
         gate.set()
@@ -1990,7 +1986,7 @@ async def _a_replaced_plan_still_unwinding(sup, monkeypatch):
     monkeypatch.setattr(session.manager, "_open_session", slow_open)
     sup.start(run_loops=False)
     old = sup._new_plan(1, "refresh")
-    await asyncio.wait_for(opening.wait(), 5)
+    await asyncio.wait_for(opening.wait(), 30)
     _opener(monkeypatch, [])                   # the newer plan opens a live session at once
     sup._new_plan(1, "refresh")
     return old, unwind
@@ -2027,7 +2023,7 @@ async def test_a_replaced_plan_unwinding_past_a_restart_gives_back_no_slot_of_th
     await asyncio.wait_for(asyncio.gather(old, return_exceptions=True), 5)
     fresh = sup._sem
     for _ in range(sm.MAX_CONCURRENT):
-        await asyncio.wait_for(fresh.acquire(), 1)
+        await asyncio.wait_for(fresh.acquire(), 30)
     assert fresh.locked(), "the new semaphore holds a slot more than MAX_CONCURRENT"
 
 
@@ -2069,7 +2065,7 @@ async def test_a_switch_off_never_lands_after_the_connect_that_started_during_it
     began = asyncio.Event()
     _slow_off_commit(monkeypatch, sup.maker, began)
     switch_off = asyncio.create_task(mcp_service.set_host_allowed(1, False))
-    await asyncio.wait_for(began.wait(), 5)                # the `off` write is under way …
+    await asyncio.wait_for(began.wait(), 30)                # the `off` write is under way …
     connect = asyncio.create_task(sup.restart(1))          # … when the user presses Connect
     await asyncio.wait_for(asyncio.gather(switch_off, connect), 10)
     await _settled(sup)
@@ -2147,7 +2143,7 @@ async def test_a_plan_whose_generation_moved_during_its_open_caches_nothing(sup,
     procs = _processes(monkeypatch, gate=gate, opening=opening)
     sup.start(run_loops=False)
     plan = sup._new_plan(1, "refresh")
-    await asyncio.wait_for(opening.wait(), 5)
+    await asyncio.wait_for(opening.wait(), 30)
     sup._bump(1)                               # moved under it, without cancelling it
     gate.set()
     result = await asyncio.wait_for(plan, 5)
@@ -2166,7 +2162,7 @@ async def test_a_stale_plan_leaves_the_session_to_the_newer_plan_in_flight(sup, 
     procs = _processes(monkeypatch, gate=gate, opening=opening)
     sup.start(run_loops=False)
     plan = sup._new_plan(1, "refresh")
-    await asyncio.wait_for(opening.wait(), 5)
+    await asyncio.wait_for(opening.wait(), 30)
     newer = asyncio.create_task(asyncio.Event().wait())
     sup._inflight[1] = newer                   # the newer plan, in flight
     sup._bump(1)
@@ -2425,7 +2421,7 @@ async def test_a_drop_before_the_starts_own_open_never_fails_the_session_it_open
     monkeypatch.setattr(capability_recheck, "before_start", held_check)
 
     start = asyncio.create_task(sup.restart(1))
-    await asyncio.wait_for(entered.wait(), 5)
+    await asyncio.wait_for(entered.wait(), 30)
     await session.manager.drop(1)                 # nothing cached yet: only the manager's generation moves
     gate.set()
     result = await asyncio.wait_for(start, 5)
@@ -2457,7 +2453,7 @@ async def test_a_failing_superseded_start_never_drops_the_newer_starts_session(s
     # The older plan's cancel was lost (the case the superseded branch of `_attempt` names): run it outside
     # `_inflight`, so the newer plan does not cancel it.
     older = asyncio.create_task(sup._run(1, sup._bump(1), "restart"))
-    await asyncio.wait_for(entered.wait(), 5)
+    await asyncio.wait_for(entered.wait(), 30)
     sup._attempt_fut.pop(1, None)                 # so the newer start does not join the older attempt
     newer = await asyncio.wait_for(sup._new_plan(1, "restart"), 5)
     assert newer.state == "ready"

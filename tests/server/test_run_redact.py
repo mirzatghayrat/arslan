@@ -44,7 +44,8 @@ async def test_redact_run_clears_sensitive_keeps_stats(memdb):
         assert r.status == "scored" and r.total_ms == 1234             # stats kept
         step = (await db.execute(select(RunStep).where(RunStep.run_id == rid))).scalars().first()
         assert "args_full" not in step.detail and "result_raw" not in step.detail  # bulky cleared
-        assert step.detail["args_summary"] == "q" and step.detail["summary"] == "5 results"  # summaries kept
+        assert "args_summary" not in step.detail and "summary" not in step.detail    # the button's rule: no text stays
+        assert step.ref == {"tool": "web_search", "ok": True}
 
     await run_redact.redact_run(rid)  # idempotent — must not raise
 

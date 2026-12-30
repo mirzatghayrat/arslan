@@ -1,0 +1,772 @@
+{
+ "en-3": {
+  "type": "propose_action",
+  "call_id": "k",
+  "kind": "trash",
+  "target": "Move 3 items (3.4 GB) to the Trash?",
+  "detail": "",
+  "items": [
+   {
+    "size": "2.3 GB now",
+    "date": "2026-05-28",
+    "path": "~/Library/Caches/com.example.browser",
+    "changing": true
+   },
+   {
+    "size": "912.4 MB",
+    "date": "2026-05-29",
+    "path": "~/Downloads/Installer 4.2.dmg"
+   },
+   {
+    "size": "178.2 MB",
+    "date": "2026-05-30",
+    "path": "~/Documents/Old exports"
+   }
+  ],
+  "title": "Move 3 items (3.4 GB) to the Trash?",
+  "options": [
+   "once"
+  ],
+  "always_label": "",
+  "perm_kind": "trash",
+  "dedupe": "k",
+  "expires_at": 1800001800,
+  "why": "They are old and you asked for space.",
+  "phone": {
+   "said": "They are old and you asked for space."
+  }
+ },
+ "en-60": {
+  "type": "propose_action",
+  "call_id": "k",
+  "kind": "trash",
+  "target": "Move 60 items (3.6 GB) to the Trash?",
+  "detail": "",
+  "items": [
+   {
+    "size": "2.3 GB now",
+    "date": "2026-05-28",
+    "path": "~/Library/Caches/com.example.browser",
+    "changing": true
+   },
+   {
+    "size": "912.4 MB",
+    "date": "2026-05-29",
+    "path": "~/Downloads/Installer 4.2.dmg"
+   },
+   {
+    "size": "178.2 MB",
+    "date": "2026-05-30",
+    "path": "~/Documents/Old exports"
+   },
+   {
+    "size": "1.0 MB",
+    "date": "2026-05-31",
+    "path": "~/Downloads/Scans/2025/scan 000.pdf"
+   },
+   {
+    "size": "1.1 MB",
+    "date": "2026-06-01",
+    "path": "~/Downloads/Scans/2025/scan 001.pdf"
+   },
+   {
+    "size": "1.1 MB",
+    "date": "2026-06-02",
+    "path": "~/Downloads/Scans/2025/scan 002.pdf"
+   },
+   {
+    "size": "1.2 MB",
+    "date": "2026-06-03",
+    "path": "~/Downloads/Scans/2025/scan 003.pdf"
+   },
+   {
+    "size": "1.3 MB",
+    "date": "2026-06-04",
+    "path": "~/Downloads/Scans/2025/scan 004.pdf"
+   },
+   {
+    "size": "1.4 MB",
+    "date": "2026-06-05",
+    "path": "~/Downloads/Scans/2025/scan 005.pdf"
+   },
+   {
+    "size": "1.4 MB",
+    "date": "2026-06-06",
+    "path": "~/Downloads/Scans/2025/scan 006.pdf"
+   },
+   {
+    "size": "1.5 MB",
+    "date": "2026-06-07",
+    "path": "~/Downloads/Scans/2025/scan 007.pdf"
+   },
+   {
+    "size": "1.6 MB",
+    "date": "2026-06-08",
+    "path": "~/Downloads/Scans/2025/scan 008.pdf"
+   },
+   {
+    "size": "1.6 MB",
+    "date": "2026-06-09",
+    "path": "~/Downloads/Scans/2025/scan 009.pdf"
+   },
+   {
+    "size": "1.7 MB",
+    "date": "2026-06-10",
+    "path": "~/Downloads/Scans/2025/scan 010.pdf"
+   },
+   {
+    "size": "1.8 MB",
+    "date": "2026-06-11",
+    "path": "~/Downloads/Scans/2025/scan 011.pdf"
+   },
+   {
+    "size": "1.8 MB",
+    "date": "2026-06-12",
+    "path": "~/Downloads/Scans/2025/scan 012.pdf"
+   },
+   {
+    "size": "1.9 MB",
+    "date": "2026-06-13",
+    "path": "~/Downloads/Scans/2025/scan 013.pdf"
+   },
+   {
+    "size": "2.0 MB",
+    "date": "2026-06-14",
+    "path": "~/Downloads/Scans/2025/scan 014.pdf"
+   },
+   {
+    "size": "2.0 MB",
+    "date": "2026-06-15",
+    "path": "~/Downloads/Scans/2025/scan 015.pdf"
+   },
+   {
+    "size": "2.1 MB",
+    "date": "2026-06-16",
+    "path": "~/Downloads/Scans/2025/scan 016.pdf"
+   },
+   {
+    "size": "2.2 MB",
+    "date": "2026-06-17",
+    "path": "~/Downloads/Scans/2025/scan 017.pdf"
+   },
+   {
+    "size": "2.3 MB",
+    "date": "2026-06-18",
+    "path": "~/Downloads/Scans/2025/scan 018.pdf"
+   },
+   {
+    "size": "2.3 MB",
+    "date": "2026-06-19",
+    "path": "~/Downloads/Scans/2025/scan 019.pdf"
+   },
+   {
+    "size": "2.4 MB",
+    "date": "2026-06-20",
+    "path": "~/Downloads/Scans/2025/scan 020.pdf"
+   },
+   {
+    "size": "2.5 MB",
+    "date": "2026-06-21",
+    "path": "~/Downloads/Scans/2025/scan 021.pdf"
+   },
+   {
+    "size": "2.5 MB",
+    "date": "2026-06-22",
+    "path": "~/Downloads/Scans/2025/scan 022.pdf"
+   },
+   {
+    "size": "2.6 MB",
+    "date": "2026-06-23",
+    "path": "~/Downloads/Scans/2025/scan 023.pdf"
+   },
+   {
+    "size": "2.7 MB",
+    "date": "2026-06-24",
+    "path": "~/Downloads/Scans/2025/scan 024.pdf"
+   },
+   {
+    "size": "2.8 MB",
+    "date": "2026-06-25",
+    "path": "~/Downloads/Scans/2025/scan 025.pdf"
+   },
+   {
+    "size": "2.8 MB",
+    "date": "2026-06-26",
+    "path": "~/Downloads/Scans/2025/scan 026.pdf"
+   },
+   {
+    "size": "2.9 MB",
+    "date": "2026-06-27",
+    "path": "~/Downloads/Scans/2025/scan 027.pdf"
+   },
+   {
+    "size": "3.0 MB",
+    "date": "2026-06-28",
+    "path": "~/Downloads/Scans/2025/scan 028.pdf"
+   },
+   {
+    "size": "3.0 MB",
+    "date": "2026-06-29",
+    "path": "~/Downloads/Scans/2025/scan 029.pdf"
+   },
+   {
+    "size": "3.1 MB",
+    "date": "2026-06-30",
+    "path": "~/Downloads/Scans/2025/scan 030.pdf"
+   },
+   {
+    "size": "3.2 MB",
+    "date": "2026-07-01",
+    "path": "~/Downloads/Scans/2025/scan 031.pdf"
+   },
+   {
+    "size": "3.2 MB",
+    "date": "2026-07-02",
+    "path": "~/Downloads/Scans/2025/scan 032.pdf"
+   },
+   {
+    "size": "3.3 MB",
+    "date": "2026-07-03",
+    "path": "~/Downloads/Scans/2025/scan 033.pdf"
+   },
+   {
+    "size": "3.4 MB",
+    "date": "2026-07-04",
+    "path": "~/Downloads/Scans/2025/scan 034.pdf"
+   },
+   {
+    "size": "3.5 MB",
+    "date": "2026-07-05",
+    "path": "~/Downloads/Scans/2025/scan 035.pdf"
+   },
+   {
+    "size": "3.5 MB",
+    "date": "2026-07-06",
+    "path": "~/Downloads/Scans/2025/scan 036.pdf"
+   },
+   {
+    "size": "3.6 MB",
+    "date": "2026-07-07",
+    "path": "~/Downloads/Scans/2025/scan 037.pdf"
+   },
+   {
+    "size": "3.7 MB",
+    "date": "2026-07-08",
+    "path": "~/Downloads/Scans/2025/scan 038.pdf"
+   },
+   {
+    "size": "3.7 MB",
+    "date": "2026-07-09",
+    "path": "~/Downloads/Scans/2025/scan 039.pdf"
+   },
+   {
+    "size": "3.8 MB",
+    "date": "2026-07-10",
+    "path": "~/Downloads/Scans/2025/scan 040.pdf"
+   },
+   {
+    "size": "3.9 MB",
+    "date": "2026-07-11",
+    "path": "~/Downloads/Scans/2025/scan 041.pdf"
+   },
+   {
+    "size": "3.9 MB",
+    "date": "2026-07-12",
+    "path": "~/Downloads/Scans/2025/scan 042.pdf"
+   },
+   {
+    "size": "4.0 MB",
+    "date": "2026-07-13",
+    "path": "~/Downloads/Scans/2025/scan 043.pdf"
+   },
+   {
+    "size": "4.1 MB",
+    "date": "2026-07-14",
+    "path": "~/Downloads/Scans/2025/scan 044.pdf"
+   },
+   {
+    "size": "4.2 MB",
+    "date": "2026-07-15",
+    "path": "~/Downloads/Scans/2025/scan 045.pdf"
+   },
+   {
+    "size": "4.2 MB",
+    "date": "2026-07-16",
+    "path": "~/Downloads/Scans/2025/scan 046.pdf"
+   },
+   {
+    "size": "4.3 MB",
+    "date": "2026-07-17",
+    "path": "~/Downloads/Scans/2025/scan 047.pdf"
+   },
+   {
+    "size": "4.4 MB",
+    "date": "2026-07-18",
+    "path": "~/Downloads/Scans/2025/scan 048.pdf"
+   },
+   {
+    "size": "4.4 MB",
+    "date": "2026-07-19",
+    "path": "~/Downloads/Scans/2025/scan 049.pdf"
+   },
+   {
+    "size": "4.5 MB",
+    "date": "2026-07-20",
+    "path": "~/Downloads/Scans/2025/scan 050.pdf"
+   },
+   {
+    "size": "4.6 MB",
+    "date": "2026-07-21",
+    "path": "~/Downloads/Scans/2025/scan 051.pdf"
+   },
+   {
+    "size": "4.6 MB",
+    "date": "2026-07-22",
+    "path": "~/Downloads/Scans/2025/scan 052.pdf"
+   },
+   {
+    "size": "4.7 MB",
+    "date": "2026-07-23",
+    "path": "~/Downloads/Scans/2025/scan 053.pdf"
+   },
+   {
+    "size": "4.8 MB",
+    "date": "2026-07-24",
+    "path": "~/Downloads/Scans/2025/scan 054.pdf"
+   },
+   {
+    "size": "4.8 MB",
+    "date": "2026-07-25",
+    "path": "~/Downloads/Scans/2025/scan 055.pdf"
+   },
+   {
+    "size": "4.9 MB",
+    "date": "2026-07-26",
+    "path": "~/Downloads/Scans/2025/scan 056.pdf"
+   }
+  ],
+  "title": "Move 60 items (3.6 GB) to the Trash?",
+  "options": [
+   "once"
+  ],
+  "always_label": "",
+  "perm_kind": "trash",
+  "dedupe": "k",
+  "expires_at": 1800001800,
+  "why": "They are old and you asked for space.",
+  "phone": {
+   "said": "They are old and you asked for space."
+  }
+ },
+ "en-git": {
+  "type": "propose_action",
+  "call_id": "k",
+  "kind": "trash",
+  "target": "May hold settings that other programs run. Move 1 item (4.2 MB) to the Trash?",
+  "detail": "",
+  "items": [
+   {
+    "size": "4.2 MB",
+    "date": "2026-05-28",
+    "path": "~/project/.git"
+   }
+  ],
+  "title": "May hold settings that other programs run. Move 1 item (4.2 MB) to the Trash?",
+  "options": [
+   "once"
+  ],
+  "always_label": "",
+  "perm_kind": "trash",
+  "dedupe": "k",
+  "expires_at": 1800001800,
+  "why": "They are old and you asked for space.",
+  "phone": {
+   "said": "They are old and you asked for space."
+  }
+ },
+ "zh-3": {
+  "type": "propose_action",
+  "call_id": "k",
+  "kind": "trash",
+  "target": "把 3 项（3.4 GB）移到废纸篓？",
+  "detail": "",
+  "items": [
+   {
+    "size": "现在 2.3 GB",
+    "date": "2026-05-28",
+    "path": "~/Library/Caches/com.example.browser",
+    "changing": true
+   },
+   {
+    "size": "912.4 MB",
+    "date": "2026-05-29",
+    "path": "~/Downloads/Installer 4.2.dmg"
+   },
+   {
+    "size": "178.2 MB",
+    "date": "2026-05-30",
+    "path": "~/Documents/Old exports"
+   }
+  ],
+  "title": "把 3 项（3.4 GB）移到废纸篓？",
+  "options": [
+   "once"
+  ],
+  "always_label": "",
+  "perm_kind": "trash",
+  "dedupe": "k",
+  "expires_at": 1800001800,
+  "why": "都是旧的，你说要腾点空间。",
+  "phone": {
+   "said": "都是旧的，你说要腾点空间。"
+  }
+ },
+ "zh-60": {
+  "type": "propose_action",
+  "call_id": "k",
+  "kind": "trash",
+  "target": "把 60 项（3.6 GB）移到废纸篓？",
+  "detail": "",
+  "items": [
+   {
+    "size": "现在 2.3 GB",
+    "date": "2026-05-28",
+    "path": "~/Library/Caches/com.example.browser",
+    "changing": true
+   },
+   {
+    "size": "912.4 MB",
+    "date": "2026-05-29",
+    "path": "~/Downloads/Installer 4.2.dmg"
+   },
+   {
+    "size": "178.2 MB",
+    "date": "2026-05-30",
+    "path": "~/Documents/Old exports"
+   },
+   {
+    "size": "1.0 MB",
+    "date": "2026-05-31",
+    "path": "~/Downloads/Scans/2025/scan 000.pdf"
+   },
+   {
+    "size": "1.1 MB",
+    "date": "2026-06-01",
+    "path": "~/Downloads/Scans/2025/scan 001.pdf"
+   },
+   {
+    "size": "1.1 MB",
+    "date": "2026-06-02",
+    "path": "~/Downloads/Scans/2025/scan 002.pdf"
+   },
+   {
+    "size": "1.2 MB",
+    "date": "2026-06-03",
+    "path": "~/Downloads/Scans/2025/scan 003.pdf"
+   },
+   {
+    "size": "1.3 MB",
+    "date": "2026-06-04",
+    "path": "~/Downloads/Scans/2025/scan 004.pdf"
+   },
+   {
+    "size": "1.4 MB",
+    "date": "2026-06-05",
+    "path": "~/Downloads/Scans/2025/scan 005.pdf"
+   },
+   {
+    "size": "1.4 MB",
+    "date": "2026-06-06",
+    "path": "~/Downloads/Scans/2025/scan 006.pdf"
+   },
+   {
+    "size": "1.5 MB",
+    "date": "2026-06-07",
+    "path": "~/Downloads/Scans/2025/scan 007.pdf"
+   },
+   {
+    "size": "1.6 MB",
+    "date": "2026-06-08",
+    "path": "~/Downloads/Scans/2025/scan 008.pdf"
+   },
+   {
+    "size": "1.6 MB",
+    "date": "2026-06-09",
+    "path": "~/Downloads/Scans/2025/scan 009.pdf"
+   },
+   {
+    "size": "1.7 MB",
+    "date": "2026-06-10",
+    "path": "~/Downloads/Scans/2025/scan 010.pdf"
+   },
+   {
+    "size": "1.8 MB",
+    "date": "2026-06-11",
+    "path": "~/Downloads/Scans/2025/scan 011.pdf"
+   },
+   {
+    "size": "1.8 MB",
+    "date": "2026-06-12",
+    "path": "~/Downloads/Scans/2025/scan 012.pdf"
+   },
+   {
+    "size": "1.9 MB",
+    "date": "2026-06-13",
+    "path": "~/Downloads/Scans/2025/scan 013.pdf"
+   },
+   {
+    "size": "2.0 MB",
+    "date": "2026-06-14",
+    "path": "~/Downloads/Scans/2025/scan 014.pdf"
+   },
+   {
+    "size": "2.0 MB",
+    "date": "2026-06-15",
+    "path": "~/Downloads/Scans/2025/scan 015.pdf"
+   },
+   {
+    "size": "2.1 MB",
+    "date": "2026-06-16",
+    "path": "~/Downloads/Scans/2025/scan 016.pdf"
+   },
+   {
+    "size": "2.2 MB",
+    "date": "2026-06-17",
+    "path": "~/Downloads/Scans/2025/scan 017.pdf"
+   },
+   {
+    "size": "2.3 MB",
+    "date": "2026-06-18",
+    "path": "~/Downloads/Scans/2025/scan 018.pdf"
+   },
+   {
+    "size": "2.3 MB",
+    "date": "2026-06-19",
+    "path": "~/Downloads/Scans/2025/scan 019.pdf"
+   },
+   {
+    "size": "2.4 MB",
+    "date": "2026-06-20",
+    "path": "~/Downloads/Scans/2025/scan 020.pdf"
+   },
+   {
+    "size": "2.5 MB",
+    "date": "2026-06-21",
+    "path": "~/Downloads/Scans/2025/scan 021.pdf"
+   },
+   {
+    "size": "2.5 MB",
+    "date": "2026-06-22",
+    "path": "~/Downloads/Scans/2025/scan 022.pdf"
+   },
+   {
+    "size": "2.6 MB",
+    "date": "2026-06-23",
+    "path": "~/Downloads/Scans/2025/scan 023.pdf"
+   },
+   {
+    "size": "2.7 MB",
+    "date": "2026-06-24",
+    "path": "~/Downloads/Scans/2025/scan 024.pdf"
+   },
+   {
+    "size": "2.8 MB",
+    "date": "2026-06-25",
+    "path": "~/Downloads/Scans/2025/scan 025.pdf"
+   },
+   {
+    "size": "2.8 MB",
+    "date": "2026-06-26",
+    "path": "~/Downloads/Scans/2025/scan 026.pdf"
+   },
+   {
+    "size": "2.9 MB",
+    "date": "2026-06-27",
+    "path": "~/Downloads/Scans/2025/scan 027.pdf"
+   },
+   {
+    "size": "3.0 MB",
+    "date": "2026-06-28",
+    "path": "~/Downloads/Scans/2025/scan 028.pdf"
+   },
+   {
+    "size": "3.0 MB",
+    "date": "2026-06-29",
+    "path": "~/Downloads/Scans/2025/scan 029.pdf"
+   },
+   {
+    "size": "3.1 MB",
+    "date": "2026-06-30",
+    "path": "~/Downloads/Scans/2025/scan 030.pdf"
+   },
+   {
+    "size": "3.2 MB",
+    "date": "2026-07-01",
+    "path": "~/Downloads/Scans/2025/scan 031.pdf"
+   },
+   {
+    "size": "3.2 MB",
+    "date": "2026-07-02",
+    "path": "~/Downloads/Scans/2025/scan 032.pdf"
+   },
+   {
+    "size": "3.3 MB",
+    "date": "2026-07-03",
+    "path": "~/Downloads/Scans/2025/scan 033.pdf"
+   },
+   {
+    "size": "3.4 MB",
+    "date": "2026-07-04",
+    "path": "~/Downloads/Scans/2025/scan 034.pdf"
+   },
+   {
+    "size": "3.5 MB",
+    "date": "2026-07-05",
+    "path": "~/Downloads/Scans/2025/scan 035.pdf"
+   },
+   {
+    "size": "3.5 MB",
+    "date": "2026-07-06",
+    "path": "~/Downloads/Scans/2025/scan 036.pdf"
+   },
+   {
+    "size": "3.6 MB",
+    "date": "2026-07-07",
+    "path": "~/Downloads/Scans/2025/scan 037.pdf"
+   },
+   {
+    "size": "3.7 MB",
+    "date": "2026-07-08",
+    "path": "~/Downloads/Scans/2025/scan 038.pdf"
+   },
+   {
+    "size": "3.7 MB",
+    "date": "2026-07-09",
+    "path": "~/Downloads/Scans/2025/scan 039.pdf"
+   },
+   {
+    "size": "3.8 MB",
+    "date": "2026-07-10",
+    "path": "~/Downloads/Scans/2025/scan 040.pdf"
+   },
+   {
+    "size": "3.9 MB",
+    "date": "2026-07-11",
+    "path": "~/Downloads/Scans/2025/scan 041.pdf"
+   },
+   {
+    "size": "3.9 MB",
+    "date": "2026-07-12",
+    "path": "~/Downloads/Scans/2025/scan 042.pdf"
+   },
+   {
+    "size": "4.0 MB",
+    "date": "2026-07-13",
+    "path": "~/Downloads/Scans/2025/scan 043.pdf"
+   },
+   {
+    "size": "4.1 MB",
+    "date": "2026-07-14",
+    "path": "~/Downloads/Scans/2025/scan 044.pdf"
+   },
+   {
+    "size": "4.2 MB",
+    "date": "2026-07-15",
+    "path": "~/Downloads/Scans/2025/scan 045.pdf"
+   },
+   {
+    "size": "4.2 MB",
+    "date": "2026-07-16",
+    "path": "~/Downloads/Scans/2025/scan 046.pdf"
+   },
+   {
+    "size": "4.3 MB",
+    "date": "2026-07-17",
+    "path": "~/Downloads/Scans/2025/scan 047.pdf"
+   },
+   {
+    "size": "4.4 MB",
+    "date": "2026-07-18",
+    "path": "~/Downloads/Scans/2025/scan 048.pdf"
+   },
+   {
+    "size": "4.4 MB",
+    "date": "2026-07-19",
+    "path": "~/Downloads/Scans/2025/scan 049.pdf"
+   },
+   {
+    "size": "4.5 MB",
+    "date": "2026-07-20",
+    "path": "~/Downloads/Scans/2025/scan 050.pdf"
+   },
+   {
+    "size": "4.6 MB",
+    "date": "2026-07-21",
+    "path": "~/Downloads/Scans/2025/scan 051.pdf"
+   },
+   {
+    "size": "4.6 MB",
+    "date": "2026-07-22",
+    "path": "~/Downloads/Scans/2025/scan 052.pdf"
+   },
+   {
+    "size": "4.7 MB",
+    "date": "2026-07-23",
+    "path": "~/Downloads/Scans/2025/scan 053.pdf"
+   },
+   {
+    "size": "4.8 MB",
+    "date": "2026-07-24",
+    "path": "~/Downloads/Scans/2025/scan 054.pdf"
+   },
+   {
+    "size": "4.8 MB",
+    "date": "2026-07-25",
+    "path": "~/Downloads/Scans/2025/scan 055.pdf"
+   },
+   {
+    "size": "4.9 MB",
+    "date": "2026-07-26",
+    "path": "~/Downloads/Scans/2025/scan 056.pdf"
+   }
+  ],
+  "title": "把 60 项（3.6 GB）移到废纸篓？",
+  "options": [
+   "once"
+  ],
+  "always_label": "",
+  "perm_kind": "trash",
+  "dedupe": "k",
+  "expires_at": 1800001800,
+  "why": "都是旧的，你说要腾点空间。",
+  "phone": {
+   "said": "都是旧的，你说要腾点空间。"
+  }
+ },
+ "zh-git": {
+  "type": "propose_action",
+  "call_id": "k",
+  "kind": "trash",
+  "target": "里面可能有别的程序会执行的设置。把 1 项（4.2 MB）移到废纸篓？",
+  "detail": "",
+  "items": [
+   {
+    "size": "4.2 MB",
+    "date": "2026-05-28",
+    "path": "~/project/.git"
+   }
+  ],
+  "title": "里面可能有别的程序会执行的设置。把 1 项（4.2 MB）移到废纸篓？",
+  "options": [
+   "once"
+  ],
+  "always_label": "",
+  "perm_kind": "trash",
+  "dedupe": "k",
+  "expires_at": 1800001800,
+  "why": "都是旧的，你说要腾点空间。",
+  "phone": {
+   "said": "都是旧的，你说要腾点空间。"
+  }
+ }
+}

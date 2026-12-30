@@ -55,7 +55,7 @@ async def test_memory_event_logged_on_facts(maker, monkeypatch):
         ).scalars().all()
     assert any(r.kind == "memory" for r in rows)
     memory_rows = [r for r in rows if r.kind == "memory"]
-    assert "半导体" in memory_rows[0].summary
+    assert memory_rows[0].summary == ""      # not the note's words: a delete of the note must leave none
 
 
 @pytest.mark.asyncio

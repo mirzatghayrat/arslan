@@ -35,7 +35,7 @@ from server.services.command_confirm import Confirmations
 from server.ws import protocol
 from arslan.aio import within
 
-TIMEOUT_S = 1800                   # 30 minutes (0.1.61 §A4); hands_tools.CARD_S follows it
+TIMEOUT_S = 1800                   # 30 minutes (0.1.61 §A4)
 #: Where an answer may come from, besides a Mac window ("mac").
 SOURCES = ("phone", "inbox", "island")
 #: An answer that names a source Arslan doesn't know.
@@ -49,6 +49,14 @@ LAST_OUTCOME: ContextVar[str | None] = ContextVar("approvals_last_outcome", defa
 #: S2a-1: who answered the last card this task waited on ("mac" for the asking window, or a
 #: SOURCES entry), None when nobody did. Only the asking window's own click unlocks a bare run (U11).
 LAST_ANSWERED_BY: ContextVar[str | None] = ContextVar("approvals_last_answered_by", default=None)
+
+
+def unanswered() -> dict:
+    """What a declined step's result adds when nobody answered its card: the code MCP and Arslan Hands use for it. The
+    step's row then says it didn't run, not that it was refused."""
+    return {"code": "no_answer"} if LAST_OUTCOME.get() == "expired" else {}
+
+
 ANSWERS = {
     "confirm_workspace_write": True, "cancel_workspace_write": False,
     "confirm_schedule": True, "cancel_schedule": False,
@@ -192,7 +200,8 @@ def _window_lines(frame: dict, shell: str) -> bool:
     remote = frame.get("remote_host") or None
     return bool(frame.get("delete_mode") or command_confirm.lists_push(rules, remote)
                 or command_confirm.consequence_line(shell, rules, remote_host=remote,
-                                                    run_later=terminal_policy.run_later_targets(shell)))
+                                                    run_later=terminal_policy.run_later_targets(shell),
+                                                    opens=terminal_policy.protected_writes(shell, card_folder(frame))[0]))
 
 
 def capability_card(frame: dict) -> bool:
@@ -225,6 +234,11 @@ def skips_phone(frame: dict) -> bool:
 #: gate's source). `open_card` keeps it on the card (`Pending.folder`) until the card's last waiter is done. Server-side
 #: only: the frame has no folder key. The island is answered outside the run, so it reads the folder the run read.
 CARD_FOLDER: ContextVar = ContextVar("card_folder", default=None)
+
+
+#: The butler's records (spec 2026-12-23, 3.1): called once this ask's card is on screen, its own or the one it joined,
+#: so its ledger row is there from then on (`permissions._card_row`). It only puts the write in line.
+ON_OPEN: ContextVar[Callable[[], None] | None] = ContextVar("card_on_open", default=None)
 
 
 def card_folder(frame: dict):
@@ -277,6 +291,11 @@ class Pending:
         if not self.deadline:
             self.deadline = time.monotonic() + TIMEOUT_S
 
+    def aged_frame(self) -> dict:
+        """The card for a window that gets it after it opened, with how long it has waited (as a replayed run's events,
+        `run_registry.journal_snapshots`). By the wait's own clock, which a step of the system clock doesn't move."""
+        return {**self.frame, "age_ms": int((TIMEOUT_S - remaining(self)) * 1000)}
+
 
 _pending: dict[str, Pending] = {}
 
@@ -313,6 +332,8 @@ def open_card(conversation_id: str, frame: dict, *, broadcast: bool = True,
     A request identical to one still waiting in this conversation (the same `dedupe` key,
     0.1.61 §A4: parallel calls, a job and its window) opens no second card: the caller
     waits on the one already on screen, and gets that card back (with ITS call_id)."""
+    if (opened := ON_OPEN.get()) is not None:
+        opened()
     existing = joining(conversation_id, frame)
     if existing is not None:
         existing.waiters += 1                  # the same question, already on screen: one card
@@ -428,7 +449,7 @@ def _same_kind(reply: str, card: str) -> bool:
 
 def pending_cards(conversation_id: str) -> list[dict]:
     """Shared cards to replay into a (re)connecting socket — never a window's private one."""
-    return [p.frame for p in _pending.values() if p.conversation_id == conversation_id and not p.private]
+    return [p.aged_frame() for p in _pending.values() if p.conversation_id == conversation_id and not p.private]
 
 
 def known_ids() -> set[str]:
@@ -512,7 +533,9 @@ def all_pending() -> list[dict]:
     Inbox's "现在就要你批准" and the island). `expires_at` is when it expires unanswered (never
     a refusal); `island_ok` says whether the island may answer it (see `island_may_answer`)."""
     rows = sorted(_pending.values(), key=lambda p: p.opened_at)
-    return [{"call_id": p.call_id, "conversation_id": p.conversation_id, "frame": p.frame,
+    # A delete card's list (`items`) stays with the windows: nobody who reads this shows it.
+    return [{"call_id": p.call_id, "conversation_id": p.conversation_id,
+             "frame": {k: v for k, v in p.frame.items() if k != "items"},
              "opened_at": p.opened_at, "expires_at": p.expires_at,
              "island_ok": island_may_answer(p.frame)}
             for p in rows if not p.future.done()]
@@ -682,7 +705,10 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
     none). Then the card is this time only, whatever else it would offer: no "In this conversation", no "Always", and
     no stored grant or rule answers it (`once_only`), so only a click on this command's own card lets the write
     happen; and it never joins an identical waiting ask (`never_joined`), so one click runs one command. Its title
-    names the file (`card_purpose.phrase`)."""
+    names the file (`card_purpose.phrase`).
+
+    `mark_only` is False: the gate comes to this card by the command and the settings, never by the turn's mark, which
+    adds only `network` to it."""
     from server.services import card_purpose, permissions, task_service
     net = " It will use the network, this time." if network else ""
     later = {"once_only": True, "conversation_ok": False, "never_joined": True} if run_later else {}
@@ -722,19 +748,19 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
                                                unsandboxed=unsandboxed),
                                    model_title=old if lang else "", detail=shell,
                                    conversation_ok=False, once_only=True, never_joined=bool(run_later),
-                                   frame=marked(unsandboxed))
+                                   mark_only=False, frame=marked(unsandboxed))
     if ask_all:
         old = f"Run `{shell[:80]}`?{net}"
         return permissions.Request(kind="command", target="text:" + shell, title=plain(old, unsandboxed=unsandboxed),
                                    model_title=old if lang else "",
-                                   detail=shell,
+                                   detail=shell, mark_only=False,
                                    frame=marked(unsandboxed), **later)
     # Marked on the card (a key the web and the phone ignore), so the island never approves a command
     # that would run with no sandbox around it: `rm notes.txt` there is a real delete.
     return permissions.Request(kind="command", target="unsandboxed:*",
                                title=plain(f"Run `{shell[:80]}` outside the sandbox?{net}", unsandboxed=True),
                                model_title=f"Run `{shell[:80]}` outside the sandbox?{net}" if lang else "", detail=shell,
-                               frame=marked(True), **later)
+                               mark_only=False, frame=marked(True), **later)
 
 
 def _paused_clock():

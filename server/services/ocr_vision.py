@@ -181,7 +181,8 @@ def _recognize_now(data: bytes, langs: tuple[str, ...]) -> tuple[str, str]:
     vision = _vision()
     try:
         handler = vision.VNImageRequestHandler.alloc().initWithData_options_(
-            _NSData.dataWithBytes_length_(data, len(data)), None
+            # alloc: `dataWithBytes` leaves its copy to a pool that a worker thread never empties
+            _NSData.alloc().initWithBytes_length_(data, len(data)), None
         )
         request = vision.VNRecognizeTextRequest.alloc().init()
         request.setRecognitionLevel_(vision.VNRequestTextRecognitionLevelAccurate)

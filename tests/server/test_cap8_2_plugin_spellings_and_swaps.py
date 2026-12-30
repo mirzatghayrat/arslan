@@ -332,9 +332,11 @@ async def test_a_real_kill_while_a_new_skill_is_half_in_is_put_back_at_the_next_
     killed = _child(tmp_path, what="swap", at=at, key=tool_import._DIGEST_KEY.hex(),
                     tick=_tick(row, card=card["card_digest"]))
     assert killed.returncode == -signal.SIGKILL, killed.stderr[-3000:]
-    # Where it was killed: a new skill's folder is in under its key, its row isn't, and the record is there.
+    # Where it was killed: a new skill's files are written, beside its place (v0.1.69) or in it, its row isn't, and
+    # the record is there.
     done = int(at[-1]) - 1 if at.startswith("write_new") else 0              # the new skills whose rows are in
-    assert (agent_skills.folder(order[done]) / "SKILL.md").is_file()
+    beside = agent_skills.root() / f"{agent_skills.NEW}{order[done]}"
+    assert ((beside if at.startswith("write_new") else agent_skills.folder(order[done])) / "SKILL.md").is_file()
     plugins = {r.id: r for r in await _all(CapabilitySource) if r.kind == "plugin"}
     new_id = plugins[old.id].test["swap"]["new"]
     assert {p.key: p.source_id for p in await _all(SkillPack)} == {key: new_id for key in order[:done]}
@@ -348,7 +350,7 @@ async def test_a_real_kill_while_a_new_skill_is_half_in_is_put_back_at_the_next_
     assert {p.key: {c.name: getattr(p, c.name) for c in SkillPack.__table__.columns}
             for p in await _all(SkillPack)} == packs
     assert {key: _files_under(agent_skills.folder(key)) for key in keys} == folders
-    assert not os.path.lexists(agent_skills.folder("aaa-new"))                  # no half copy
+    assert not os.path.lexists(agent_skills.folder("aaa-new")) and not beside.exists()        # no half copy
     assert agent_skills.entries() == entries and agent_skills._written() == written
     assert not list(agent_skills.root().glob(".arslan-swap-*"))
     assert (await api.put(f"/api/v1/capabilities/plugin:{old.id}", json={"on": True})).status_code == 409

@@ -18,7 +18,7 @@ runtime is available, computation refuses with setup guidance.
 
 One run — a chat turn or a background job, with its nested and parallel dispatches —
 shares one budget (K4a, v0.1.63). Its soft limits are the work budget tier picked in
-Settings → Advanced (lean / standard / ample; standard by default): reaching one switches
+Settings › Background › How far one job may go (lean / standard / ample; standard by default): reaching one switches
 the run to wrap-up, and 1.5× the tier stops a run that cannot stop itself. The standard
 tier and its environment overrides, which apply to every tier (dev and bench runs only: the desktop
 app ignores them and runs on the tier chosen in Settings):
@@ -28,7 +28,7 @@ app ignores them and runs on the tier chosen in Settings):
 | `ARSLAN_RUN_MAX_MODEL_REQUESTS` | 120 | Actual provider HTTP attempts, retries included |
 | `ARSLAN_RUN_MAX_TOOL_CALLS` | 80 | Tool admission attempts across all child work |
 | `ARSLAN_RUN_MAX_WALL_SECONDS` | 1800 | Whole-run deadline (a card waiting for you pauses it) |
-| `ARSLAN_RUN_MAX_TOKENS` | 600000 | Charged usage (cache reads at 0.1) gates the **next** request |
+| `ARSLAN_RUN_MAX_TOKENS` | 1200000 | Charged usage (cache reads at 0.1) gates the **next** request |
 | `ARSLAN_RUN_MAX_OUTPUT_TOKENS` | 131072 | Runaway guard on the output ceiling per request |
 | `ARSLAN_RUN_MAX_ARTIFACT_BYTES` | 104857600 | Cumulative exported artifact bytes |
 
@@ -96,32 +96,16 @@ only while the app is fully closed. Boot can then apply any pending migrations.
 Verify notes, a known provider credential and an artifact before discarding the
 old directory. No automatic in-place restore endpoint is exposed over HTTP.
 
-## Optional static webpage preview
+## Optional browser runtime
 
-The browser button opens an explicitly initiated preview, not an autonomous
-browser agent. Setup downloads Playwright MCP **0.0.80** with an npm integrity
-lock and its matching Chromium Headless Shell revision. Node.js 18+ is an
-external prerequisite. No model API calls or signed-in browser profiles are used.
+Arslan's own browser and the reading view need a browser that isn't part of the
+app. Setup, on the user's click, downloads Playwright MCP **0.0.80** with an npm
+integrity lock and its matching Chromium Headless Shell revision. Node.js 18+ is
+an external prerequisite. What these browsers may reach is in
+[SECURITY.md](../SECURITY.md).
 
-Page scripts, service workers, website downloads, QUIC, and proxy bypasses are
-disabled. Only navigation, accessibility snapshots and viewport screenshots are
-exposed internally. Public HTTPS page resources pass through a per-visit CONNECT
-proxy that validates every DNS answer and connects to a pinned public IP, on port
-443 only. TLS remains end-to-end, with certificate validation enabled. Limits:
-45 seconds overall, 32 connections and 50 MiB of tunnel traffic per visit.
-
-Chromium's renderer sandbox stays enabled. **This is not kernel-enforced egress
-or filesystem isolation for the trusted Node/Chromium parent processes.** macOS
-rejected nested Chromium sandbox initialization under an outer Seatbelt profile;
-we did not work around that by disabling the renderer sandbox. Full scripted
-browser automation is deferred. Script-dependent websites may look incomplete.
-Failed previews remain failed Runs, and saved output is accessible through the
-existing authenticated artifact downloads. Stop uses the shared Run registry.
-
-Source contracts checked against the pinned package and the official
-[Playwright MCP documentation](https://github.com/microsoft/playwright-mcp).
-Generic user-configured MCP servers are separate from this preview and do not
-inherit its restrictions. The generic preset now pins the same MCP version;
+Generic user-configured MCP servers are separate from them and do not
+inherit their restrictions. The generic preset now pins the same MCP version;
 `browser_tabs` requires approval because it can create and close tabs.
 
 ## Verification boundary

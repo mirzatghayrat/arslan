@@ -47,7 +47,8 @@ def parse(text: str) -> str | None:
     return match.group(1).strip() if match else None
 
 
-async def handle(conversation_id: str, rest: str, *, source: str | None = None, drafting=None) -> str:
+async def handle(conversation_id: str, rest: str, *, source: str | None = None, came_in: str | None = None,
+                 drafting=None) -> str:
     """One `/goal` command; returns the host line that answers it. `drafting` (L7-5h): called once, just before the
     drafting request, so the window can show that the checks are being drafted (and offer to cancel)."""
     from server.services import runtime_messages
@@ -57,8 +58,7 @@ async def handle(conversation_id: str, rest: str, *, source: str | None = None, 
     verb, tail = verb.lower(), tail.strip()
     # L7-5h (the user, 11-17; a change to Q0). One rule, decided by the command alone:
     # - acting on a goal: status, start, resume and clear (each may end with a goal's id, as its card's buttons and the
-    #   reply after a takeover do), pause and note (the running goal), edit (the latest), and Accept result (the card's
-    #   REST call, by the goal's own id). These never take over.
+    #   reply after a takeover do), pause and note (the running goal), and edit (the latest). These never take over.
     # - a new request: `/goal <objective>` (or `/goal from <job>`). It takes over from the conversation's goal when that
     #   one is waiting (not started, or stopped for the user: review, paused, stuck, out of budget, interrupted); the
     #   earlier goal keeps its row, state, stop reason and card, and the reply says how to get back to it. While a goal
@@ -78,7 +78,7 @@ async def handle(conversation_id: str, rest: str, *, source: str | None = None, 
     if plain == "resume":
         return await _resume(conversation_id, target, say, source=source)
     if verb == "note" and tail:
-        return _note(running or row, tail, say, source=source)
+        return _note(running or row, tail, say, source=source, came_in=came_in)
     if plain == "clear":
         return await _clear(conversation_id, named or running or row, say)
     if rest.lower() == "pause":
@@ -330,7 +330,7 @@ async def _set(conversation_id: str, rest: str, say, *, given: tuple[GoalCheck, 
     ctx = replace(ctx, task_id=task_id)
     async with repository() as repo:
         await repo.create(task, conversation_id, owner_id=ctx.owner_id, budget_snapshot=budget.snapshot(), privacy={
-            "no_learning": ctx.no_learning, "cloud_memory_allowed": ctx.cloud_memory_allowed and not ctx.model_is_local,
+            "no_learning": ctx.no_learning,
             "cloud_memory_default": ctx.cloud_memory_default and not ctx.model_is_local,
             "allow_sensitive": ctx.allow_sensitive, "requires_local_model": ctx.model_is_local,
             "driver": task_service.checked_driver(dict(GOAL_DRIVER))})
@@ -464,7 +464,7 @@ async def _resume(conversation_id: str, row, say, *, source: str | None) -> str:
     return say("goal_resumed", objective=spec.objective[:200])
 
 
-def _note(row, text: str, say, *, source: str | None) -> str:
+def _note(row, text: str, say, *, source: str | None, came_in: str | None) -> str:
     """`/goal note <text>`: into the running goal's own box (K9b, `steer_key`); its next request carries it."""
     import asyncio
     from server.services import background_jobs, steering
@@ -472,8 +472,8 @@ def _note(row, text: str, say, *, source: str | None) -> str:
 
     async def tell(_frame):
         return None
-    if job is None or not steering.put(job.job_id, steering.Steer(text[:4000], source, {"content": text}, tell,
-                                                                   asyncio.Queue())):
+    if job is None or not steering.put(job.job_id, steering.Steer(
+            text[:4000], source, {"content": text, "came_in": came_in}, tell, asyncio.Queue())):
         return say("goal_not_running")
     return say("goal_noted")
 
@@ -511,13 +511,12 @@ EDIT_LINE = re.compile(r"^(new|[A-Za-z0-9][\w.-]{0,63})(\s*\(mine\))?:\s*(.+)$")
 
 async def _pause(row, say) -> str:
     """`/goal pause`: the running goal's job is stopped and its row waits as paused (`background_jobs._goal_ended`)."""
-    import asyncio
     from server.services import background_jobs
     job = background_jobs.goal_job(row.id) if row is not None else None
     if job is None or job.task is None:
         return say("goal_not_running")
     job.pausing = True
-    job.task.cancel()
+    background_jobs.stop(job.conversation_id, job.job_id)
     await asyncio.wait({job.task}, timeout=15)
     return say("goal_paused")
 

@@ -14,10 +14,8 @@ vi.mock("../api/client", () => ({ api: { listConversations: vi.fn(async () => []
 
 import Sidebar from "../components/Sidebar";
 import ConversationHeader from "../components/conversation/ConversationHeader";
-import { seedTitledThreadIds, shouldAutoTitle } from "../lib/autoTitle";
-import { applyGeneratedTitle, firstMessageMayRetitle, renameThread } from "../lib/threadTitles";
+import { firstMessageMayRetitle, renameThread } from "../lib/threadTitles";
 import { persistThreads, restoreThreads } from "../lib/sessionPersistence";
-import type { Message } from "../types";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
@@ -165,30 +163,19 @@ describe("rename from the header", () => {
   });
 });
 
-describe("autoTitle never renames what the user named", () => {
-  const history: Message[] = [
-    { id: "u", sender: "user", senderName: "User", senderAvatar: "", text: "hi", timestamp: "" },
-    { id: "a", sender: "arslan", senderName: "Arslan", senderAvatar: "", text: "hello", timestamp: "" },
-  ];
-
-  it("a rename marks the thread userTitled and a later generated title does not land", () => {
+describe("what the user named stays marked as his", () => {
+  it("a rename marks the thread userTitled; an empty one changes nothing", () => {
     const renamed = renameThread([{ id: "t", title: "New Session", defaultTitle: true }], "t", "Renamed by the user");
     expect(renamed[0]).toMatchObject({ title: "Renamed by the user", userTitled: true, defaultTitle: undefined });
-    expect(applyGeneratedTitle(renamed, "t", "Generated")[0].title).toBe("Renamed by the user");
-    expect(applyGeneratedTitle([{ id: "t", title: "hi" }], "t", "Generated")[0].title).toBe("Generated");   // not renamed: lands
-    expect(renameThread(renamed, "t", "   ")).toBe(renamed);                                              // empty: nothing
+    expect(renameThread(renamed, "t", "   ")).toBe(renamed);
   });
 
-  it("a placeholder-looking name the user typed is still titled after a reload", () => {
-    // Discriminating: by its title alone "New Session" is a placeholder, so without userTitled the first exchange
-    // after a reload would be auto-titled over the user's own name.
+  it("a placeholder-looking name the user typed is still his after a reload", () => {
+    // Discriminating: by its title alone "New Session" is a placeholder.
     persistThreads(renameThread([{ id: "t", title: "x", history: [] }], "t", "New Session"), "t");
     const restored = restoreThreads().threads;
     expect(restored[0]).toMatchObject({ title: "New Session", userTitled: true });
     expect(restored[0].defaultTitle).toBeUndefined();
-    expect(shouldAutoTitle({ title: "New Session", history })).toBe(true);   // the exchange alone would title it
-    expect(seedTitledThreadIds(restored).has("t")).toBe(true);
-    expect(seedTitledThreadIds([{ id: "t", title: "New Session" }]).has("t")).toBe(false);
   });
 
   it("the first-message retitle never touches a name the user typed, even one that reads like a placeholder", () => {

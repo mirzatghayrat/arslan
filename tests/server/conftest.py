@@ -1,8 +1,13 @@
 """Shared fixtures for server tests."""
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import gc
 import importlib
 import os
+import time
+import types
 
 # Belt to the root-conftest guard: disable secret auto-generation BEFORE the server.*
 # imports below build the frozen settings singleton (see tests/conftest.py for why).
@@ -24,6 +29,36 @@ from tests.server.portal_teardown import shared_portal
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
+
+#: The limit on something the user waits for: a Stop, an answer, a quit, a switch-off. It guards "late" as well as "never", so
+#: it stays below the product's own delays (5 s of `busy_timeout`, 7 s of `CANCEL_RECORD_WAIT_S`): one that got in the way
+#: passes under a longer one. A wait for "it has begun" guards "never" alone and can be as long as a busy machine needs.
+SOON_S = 4.0
+
+
+async def begun(what: Callable[[], object], name: str) -> None:
+    """Before a Stop: until what it stops has begun. A fixed sleep only guesses that, and on a busy machine the Stop then
+    comes before there is anything to stop."""
+    until = time.monotonic() + 30
+    while not what():
+        assert time.monotonic() < until, f"{name} never began"
+        await asyncio.sleep(0.01)
+
+
+@contextlib.contextmanager
+def computing(clock=time.thread_time):
+    """`with computing() as took: …`, then `took.seconds`: the processor time of that stretch, without Python's garbage
+    collector. A full collection reads every object the process holds, and a CI worker that has run thousands of tests holds
+    millions: with ten million kept, one collection in a stretch of 0.1 s took a second on a fast Mac."""
+    took, was_on = types.SimpleNamespace(seconds=None), gc.isenabled()
+    gc.disable()
+    began = clock()
+    try:
+        yield took
+    finally:
+        took.seconds = clock() - began
+        if was_on:
+            gc.enable()
 
 
 def _paths(settings) -> tuple:
@@ -163,9 +198,10 @@ def offline_stable_contract(monkeypatch, tmp_path_factory):
 # The aiosqlite teardown guard is installed at import time rather than in a
 # fixture: the race it addresses happens BETWEEN tests, when no fixture is
 # active. It counts what it catches; see the terminal summary hook below.
-from tests.server import aiosqlite_guard  # noqa: E402
+from tests.server import aiosqlite_guard, command_ends  # noqa: E402
 
 aiosqlite_guard.install()
+command_ends.install()
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
@@ -539,3 +575,60 @@ def _search_files_walks_without_ripgrep(monkeypatch):
     search's result doesn't depend on the runner; a test of the ripgrep path sets `_rg_binary` itself."""
     from server.registry import file_tools
     monkeypatch.setattr(file_tools, "_rg_binary", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_model_is_asked_for_a_name(monkeypatch):
+    """A turn's end has the conversation named by its model, apart from the turn, so that call would come at any moment into
+    a test that counts or scripts a model's calls. Pinned to nothing here; test_conversation_titles.py puts it back."""
+    from server.services import conversation_titles
+
+    async def nothing(_conversation_id):
+        return None
+    conversation_titles._naming.clear()
+    conversation_titles._tried.clear()
+    monkeypatch.setattr(conversation_titles, "_name", nothing)
+
+
+@pytest.fixture(autouse=True)
+def _no_run_erased_while_going():
+    """Which runs were erased before they ended is kept in memory by their ids, and each test's database hands out the same."""
+    from server.services import run_redact
+    run_redact._going.clear()
+    run_redact._erased.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_stopped_run_carried_over():
+    """So is which runs the user stopped: another test's run 1 would pass for one he stopped."""
+    from server.services import sub_sessions
+    sub_sessions._stopped_runs.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_event_line_carried_over():
+    """A test that starts the app's lifespan and leaves it halfway never stops the recording (`app_events.stop`), whose
+    line belongs to that test's closed event loop. So do the ledger's one-time clearing and the filling of the materials' index."""
+    from server.services import app_events, ledger_clearing, material_index
+    app_events._line = None
+    app_events._tasks.clear()
+    ledger_clearing._work = None
+    material_index._filling = None
+
+
+@pytest.fixture(autouse=True)
+def _no_used_tool_carried_over():
+    """K7 keeps the tools a conversation used on demand in memory by its id, and shows them from its next turn on:
+    another test's "c1" would show them too."""
+    from server.orchestrator import on_demand
+    on_demand._used.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_run_carried_over():
+    """What else is kept in memory by a run's number: a run that another test left going would pass for this one's run 1."""
+    from server.services import checkpoints, run_registry, run_temp, task_service
+    checkpoints._reset_for_tests()
+    for kept in (run_registry._tasks, run_registry._recorders, run_registry._no_replay, run_registry._by_conversation,
+                 run_temp._folders, run_temp._unheld, task_service._run_owners):
+        kept.clear()

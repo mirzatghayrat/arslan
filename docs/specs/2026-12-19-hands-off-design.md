@@ -3,6 +3,9 @@
 Date: 2026-12-19. Status: **direction approved by the owner on 2026-12-19, with the changes in sections 11 and 12.**
 D1 to D6 stand as recommended unless the owner says otherwise before their PRs merge; every merge is the owner's.
 
+Later record (2026-12-22): what v0.1.67 measured, the revised acceptance point 1, and the decisions for v0.1.68 are in
+`docs/specs/2026-12-22-0167-results-0168-decisions.md`. Where it differs from this file, it is the later decision.
+
 ## 1. Intent
 
 The owner's direction (2026-12-19): Arslan runs the strongest model and still gets work done less briskly than OpenClaw
@@ -117,7 +120,7 @@ not independently checked.
 |---|---|---|---|
 | What it is | Tier table, advisor mode, auto-mode classifier | Keep the Mac and iOS shells, swap the agent core | Keep the kernel; remove limits; cards only for what can't be undone |
 | For | Already planned and partly measured | Inherits a brisk core | Smallest change that addresses the measured cause; uses what Arslan already has (checkpoints, Full access) |
-| Against | Adds layers on top of the limits that cause the slowness | The loop is not the cause (bench of 2026-12-14: parity with Claude Code at lower cost); the permissions, UI and phone would need rewiring; inherits OpenClaw's security record | Three permission decisions need the owner; some of the owner's earlier decisions are reversed |
+| Against | Adds layers on top of the limits that cause the slowness | The loop is not the cause (bench of 2026-12-14: parity with Claude Code at lower cost; corrected on 2026-12-22: that bench ran a cut-down Claude Code, so this is not known, see section 7 of the 2026-12-22 spec); the permissions, UI and phone would need rewiring; inherits OpenClaw's security record | Three permission decisions need the owner; some of the owner's earlier decisions are reversed |
 
 The owner picked C on 2026-12-19.
 
@@ -217,6 +220,9 @@ work); making browser tools resident (one `find_tools` call, 11 ms in the run).
    given by the owner; stage 2 is not called done without them.
 4. The bench of 2026-12-14 (six tasks against Claude Code) is rerun once after stage 2: pass rate not lower, cost
    not above 1.5 times the reference.
+   Corrected on 2026-12-22: that bench ran a cut-down Claude Code (3 tools, a 415-character prompt), so its
+   figures are not a reference. The comparison is made on the suite instead; see section 7 and 8.11 of
+   `docs/specs/2026-12-22-0167-results-0168-decisions.md`.
 
 ## 8. What this does not cover
 
@@ -396,7 +402,9 @@ them. Read on 2026-12-19 through subagent summaries; the design session did not 
      shows, by test, what happens in Full access with the sandbox off to a command that reads a credential store and
      to one that reads outside the working folder and sends to the network. D1 must not turn either into "runs
      without a card".
-2. **The classifier (W7) takes the published shape.**
+2. **The classifier (W7) takes the published shape.** (2026-12-23: `2026-12-23-read-record-and-sandbox-shape.md`
+   replaces this point: the classifier is put off, and the cards for leaving the sandbox are taken away by
+   opening inside it what sent commands out.)
    - Three steps in order: read-only tools and the user's standing grants run; writes inside the working folder run
      (with undo); everything else goes to the classifier. The list of 6.2 never reaches it.
    - It is shown the user's words and the bare action. Not the model's prose, not its stated intent (today's
@@ -466,6 +474,11 @@ Cost: W4 rises by one point for the eval set. The total is about 31.
   them, at the price of that second copy living until the retention limit. A card cannot close it (what a script
   deletes is not visible before it runs). This is the owner's trade-off; it goes on the owner's list for v0.1.68
   with the undo surfaces of W9, and is recorded here as a known limit until then.
+  Corrected on 2026-12-22: at v0.1.67 the undo sheet did not list them; it names them from the change recorded in
+  section 8.8 of `docs/specs/2026-12-22-0167-results-0168-decisions.md`. Still no copy, and the sheet says before
+  the click what will not come back. Reworded on 2026-12-22: an earlier wording here called that the owner's
+  decision. He was told, with the price (a deleted file of this kind is gone), and did not object; he has not
+  decided it in words.
 
 - **MCP tools that may change or delete, in Full access (owner, 2026-12-19): asked once per server per
   conversation.** The owner's list of 2026-11-14 and the window's text said Full access runs these without asking;

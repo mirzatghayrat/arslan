@@ -21,6 +21,22 @@ final class FrameMapperTests: XCTestCase {
         XCTAssertTrue(Wire.shouldNotify(type: out[0].type, body: out[0].body))
     }
 
+    func testTheLinksOfAReplyStandAfterItsTextInTheFinalEventAlone() {
+        let m = FrameMapper(conversationID: "c1")
+        m.partials = true
+        _ = m.phoneMessages(for: ["type": "stream_start"], now: t0)
+        let partial = m.phoneMessages(for: ["type": "stream_chunk", "content": "Here it is."], now: t0)
+        XCTAssertEqual(partial.first?.body["text"] as? String, "Here it is.")
+        let out = m.phoneMessages(for: ["type": "stream_end", "message_id": 7, "links_text": "\n\n---\n\nLinks"], now: t0)
+        XCTAssertEqual(out.count, 1)
+        XCTAssertEqual(out.first?.body["text"] as? String, "Here it is.\n\n---\n\nLinks", "as chat.history has it")
+        XCTAssertNil(out.first?.body["links_text"], "the phone is sent the fields it knows")
+        _ = m.phoneMessages(for: ["type": "stream_start"], now: t0)
+        _ = m.phoneMessages(for: ["type": "stream_chunk", "content": "Next."], now: t0)
+        XCTAssertEqual(m.phoneMessages(for: ["type": "stream_end", "message_id": 8], now: t0).first?.body["text"] as? String,
+                       "Next.")
+    }
+
     func testAReplacedAnswerReachesThePhoneAsTheFinalAnswerAlone() {
         // K8a (2026-11-03): one message showed the same answer four times; a replaced answer is dropped.
         let m = FrameMapper(conversationID: "c1")
@@ -162,6 +178,19 @@ final class FrameMapperTests: XCTestCase {
         XCTAssertTrue(without.first?.hasPrefix("approval.request ") == true)
         XCTAssertEqual(with, without, "the phone's approval.request is identical with and without `prompt`")
         XCTAssertFalse(with.joined().contains("Summarise my inbox"), "the task's text never reaches the phone")
+    }
+
+    /// The delete tool's card lists paths for the Mac window only: the phone gets its sentence and can't approve it.
+    func testTheDeleteCardsListStaysOnTheMac() throws {
+        let frame: [String: Any] = ["type": "propose_action", "call_id": "t1", "kind": "trash", "perm_kind": "trash", "detail": "",
+                                    "target": "Move 1 item (2 KB) to the Trash?", "title": "Move 1 item (2 KB) to the Trash?",
+                                    "phone_can_approve": false, "options": ["once"],
+                                    "items": [["size": "2 KB", "date": "2026-01-01", "path": "~/Documents/s3cret.txt"]]]
+        let sent = FrameMapper(conversationID: "c1").phoneMessages(for: frame, now: t0)
+        XCTAssertEqual(sent.first?.body["action"] as? String, "Move 1 item (2 KB) to the Trash?")
+        XCTAssertEqual(sent.first?.body["phone_can_approve"] as? Bool, false)
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: sent.map(\.body)), as: UTF8.self)
+        XCTAssertFalse(text.contains("s3cret"))
     }
 
     func testV2CardsUseTheirTitleRiskAndExpiry() throws {

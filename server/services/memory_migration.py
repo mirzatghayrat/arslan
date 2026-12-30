@@ -69,19 +69,19 @@ def _time(value):
 
 def migrate_legacy_sync(connection, *, fault_after: int | None = None) -> dict:
     """Run inside the caller's transaction; fault_after is for crash-injection tests."""
+    from server.services.memory_restore import apply_pending_guard_sync, is_restored_sync, stored_rows
     for model in (Project, MemoryEntry, MemoryRevision, MemorySource,
                   MemoryStoreState, MemoryMigrationReport, MemorySuppression):
         model.__table__.create(connection, checkfirst=True)
     MemoryLegacyMap.create(connection, checkfirst=True)
-    state = connection.execute(select(MemoryStoreState.__table__)).mappings().first()
+    state = connection.execute(stored_rows(connection, MemoryStoreState)).mappings().first()
     if state is None:
         connection.execute(insert(MemoryStoreState).values(
             id=1, instance_id=str(uuid.uuid4()), phase="prepared", deletion_epoch=0,
             digest_key=secrets.token_hex(32), created_at=datetime.utcnow(),
         ))
-        state = connection.execute(select(MemoryStoreState.__table__)).mappings().one()
+        state = connection.execute(stored_rows(connection, MemoryStoreState)).mappings().one()
     namespace = uuid.UUID(state["instance_id"])
-    from server.services.memory_restore import apply_pending_guard_sync, is_restored_sync
     restored = is_restored_sync(connection)
     if state["phase"] == "active":
         apply_pending_guard_sync(connection)
@@ -231,7 +231,7 @@ def migrate_legacy_sync(connection, *, fault_after: int | None = None) -> dict:
     for entry_id, table, key, scope_kind, scope_id in relationships:
         target = existing.get((table, key))
         target_row = None if not target else connection.execute(
-            select(MemoryEntry.__table__).where(MemoryEntry.id == target["entry_id"])).mappings().first()
+            stored_rows(connection, MemoryEntry).where(MemoryEntry.id == target["entry_id"])).mappings().first()
         if not target_row or target_row["scope_kind"] != scope_kind or target_row["scope_id"] != scope_id:
             notes["dangling_or_cross_scope_supersession"] += 1
             connection.execute(update(MemoryEntry).where(MemoryEntry.id == entry_id).values(status="quarantined"))

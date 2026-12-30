@@ -3,14 +3,16 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, case, select, tuple_, update
 
 from arslan.context_budget import clip as clip_context, estimate_tokens
 
 from server.db import session as db_session
-from server.db.models import ArslanMessage, ArslanSummary
+from server.db.models import ArslanMessage, ArslanSummary, ConversationEvent
 from server.services.memory_history import eligible_messages
+from server.services.recap_service import ATTACHED
 
 logger = logging.getLogger(__name__)
 
@@ -148,9 +150,15 @@ async def add_message(
     tool_results: str | None = None,
     native_turn: str | None = None,
     background_end: str | None = None,
+    said_at: datetime | None = None,
+    came_in: tuple[str | None, str | None] = (None, None),
+    attached: list[dict] | None = None,
 ) -> int:
     """Append an arslan_messages row; return its id. `run_id` on a user message: one sent while that run
-    was working, which it read mid-turn (K9b); the turn's own first message has none.
+    was working, which it read mid-turn (K9b); the turn's own first message has none. `said_at` on a user message: when
+    it was sent, which can be long before now (memory_history.mark_sent_before); None: not known.
+    `came_in` on a user message: how, and where pasted text is (`ws/protocol.came_in`).
+    `attached` on a user message: its files (`ws/protocol.attached`), kept beside it (`recap_service.ATTACHED`).
 
     Never into a deleted conversation (SIDE-1, #910 review): the row goes in by one statement that reads the
     conversation's tombstone itself (`sub_sessions.tombstone`), and refuses with MemoryError `conversation_deleted`
@@ -165,7 +173,7 @@ async def add_message(
     from server.services import sub_sessions
     row = {"conversation_id": conversation_id, "role": role, "content": content, "display_content": display_content,
            "job_outcome": job_outcome, "source": source, "run_id": run_id, "tool_results": tool_results,
-           "background_end": background_end,
+           "background_end": background_end, "came_in": came_in[0], "pasted_at": came_in[1],
            **turn_replay.stored_columns(native_turn)}         # native_turn with its receipt, never one alone
     column = ArslanMessage.__table__.c
     tombstone = select(ConversationContext.id).where(ConversationContext.id == conversation_id,
@@ -175,6 +183,12 @@ async def add_message(
     ).returning(ArslanMessage.id)
     async with db_session.AsyncSessionLocal() as db:
         message_id = await db.scalar(statement)
+        if role == "user" and message_id is not None:
+            from server.services.memory_history import mark_sent_before
+            await mark_sent_before(db, message_id, said_at)
+            if attached:
+                db.add(ConversationEvent(conversation_id=conversation_id, kind=ATTACHED,
+                                         ref={"message_id": message_id, "attached": attached}))
         await db.commit()
     if message_id is None:
         from arslan.companion.memory import MemoryError
@@ -191,13 +205,65 @@ async def _latest_summary(db, conversation_id: str) -> ArslanSummary | None:  # 
     return rows.scalars().first()
 
 
-async def assemble_working_context(conversation_id: str, *, budget: int | None = None) -> dict:
+#: What the history says in the place of a sentence of a call that the user took back with "Misheard, stop".
+UNSAID = ("[On a call, something was misheard here and taken for the user's words. They never said it, and stopped the work "
+          "that came of it. Nothing they want or allow follows from it.]")
+#: What a window calls a conversation by its first message: his words as it shows them, also when he took them back.
+OPENING = case((ArslanMessage.content == UNSAID, ArslanMessage.display_content), else_=ArslanMessage.content)
+_unsaid: dict[str, int] = {}             # conversation -> how often a sentence was being taken back in it
+_unsaid_ids: set[tuple[str, int]] = set()    # those sentences (conversation, message), from the click on: the database may be busy
+
+
+def times_unsaid(conversation_id: str) -> int:
+    """Changes while a sentence is taken back: what was read of the conversation before may hold it."""
+    return _unsaid.get(conversation_id, 0)
+
+
+def not_taken_back():  # noqa: ANN201
+    """A message that he did not take back, for a query: by the mark on its row, and from the click on until that is written.
+    What reads his messages as his asks this, or goes through `_in_their_place`."""
+    return and_(ArslanMessage.content != UNSAID,
+                tuple_(ArslanMessage.conversation_id, ArslanMessage.id).not_in(list(_unsaid_ids)))
+
+
+def _in_their_place(messages) -> None:  # noqa: ANN001
+    """The same for messages that were read as rows: what stands in the place of those he took back, before it is written."""
+    for m in messages:
+        if (m.conversation_id, m.id) in _unsaid_ids:
+            m.content = UNSAID
+
+
+def no_longer_his(conversation_id: str, messages) -> None:  # noqa: ANN001
+    """From here on nothing reads these as his, however long the marks on their rows take (`unsaid`)."""
+    _unsaid[conversation_id] = times_unsaid(conversation_id) + 1
+    _unsaid_ids.update((conversation_id, message) for message in messages)
+
+
+async def unsaid(conversation_id: str, message_id: int) -> None:
+    """This sentence of a call was never his: no later turn is given it as his words, and nothing counts it as said by
+    him (how it came in, the addresses he named). The window's copy (`display_content`) keeps it, so a reader that is not
+    a window goes by `content`."""
+    from sqlalchemy import func
+    from server.services import conversation_titles
+    no_longer_his(conversation_id, [message_id])
+    async with db_session.AsyncSessionLocal() as db:
+        await db.execute(update(ArslanMessage).where(
+            ArslanMessage.id == message_id, ArslanMessage.conversation_id == conversation_id).values(
+            display_content=func.coalesce(ArslanMessage.display_content, ArslanMessage.content), content=UNSAID,
+            came_in=None, pasted_at=None))
+        await conversation_titles.first_message_goes(db, conversation_id, message_id)
+        await db.commit()
+    _unsaid[conversation_id] += 1                    # and for what was read while it was written
+
+
+async def assemble_working_context(conversation_id: str, *, budget: int | None = None, reads: bool = True) -> dict:
     """Return {summary, history} for the router/answer prompt, within `budget` estimated tokens
     (turn_budget; without one, today's fixed budget).
 
-    `history` is the CONTEXT copy (arslan_messages.content) of turns AFTER the latest
-    compaction point, newest last. `summary` is the rolling compaction summary ("" if none).
+    `history` is the CONTEXT copy (arslan_messages.content; the user's by `arslan.later_texts`) of turns AFTER the
+    latest compaction point, newest last. `summary` is the rolling compaction summary ("" if none).
     SIDE-1: a side chat's are its parent's summary and messages up to the branch, then its own messages.
+    `reads`: whether the running task is given these messages, so that deleting one stops it.
     """
     from server.services import side_chats
     async with db_session.AsyncSessionLocal() as db:
@@ -210,12 +276,15 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
             .order_by(ArslanMessage.id)
         )
         msgs = [*(side.messages if side is not None else ()), *rows.scalars().all()]
+    _in_their_place(msgs)
     from server.orchestrator import turn_tools
+    from server.orchestrator.arslan import later_texts
     history = []
+    said = iter(await later_texts([m.content for m in msgs if m.role == "user"]))
     carried: list[tuple[int, list[dict]]] = []
     for index, m in enumerate(msgs):
         if m.role == "user":
-            history.append({"role": "user", "content": m.content})
+            history.append({"role": "user", "content": next(said)})
             continue
         # arslan's own turns pass through verbatim (0103 turned the old `spawn_summary` rows into these), with their
         # tool results (T1) where they are stored
@@ -259,6 +328,8 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
     for index, calls in carried:          # P2-B: an answer whose replay keeps a result off the allowlist
         if turn_tools.keeps_off_list(calls):
             history[index] = {**history[index], turn_tools.OFF_LIST: True}
+        if (outside := turn_tools.keeps_outside(msgs[index].tool_results, calls)) is not None:
+            history[index] = {**history[index], turn_tools.REPLAYS: outside}
     bounded = []
     used = []
     whole: set[int] = set()
@@ -266,6 +337,9 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
         source, message = msgs[index], history[index]
         content = clip_context(message["content"], remaining)
         if content:
+            if content != message["content"] and message["role"] == "assistant" and turn_tools.says_it_read(
+                    message["content"]):
+                content = f"{content}\n\n{turn_tools.MARK_ALONE}"      # a cut takes the end; what it says stays
             bounded.append((index, {**message, "content": content}))
             used.append(source)
             remaining -= estimate_tokens(content)
@@ -275,7 +349,7 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
             break
     bounded.reverse()
     truncated = summary != original_summary or [
-        {k: v for k, v in m.items() if k != turn_tools.OFF_LIST} for _, m in bounded] != full_history
+        {k: v for k, v in m.items() if k not in turn_tools.TAGS} for _, m in bounded] != full_history
     tagged = {}
     for index, (start, native, _extra) in natives.items():
         if all(i in whole for i in range(start, index + 1)):
@@ -285,7 +359,7 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
     bounded = [{**message, **tagged.get(index, {})} for index, message in bounded]
     from server.services import task_service
     runtime = task_service.current()
-    if runtime is not None:
+    if reads and runtime is not None:
         # Each under its own conversation (SIDE-1: a side chat's parent part under the parent), so deleting what it
         # read stops the turn.
         summaries = [(summ.conversation_id, (summ.id, summ.updated_at))] if summ and summary else []
@@ -302,11 +376,14 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
 def _natives(msgs, history) -> dict[int, tuple[int, dict, int]]:  # noqa: ANN001
     """T1b: each answer whose turn may be replayed natively (turn_replay.parsed: stored; whether its receipt is current
     is checked when the turn opens, turn_replay.current): answer index -> (its turn's first message, the stored
-    messages, their estimated tokens past the text replay of that turn's messages). A turn's messages are its user
+    messages, their estimated tokens past the text replay of that turn's messages). Not a turn with a message that was taken
+    back (`unsaid`): its stored messages still hold it. A turn's messages are its user
     message (the one its receipt names) and the messages sent while it ran (K9b, `run_id` set) and the answer; any
     other message among them, or its own one not in the history (a deleted memory's source, kept from any model), and
-    it goes as text."""
+    it goes as text. So does one not marked outside with a phone file's or a picture's line in a message of the user's:
+    from before the line was attached material (every such turn since is marked), it holds the name as their words."""
     from server.orchestrator import turn_replay
+    from server.orchestrator.arslan import split_files
     out: dict[int, tuple[int, dict, int]] = {}
     for index, m in enumerate(msgs):
         native = turn_replay.parsed(getattr(m, "native_turn", None)) if m.role != "user" else None
@@ -315,11 +392,25 @@ def _natives(msgs, history) -> dict[int, tuple[int, dict, int]]:  # noqa: ANN001
         start = index - 1
         while start >= 0 and msgs[start].role == "user" and getattr(msgs[start], "run_id", None) is not None:
             start -= 1
-        if start < 0 or msgs[start].role != "user" or msgs[start].id != native["receipt"].get("user_message_id"):
+        if start < 0 or msgs[start].role != "user" or any(m.content == UNSAID for m in msgs[start:index]) \
+                or msgs[start].id != native["receipt"].get("user_message_id"):
+            continue
+        if not native.get("outside") and any(split_files(said.content)[1] for said in msgs[start:index]):
             continue
         text = sum(estimate_tokens(history[i]["content"]) for i in range(start, index + 1))
         out[index] = (start, native, max(0, turn_replay.size(native) - text))
     return out
+
+
+def _answered_since(msgs, then) -> bool:
+    """Whether a turn has replied to a message the user sent after `then`: not a job's report, nor a command's end."""
+    asked = False
+    for m in msgs:
+        if m.role == "user":
+            asked = asked or m.timestamp > then
+        elif asked and m.role == "arslan" and m.job_outcome is None and m.background_end is None:
+            return True
+    return False
 
 
 async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> None:
@@ -335,6 +426,7 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
         # Read-then-write is not serialized: since K2b compaction runs after the turn, outside its
         # lock. The write below lands only if no summary was written since this read, and only while
         # the last message it folds is still there (the conversation was not deleted meanwhile).
+        unsaid_before = times_unsaid(conversation_id)
         async with db_session.AsyncSessionLocal() as db:
             if await db.scalar(select(ConversationContext.kind).where(
                     ConversationContext.id == conversation_id)) == sub_sessions.SIDE:
@@ -348,6 +440,7 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
                 .order_by(ArslanMessage.id)
             )
             msgs = rows.scalars().all()
+        _in_their_place(msgs)
 
         budget = max(1, budget if budget is not None else _token_budget())
         kept = _kept_start(msgs)
@@ -363,10 +456,16 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
             return
         to_fold = msgs[:kept]
         new_cutoff = to_fold[-1].id
-        prior = summ.summary if summ else ""
+        from server.orchestrator import turn_tools, untrusted
+        standing = summ.summary if summ else ""
+        prior = standing.removeprefix(untrusted.SUMMARY_OF_READING).lstrip("\n")
         # Folded by their outcome lines (`content`), not their results (T1): the summary stays short, and outside
         # content in a result never ends up in it unmarked.
-        body = "\n".join(f"{m.role}: {m.content}" for m in to_fold)
+        from server.orchestrator.arslan import later_texts
+        from server.services import pasted_images
+        said = iter(await later_texts([m.content for m in to_fold if m.role == "user"],
+                                      await pasted_images.conversation_folders(conversation_id)))
+        body = "\n".join(f"{m.role}: {next(said) if m.role == 'user' else m.content}" for m in to_fold)
         summary_cap = _summary_token_cap()     # unchanged by K2; assembly clips the summary to budget // 2
         # Sync-or-awaitable, the same shape router.py uses. This seam has always
         # accepted a plain object from a test stub; making it await-only would have been
@@ -376,9 +475,9 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
         # S3-M3 usage ledger: compaction runs at orchestration level (after the turn,
         # never inside a dispatch's collecting region) — ledger its 1-2 summarize calls
         # under scope="memory".
-        from server.services import usage_ledger
+        from server.services import judgment, usage_ledger
 
-        async with usage_ledger.scope("memory", conversation_id):
+        async with usage_ledger.scope("memory", conversation_id, run_id=judgment.run_for()):
             if not await memory_snapshot_guard.is_current(snapshot_token):
                 return
             new_summary = await _summarize(adapter, f"Existing summary:\n{prior or '(none)'}\n\nNew messages:\n{body}")
@@ -390,12 +489,16 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
                     return
                 new_summary = await _summarize(adapter, f"Existing summary:\n{new_summary}\n\nNew messages:\n(none)")
                 new_summary = clip_context(new_summary, summary_cap)
+        if times_unsaid(conversation_id) != unsaid_before:
+            return                                       # it may hold what he has just taken back; the next turn's has not
         # S64-0b (②Main's N3): a summary folding in a job's result from outside content stays marked.
-        from server.orchestrator import untrusted
         # SUB5b: and a sub-session's framed brief, its first message in the user's role; SIDE-2: a framed bring-back.
         if untrusted.folds_outside([prior, *(m.content for m in to_fold if m.role == "arslan" or (
                 m.role == "user" and str(m.content or "").startswith(untrusted.USER_FRAMES)))]):
             new_summary = f"{untrusted.SUMMARY_FROM_OUTSIDE}\n{new_summary}"
+        elif any(m.role != "user" and turn_tools.says_it_read(_replayed(m)) for m in to_fold) or (
+                standing != prior and not _answered_since(msgs, summ.updated_at)):     # no turn has started from it yet
+            new_summary = f"{untrusted.SUMMARY_OF_READING}\n{new_summary}"
 
         newer = select(ArslanSummary.id).where(ArslanSummary.conversation_id == conversation_id)
         if summ is not None:
@@ -459,15 +562,17 @@ async def facts_text(*, include_sensitive: bool = False,
     return result.text if result else ""
 
 
-async def facts_context(*, include_sensitive: bool = False, limit_tokens: int = _FACTS_TOKEN_BUDGET):
-    """facts_text's block with its receipt (which entries are in it); None with no context (#475 recheck, J3)."""
+async def facts_context(*, include_sensitive: bool = False, limit_tokens: int = _FACTS_TOKEN_BUDGET,
+                        origin: str | tuple[str, ...] | None = None, query: str = ""):
+    """facts_text's block with its receipt (which entries are in it); None with no context (#475 recheck, J3).
+    `origin`, `query`: `personal_context.assemble`."""
     from dataclasses import replace
     from server.services.personal_context import assemble, current
     context = current()
     if context is None:
         return None
-    return await assemble(context=replace(context, allow_sensitive=context.allow_sensitive and include_sensitive),
-                          limit_tokens=limit_tokens)
+    return await assemble(query, context=replace(context, allow_sensitive=context.allow_sensitive and include_sensitive),
+                          limit_tokens=limit_tokens, origin=origin)
 
 
 async def user_turn_count(conversation_id: str) -> int:

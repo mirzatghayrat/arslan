@@ -47,7 +47,8 @@ def _fallback(first_message: str) -> str:
 async def _adapter(conversation_id: str | None):
     """D8 (v0.1.63): the model this conversation already talks to — the one chosen for it, else the
     one a chat turn uses (tool_loop._get_adapter, role "execute"). No other model, and no slot:
-    the first message has already gone to this one, so asking it for a title sends nothing new."""
+    the turns give this one the first message too, so asking it for a title sends nothing new. Once a summary stands for
+    that message they don't, and `conversation_titles._name` doesn't ask."""
     if conversation_id:
         try:
             chosen = await _llm_factory.build_conversation_adapter(conversation_id)
@@ -59,8 +60,8 @@ async def _adapter(conversation_id: str | None):
 
 
 async def _with_pictures(text: str, conversation_id: str | None) -> str:
-    """The words, plus the window's lines for the pictures the conversation's first message came with (names only)
-    and a sentence saying they are not shown here. Unchanged when it had none or cannot be read."""
+    """The words, plus a sentence saying how many pictures the conversation's first message came with, not shown
+    here. Unchanged when it had none or cannot be read."""
     if not conversation_id:
         return text
     try:
@@ -82,7 +83,39 @@ async def _with_pictures(text: str, conversation_id: str | None) -> str:
     return f"{text}\n{note}" if note else text
 
 
-async def generate_title(first_message: str, conversation_id: str | None = None) -> str:
+async def _first_run(conversation_id: str | None) -> int | None:
+    """The run the title is made for (its `usage_ledger` row): the conversation's only one, so the one its first message
+    started. None with no run yet or with several: a title asked for later isn't known to be the first turn's."""
+    if not conversation_id:
+        return None
+    from sqlalchemy import select
+
+    from server.db import session as db_session
+    from server.db.models import Run
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            runs = (await db.execute(select(Run.id).where(Run.conversation_id == conversation_id).limit(2))).scalars().all()
+    except Exception:  # noqa: BLE001 — a title without its run in the ledger is still a title
+        return None
+    return runs[0] if len(runs) == 1 else None
+
+
+async def _taken_back(conversation_id: str | None) -> bool:
+    """A call misheard the first message, and he took it back: it only names the conversation, in his own window."""
+    from sqlalchemy import select
+
+    from server.db import session as db_session
+    from server.db.models import ArslanMessage
+    from server.orchestrator.memory import not_taken_back
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            return False is await db.scalar(select(not_taken_back()).where(
+                ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user").order_by(ArslanMessage.id).limit(1))
+    except Exception:  # noqa: BLE001 — not known: then it is named as any other
+        return False
+
+
+async def generate_title(first_message: str, conversation_id: str | None = None, *, cut: bool = True) -> str | None:
     """Generate a short conversation title from the user's first message only (D8): never the
     reply, which may carry local-only memory, and never the host's turn-context block.
 
@@ -90,31 +123,36 @@ async def generate_title(first_message: str, conversation_id: str | None = None)
     went to the vision slot's model when one is set (tool_loop._adapter_for_turn), so its words reach
     that turn's text model here for the first time — the words only, never the image.
 
-    Returns a cleaned string — never raises.
+    Returns a cleaned string — never raises. `cut` False: None where it would be the beginning of the message instead
+    of a model's title, so that is never stored as one (`conversation_titles`).
     """
+    from server.orchestrator.arslan import later_texts
     from server.orchestrator.turn_context import users_words
     first_message = str(users_words(first_message)).strip()
+    beginning = _fallback(first_message) if cut else None
     if conversation_id:
         from server.services import task_context
         try:
             if await task_context.is_temporary(conversation_id):
-                return "Temporary conversation"
+                return "Temporary conversation" if cut else None
         except Exception:  # noqa: BLE001 — a failed check is not permission to transmit
-            return _fallback(first_message)
+            return beginning
     try:
+        if conversation_id and await _taken_back(conversation_id):
+            return beginning
         # S3-M3 usage ledger: the title call is a standalone LLM call (no Run row,
         # no surrounding collecting region) — ledger it under scope="titler".
         from server.services import usage_ledger
 
-        async with usage_ledger.scope("titler", conversation_id):
+        async with usage_ledger.scope("titler", conversation_id, run_id=await _first_run(conversation_id)):
             adapter = await _adapter(conversation_id)
-            response = await adapter.chat(_SYSTEM, await _with_pictures(first_message, conversation_id))
+            response = await adapter.chat(_SYSTEM, await _with_pictures((await later_texts([first_message], []))[0], conversation_id))
         content = response.content
         if not content or not content.strip():
-            return _fallback(first_message)
+            return beginning
         cleaned = _clean(content)
         if not cleaned:
-            return _fallback(first_message)
+            return beginning
         return cleaned
     except Exception:  # noqa: BLE001
-        return _fallback(first_message)
+        return beginning

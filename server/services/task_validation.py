@@ -1,6 +1,7 @@
 """Task-owned deterministic evidence. Model prose cannot manufacture a verdict."""
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -125,10 +126,10 @@ def _file_saved_on_disk(rule, trace: list[dict], context: dict) -> tuple[str, st
         return "not_run", "file_target_unresolved", None, None
     named, guesses = _target_candidates(rule.target, trace, context)
     roots = list(context.get("roots") or [])
-    readable, missing = [], False
+    readable, missing, closed = [], False, functools.cache(file_reader._closed_ids)     # read once, at the first in a root
     for candidate, is_named in [*((p, True) for p in named), *((p, False) for p in guesses)]:
         try:
-            path, _root = file_reader.resolve(str(candidate), roots)
+            path, _root = file_reader.resolve(str(candidate), roots, closed)
         except NotReadable as exc:
             missing = missing or (is_named and exc.code == "missing")
             continue
@@ -157,9 +158,10 @@ def _read_named(target: str, trace: list[dict], context: dict) -> str | None:
     """L7: a named file's text as the host reads it, inside the readable folders only; None when it can't."""
     from server.services import file_reader
     named, guesses = _target_candidates(target, trace, context)
+    closed = file_reader._closed_ids()
     for candidate in dict.fromkeys([*named, *guesses]):
         try:
-            _path, data = file_reader.read_bytes(str(candidate), list(context.get("roots") or []))
+            _path, data = file_reader.read_bytes(str(candidate), list(context.get("roots") or []), closed)
         except (file_reader.NotReadable, OSError):
             continue
         return data.decode("utf-8", errors="replace")
@@ -348,7 +350,9 @@ def evaluate(check, text: str, artifacts: list[dict], trace: list[dict], context
             and item.get("args", {}).get("argv") == list(rule.argv)]
         if not executed:
             return {**base, "status": "not_run", "code": "command_not_executed"}
-        result = executed[-1].get("result") or {}
+        result = _ended(executed[-1].get("result") or {}, trace)
+        if result.get("background_task") and type(result.get("exit_code")) is not int:
+            return {**base, "status": "not_run", "code": "command_still_running"}
         if goal and type(result.get("exit_code")) is not int:
             # L7-5g: the host's run never started (the command gate refused it, its card was declined, or no time was
             # left): the check is not run, never a failed assertion.
@@ -369,6 +373,19 @@ def evaluate(check, text: str, artifacts: list[dict], trace: list[dict], context
         return {**base, "status": "not_run", "code": f"{rule.kind}_validator_unavailable"}
     return {**base, "status": "passed" if passed else "failed", "code": f"{rule.kind}_assertion",
             **({"measure": measure} if goal and measure is not None else {})}
+
+
+def _ended(result: dict, trace: list[dict]) -> dict:
+    """v0.1.69: a command that was handed back ends in a later `process` step: its exit code there, and all it
+    printed. Its result as it was while no step saw its end."""
+    task_id = result.get("background_task")
+    seen = [later for item in trace if task_id and item.get("tool") == "process"
+            and (later := item.get("result") or {}).get("id") == task_id]
+    code = next((later["exit_code"] for later in reversed(seen) if type(later.get("exit_code")) is int), None)
+    if code is None:
+        return result
+    output = "".join([str(result.get("stdout") or ""), *(str(later.get("output") or "") for later in seen)])
+    return {**result, "ok": code == 0, "exit_code": code, "stdout": output, "stderr": ""}
 
 
 async def validate_output(runtime, text: str, trace: list[dict], *, model_adapter=None, goal=None,
@@ -538,12 +555,12 @@ def unverified_links(text: str, report: dict) -> list[str]:
 def failure_output(text: str, report: dict, locale: str) -> str:
     """Never expose a failed artifact candidate as a working download link."""
     copy = {
-        "en": ("File not verified", "Some checks did not pass. Review the checks and remaining work in Task status before accepting this result."),
-        "zh": ("文件未验证", "部分检查未通过。请在任务状态中查看检查结果与未完成事项，本次结果尚未验收。"),
-        "ja": ("未検証のファイル", "一部の検証に失敗しました。タスクの状態で検証結果と残りの作業を確認してください。結果は未承認です。"),
-        "es": ("Archivo sin verificar", "Algunas comprobaciones fallaron. Revisa los resultados y el trabajo pendiente en el estado de la tarea antes de aceptar."),
-        "de": ("Datei nicht geprüft", "Einige Prüfungen sind fehlgeschlagen. Prüfe die Ergebnisse und offene Arbeit im Aufgabenstatus vor der Abnahme."),
-        "fr": ("Fichier non vérifié", "Certaines vérifications ont échoué. Consultez les résultats et le travail restant dans l’état de la tâche avant d’accepter."),
+        "en": ("File not verified", "Some checks did not pass, so this result is not verified."),
+        "zh": ("文件未验证", "部分检查未通过，本次结果尚未验证。"),  # lang-check: allow
+        "ja": ("未検証のファイル", "一部の検証に失敗しました。この結果は未検証です。"),
+        "es": ("Archivo sin verificar", "Algunas comprobaciones fallaron, así que este resultado está sin verificar."),
+        "de": ("Datei nicht geprüft", "Einige Prüfungen sind fehlgeschlagen, das Ergebnis ist also nicht geprüft."),
+        "fr": ("Fichier non vérifié", "Certaines vérifications ont échoué, ce résultat n’est donc pas vérifié."),
     }
     unavailable, warning = copy.get(locale, copy["en"])
     verified = {item.get("url") for item in report["artifacts"] if item["status"] == "passed"}

@@ -1,0 +1,13 @@
+Kestrel K2 field sensor, data sheet (invented)
+
+The K2 measures soil moisture, soil temperature and salinity at three depths: 10, 30 and 60 cm. It reports every fifteen minutes over LoRaWAN; the range is about 8 km in open country and 2 km in a town.
+
+Power: two lithium D cells last about four years. A solar cap (part K2-SC) extends that to eight years. The sensor warns when the charge falls below 15 percent.
+
+Operating temperature is -30 to 60 degrees Celsius. The housing is rated IP68 and withstands one metre of water for 48 hours.
+
+Calibration: the K2 is calibrated at the factory for loam. For sand or heavy clay choose the soil type in the app, otherwise moisture readings may be off by up to 12 percent.
+
+Mounting: drill a 50 mm hole, pour in slurry, press the probe down until the ring sits flush with the ground. Do not hammer it.
+
+Data is kept on the device for 90 days when there is no network and is sent later. Export is possible as CSV or through the HTTP interface.

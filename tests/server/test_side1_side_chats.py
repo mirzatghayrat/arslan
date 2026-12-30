@@ -169,7 +169,7 @@ async def test_a_side_chat_is_its_own_conversation_under_its_parent_at_its_newes
     assert (row.kind, row.parent_id, row.branch_message_id) == ("side", PARENT, ids[-1])
     # Learning off on its own row; memory and the rest are read through its parent, never copied.
     assert (row.no_memory, row.no_learning, row.temporary, row.project_id) == (False, True, False, None)
-    assert (row.cloud_memory_allowed, row.allow_sensitive, row.pinned) == (False, False, False)
+    assert row.pinned is False
 
 
 async def test_a_blank_one_branches_at_the_newest_message_its_parent_would_read(execution_db):
@@ -292,7 +292,7 @@ async def test_a_side_turn_runs_end_to_end_on_its_parents_part(execution_db, mon
         parents = (await session.execute(select(ArslanMessage.id).where(ArslanMessage.conversation_id == PARENT)
                                          )).scalars().all()
     assert said[0] == "what did that mean?" and said[-1].startswith("It meant the first one.")
-    assert run.no_learning is True and parents == ids
+    assert run.id and parents == ids
 
 
 # -- the outside-content mark (card, rule 3) ---------------------------------------------------------------------
@@ -389,7 +389,7 @@ def test_each_of_the_five_reads_and_reading_alone_is_not_the_rule():
 
 async def test_a_member_whose_traits_stop_saying_it_reads_is_dropped(execution_db, monkeypatch):
     monkeypatch.setitem(tool_defs.TRAITS, "list_dir", Traits(
-        effect="local_write", parallel=False, outside=False, saves=False))
+        effect="local_write", parallel=False, outside="own", saves=False))
     assert sorted(tool["key"] for tool in await arslan._side_tools()) == [k for k in FIVE if k != "list_dir"]
 
 
@@ -551,7 +551,7 @@ async def test_it_writes_no_memory_and_no_lesson_even_were_its_row_to_allow_lear
     async with execution_db.kw["bind"].begin() as db:
         await db.run_sync(migrate_legacy_sync)
     async with execution_db() as session:
-        session.add(ConversationContext(id=PARENT, kind="chat", cloud_memory_allowed=True, allow_sensitive=True))
+        session.add(ConversationContext(id=PARENT, kind="chat"))
         await session.commit()
     await _talk(execution_db)
     side = (await _start(execution_db))["conversation_id"]
@@ -711,7 +711,7 @@ async def test_a_side_chat_is_in_no_list_and_not_on_the_phone(client):
     assert (await client.get(f"/api/v1/phone/conversations/{side}/history")).status_code == 404
     assert (await client.get(f"/api/v1/phone/runs/{run}/files")).status_code == 404
     assert (await client.post(f"/api/v1/phone/conversations/{side}/update", json={"kind": "chat"})).status_code == 404
-    assert [r["id"] for r in (await client.get("/api/v1/runs")).json()] == [parent_run]       # the whole app's runs
+    assert [r["run_id"] for r in (await client.get("/api/v1/progress/runs")).json()["rows"]] == [parent_run]  # the whole app's
     # What the parent's conversation_search tool reads: never a side chat, by its kind alone (its memory switch is on).
     from server.services import conversation_search
     assert (await _row(client.db_maker, side)).no_memory is False
@@ -816,7 +816,7 @@ async def test_a_deleted_side_chat_stays_off_the_phone_and_out_of_the_whole_apps
         if restarted:
             sub_sessions._deleted.clear()            # a restart forgets this process's mark; the rows stay
         assert {path: (await client.get(path)).status_code for path in phone} == dict.fromkeys(phone, 404), restarted
-        assert [r["id"] for r in (await client.get("/api/v1/runs")).json()] == [parent_run]
+        assert [r["run_id"] for r in (await client.get("/api/v1/progress/runs")).json()["rows"]] == [parent_run]
         assert [t["state"]["task_id"] for t in (await client.get("/api/v1/tasks")).json()] == ["t-parent"]
         assert side not in [c["conversation_id"] for c in (await client.get("/api/v1/conversations")).json()]
         assert (await client.get("/api/v1/conversations/search", params={"q": "side needle"})).json() == []

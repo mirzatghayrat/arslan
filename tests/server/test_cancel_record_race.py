@@ -11,11 +11,11 @@ import pytest
 from sqlalchemy import select
 
 from server.db import session as db_session
-from server.db.models import ArslanMessage
+from server.db.models import ArslanMessage, Run
 from server.db.task_models import CompanionTask
-from server.services import approvals, task_context, task_repository, task_service
+from server.services import approvals, run_recorder, task_context, task_repository, task_service
 from tests.server import test_cap8b_memory_import as base
-from tests.server.conftest import build_ws_client
+from tests.server.conftest import SOON_S, build_ws_client
 from tests.server.test_cap8b_registered_tool import _Model, _turn_on
 
 post_turn, no_judge = base.post_turn, base.no_judge
@@ -85,6 +85,39 @@ def _cut_short(window_client, portal, monkeypatch, held_record):
     assert portal.call(_phases)[-1] == "running"   # the record is not written yet
 
 
+def test_a_window_closed_as_the_run_is_written_down_closes_and_the_run_has_its_end(window_client, portal, post_turn,
+                                                                                   monkeypatch):
+    """The server's end of a socket is cancelled again on every turn of the loop until it is out."""
+    _turn_on(monkeypatch, _Model("Hello."))
+    start, written = run_recorder.RunRecorder.start, threading.Event()
+
+    async def started(**kwargs):
+        recorder = await start(**kwargs)
+        written.set()
+        await asyncio.sleep(0.3)                # the window closes meanwhile
+        return recorder
+    monkeypatch.setattr(run_recorder.RunRecorder, "start", started)
+
+    def window():
+        with window_client.websocket_connect("/ws/arslan/main") as socket:
+            socket.receive_json()
+            socket.send_json({"type": "user_message", "content": "Hi"})
+            written.wait(15)
+    closing = threading.Thread(target=window, daemon=True)
+    closing.start()
+    closing.join(20)
+    assert written.is_set() and not closing.is_alive(), "the window never closed"
+
+    async def ends():
+        async with db_session.AsyncSessionLocal() as db:
+            return (await db.execute(select(Run.status, Run.ended_at.is_not(None)))).all()
+    assert portal.call(ends) == [("cancelled", True)]
+    deadline = time.monotonic() + 10
+    while portal.call(_phases) != ["cancelled"]:            # by a task of its own, which the window doesn't wait for
+        assert time.monotonic() < deadline, portal.call(_phases)
+        time.sleep(0.02)
+
+
 def test_the_next_turn_starts_after_the_cancel_record(window_client, portal, post_turn, monkeypatch):
     """The record is let go once the next turn has begun (its context loaded), and then lingers while that turn could
     create its task. The task is created only after the earlier one reads "cancelled", and the turn answers."""
@@ -134,18 +167,22 @@ def test_a_record_that_never_commits_costs_a_bounded_wait_and_a_resend(window_cl
     again" (web chatTaskErrorKey). The text is the window's to resend; the server keeps nothing of it."""
     _turn_on(monkeypatch, _Model("Hello.", "It is noon."))
     monkeypatch.setattr(task_service, "CANCEL_RECORD_WAIT_S", 0.3)
-    stuck = {}
+    stuck, waits, wait = {}, [], task_service._cancel_recorded
+
+    async def timed(conversation_id):              # the wait alone: how long the whole turn takes is the machine's
+        began = time.monotonic()
+        await wait(conversation_id)
+        waits.append(time.monotonic() - began)
 
     async def never_written(task_id):
         stuck["event"] = asyncio.Event()
         await stuck["event"].wait()
     _cut_short(window_client, portal, monkeypatch, never_written)
-    started = time.monotonic()
+    monkeypatch.setattr(task_service, "_cancel_recorded", timed)
     with window_client.websocket_connect("/ws/arslan/main") as window:
         window.receive_json()
         window.send_json({"type": "user_message", "content": "What is the time?"})
-        frames, waiting = _frames_until_end(window, seconds=10)
-    elapsed = time.monotonic() - started
+        frames, waiting = _frames_until_end(window, seconds=30)
 
     async def let_go():
         stuck["event"].set()
@@ -153,7 +190,7 @@ def test_a_record_that_never_commits_costs_a_bounded_wait_and_a_resend(window_cl
     assert not waiting, f"the next turn waited on the record without a bound: {frames}"
     assert frames[-1] == {"type": "error", "code": "TASK_REVIEW_REQUIRED", "message": "task_version_conflict",
                           "recoverable": True}, frames
-    assert elapsed < 5, elapsed
+    assert len(waits) == 1 and waits[0] < SOON_S, waits
     assert "What is the time?" not in portal.call(_user_messages)
 
 

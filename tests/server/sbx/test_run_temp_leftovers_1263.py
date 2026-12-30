@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 
 from server.services import command_sandbox, execution_context, leftover_processes, run_temp, terminal_exec
+from tests.server.conftest import SOON_S
 
 macos = pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(), reason="seatbelt is macOS-only")
 TOKEN = f"T1263{uuid.uuid4().hex[:8]}"
@@ -359,7 +360,8 @@ async def test_a_shell_loop_a_server_started_in_its_own_session_keeps_the_folder
 
 
 def _stop_by_cwd(one: Leftover, path: Path) -> None:
-    """This test's own shell loop: its session (its pid), signalled only while its working folder is the run's."""
+    """This test's own shell loop: its session (its pid), signalled only while its working folder is the run's. It has
+    gone when the whole group has: the loop's `sleep` can outlive the shell by a moment, in the same working folder."""
     if not one.pidfile.exists():
         return
     pid = int(one.pidfile.read_text())
@@ -367,9 +369,11 @@ def _stop_by_cwd(one: Leftover, path: Path) -> None:
         os.killpg(pid, signal.SIGKILL)
     for _ in range(200):
         try:
-            os.kill(pid, 0)
+            os.killpg(pid, 0)
         except ProcessLookupError:
             return
+        except PermissionError:          # macOS's answer while only its dead wait to be collected
+            pass
         time.sleep(0.05)
     raise AssertionError(f"shell loop {pid} never went")
 
@@ -384,7 +388,7 @@ def test_a_hold_taken_exclusive_by_a_command_never_stops_the_server(tmp_path):
     try:
         began = time.monotonic()
         assert run_temp.hold(6321) is None
-        assert time.monotonic() - began < 0.5
+        assert time.monotonic() - began < SOON_S           # the lock is held until the test ends
         run_temp.finish(6321)
         assert path.is_dir() and path in run_temp._kept
     finally:

@@ -7,14 +7,15 @@ user message, so only a scheduled task's user-chosen name is included.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.auth import require_auth
-from server.db.models import ArslanMessage, ScheduledTask
+from server.db.models import ScheduledTask
 from server.db.session import get_session
-from server.services import desktop_status, proactive_service, settings_service
+from server.services import app_events, conversation_titles, desktop_status, proactive_service, settings_service
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -22,7 +23,9 @@ router = APIRouter(dependencies=[Depends(require_auth)])
 @router.get("/desktop/status")
 async def get_desktop_status(after: int = Query(0, ge=0),
                              db: AsyncSession = Depends(get_session)) -> dict:
-    snapshot = await _under_commanders(db, desktop_status.snapshot(after), named=False)
+    read = desktop_status.snapshot(after)
+    desktop_status.polled()
+    snapshot = await _under_commanders(db, read, named=False)
     task_ids ={e["task_id"] for e in snapshot["events"] if e.get("task_id") is not None}
     names: dict[int, str] = {}
     if task_ids:
@@ -37,6 +40,25 @@ async def get_desktop_status(after: int = Query(0, ge=0),
     # Mobile bridge §6.1: the shell starts the Arslan Bridge only while this is on.
     snapshot["phone_bridge"] = await settings_service.phone_bridge_enabled(db)
     return snapshot
+
+
+class ShellEvent(BaseModel):
+    """What only the shell knows: a notification shown, held back or clicked, an update looked for or installed, and
+    that the user quits. A kind, an id (the notification's, or a version) and a word, each from `app_events.FROM_SHELL`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: str
+    id: str = ""
+    word: str = ""
+
+
+@router.post("/desktop/event")
+async def post_desktop_event(body: ShellEvent) -> dict:
+    """The shell's one way into the butler's records. `recorded` false: known already, or nothing to record it for."""
+    try:
+        return {"recorded": await app_events.report(body.kind, body.id, body.word)}
+    except ValueError:
+        raise HTTPException(status_code=422, detail="not an event of the shell's") from None
 
 
 @router.get("/island/feed")
@@ -63,17 +85,12 @@ async def get_island_feed(after: int = Query(0, ge=0),
 async def _under_commanders(db: AsyncSession, feed: dict, *, named: bool) -> dict:
     """SUB5b: these sum up the whole app, and on the Mac a sub-session is listed under its commander, so its work
     counts as the commander's (`desktop_status.under_commanders`). The island names the commander as the window's list
-    does, by its first message from the user; the status endpoint carries no text."""
+    does; the status endpoint carries no text."""
     from server.services import sub_sessions
     tops = await sub_sessions.commanders(db, desktop_status.conversations_in_view(feed))
     names: dict[str, str] = {}
     if tops and named:
-        first = select(ArslanMessage.conversation_id, func.min(ArslanMessage.id).label("mid")).where(
-            ArslanMessage.role == "user", ArslanMessage.conversation_id.in_(set(tops.values()))
-        ).group_by(ArslanMessage.conversation_id).subquery()
-        rows = await db.execute(select(first.c.conversation_id, ArslanMessage.display_content, ArslanMessage.content)
-                                .join(ArslanMessage, ArslanMessage.id == first.c.mid))
-        names = {cid: shown or content or "" for cid, shown, content in rows.all()}
+        names = {cid: name for cid, (name, _) in (await conversation_titles.shown(db, set(tops.values()))).items()}
     return desktop_status.under_commanders(feed, tops, names)
 
 
@@ -103,6 +120,6 @@ async def _hands_activity() -> dict | None:
 @router.get("/about")
 async def get_about() -> dict:
     """D2 (0.1.55): the running version and the latest release notes — for
-    Settings › About and the fresh-install check."""
+    the last line of Settings and the fresh-install check."""
     from server.services import release_notes
     return release_notes.about()

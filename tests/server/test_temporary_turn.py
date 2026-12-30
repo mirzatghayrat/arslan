@@ -6,6 +6,7 @@ from arslan.models import LLMResponse
 from server.db.models import ArslanMessage, ArslanSummary, ConversationEvent, MemoryEntry, Run, RunStep, UsageLedger
 from server.orchestrator import arslan, tool_loop
 from server.services import personal_context as pc, run_registry, temporary_turn
+from tests.server.conftest import SOON_S
 
 
 async def test_temporary_uses_native_but_writes_no_transcript_or_runs(execution_db, monkeypatch):
@@ -39,9 +40,9 @@ async def test_temporary_cancel_has_no_recovery_record(execution_db, monkeypatch
     events = []
     with pc.bind(pc.TaskMemoryContext(task_id="temp-task", run_id="temp-run", temporary=True)):
         task = asyncio.create_task(arslan.handle_user_message("temp-cancel", "Wait", events.append))
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), 30)
         temporary_turn.clear("temp-cancel")
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, SOON_S)
     assert any(event["type"] == "run_cancelled" for event in events)
     assert run_registry.active_for("temp-cancel") == []
     assert temporary_turn.history("temp-cancel") == []

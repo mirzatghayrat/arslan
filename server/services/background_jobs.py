@@ -17,23 +17,56 @@ import asyncio
 import contextvars
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from server.services import desktop_status, run_registry
+from arslan.aio import uncut
+from server.services import app_events, desktop_status, run_registry
 
 logger = logging.getLogger(__name__)
 
 MAX_CONCURRENT = 3
 MAX_CRITERIA = 5
+#: A second stop this soon does nothing more: a cancel in the clean-up of the first one can hang the job for good (the
+#: database driver never answers), or be lost, and the job works on. A later one counts, should the first have been lost.
+STOP_AGAIN_S = 1.0
+FORGET_WAIT_S = 1.0             # how long the end of a job that never began waits for its row to go
 _inside_job: contextvars.ContextVar[str | None] = contextvars.ContextVar("background_job", default=None)
 _slots: asyncio.Semaphore | None = None
+_line: asyncio.Lock | None = None               # jobs are written down, and wait for a slot, in the order they were started
+#: The id of a job a run started names that run: `start_placed` writes it, `started_by` reads it. Nothing else does.
+BY_RUN = "job-by-run"
+_BY_RUN = re.compile(BY_RUN + r"([0-9]+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+#: The tools that start one (`run_redact.started` counts their calls).
+START_TOOLS = ("start_background_work", "start_sub_session")
+
+
+def started_by(job_id: str) -> int | None:
+    match = _BY_RUN.fullmatch(job_id)
+    return match and int(match[1])
+
+
+def with_its_sub_sessions(run_id: int, conversation_id: str) -> set[int]:
+    """This run of this conversation, and the runs that are over of the sub-sessions it started, theirs included. One
+    still going is stopped by itself (`sub_sessions.stop_tree`), with what it started."""
+    runs = {run_id}
+    for job in _jobs.values():          # in the order they were started
+        if job.parent_id and job.conversation_id != conversation_id and started_by(job.job_id) in runs:
+            runs |= {run for run in job.runs if run_registry.get(run) is None}
+    return runs
 
 
 def inside_job() -> bool:
     return _inside_job.get() is not None
+
+
+def was_stopped() -> bool:
+    """Whether the job this code runs in was stopped (`stop`), and not cut by its time limit or the process ending."""
+    job = _jobs.get(_inside_job.get() or "")
+    return job is not None and job.stopped_at is not None
 
 
 def current_goal() -> str | None:
@@ -85,11 +118,18 @@ class Job:
     # SUB4: a summary turn's reports, each framed as outside content: given to the model after the goal, never stored
     # as the goal (the card and the task show the goal).
     reports: str | None = field(default=None, repr=False)
+    # What only the model is told (how a background command ended), after the goal like `reports`: never stored.
+    aside: str | None = field(default=None, repr=False)
+    wait_told: bool = field(default=True, repr=False)     # a restart while it waits is told of (`_write_down`)
+    runs: set[int] = field(default_factory=set, repr=False)       # every run it made, the first to the one at work
     results: dict = field(default_factory=dict)   # check_id -> status
     # INB9-a: its last validation report (codes, the file a check found), for the acceptance sheet.
     report: dict | None = field(default=None, repr=False)
     started_at: float = field(default_factory=time.time)
     task: asyncio.Task | None = field(default=None, repr=False)
+    stopped_at: float | None = field(default=None, repr=False)     # by `stop`: any other cancel is the process ending
+    begins: bool = field(default=False, repr=False)      # `_run` waits for its first step: a cancel now would leave no end
+    erased: bool = field(default=False, repr=False)       # "Erase all" came: a run it begins after that is erased when it ends
     # L7-3: a goal job's spec (`goal_mode.GoalSpec`); None for every other job. Only `start_goal` sets it, from the
     # user's Start: `start_background_work`'s goal string never does.
     goal_spec: object = field(default=None, repr=False)
@@ -208,8 +248,7 @@ def outcome_of(phase: str, results: dict, reason: str | None, *, glances: set | 
     """The one word the user sees. Only a task the validator marked succeeded is done, or (INB9-a) one whose only gap
     is a 👀: the task is waiting for nothing but the user's review, its answer was delivered, and the model's own
     criteria hold at least one check that is not a glance, every one of them passed. `answer-delivered` is not one of
-    them: a job whose criteria are all glances (the model turned every check into "look at it yourself") stays partial.
-    Its row stays `waiting_user`, so accepting the review (`task_repository.accept_review`) still closes it."""
+    them: a job whose criteria are all glances (the model turned every check into "look at it yourself") stays partial."""
     if phase == "succeeded":
         return "done"
     if phase == "cancelled":
@@ -255,6 +294,24 @@ def unreported() -> list[Job]:
     return [job for job in _jobs.values() if job.task is not None and not job.task.done()]
 
 
+def live() -> set[str]:
+    return {job.job_id for job in unreported()}
+
+
+def live_runs() -> set[int]:
+    """The runs of these jobs, and the runs that started them."""
+    return {run for job in unreported() for run in (*job.runs, started_by(job.job_id)) if run is not None}
+
+
+def forget(runs: set[int]) -> None:
+    """These runs' details were erased: their finished jobs, whose goal can be a tool's text (a `/goal`'s is typed), leave
+    the list."""
+    over = _jobs.keys() - live()
+    for job_id in [job_id for job_id in over if _jobs[job_id].goal_spec is None
+                   and {*_jobs[job_id].runs, started_by(job_id)} & runs]:         # it may never have begun
+        del _jobs[job_id]
+
+
 def sub_session_turns(conversation_id: str) -> set[asyncio.Task]:
     """SUB5b (card, rule 3): a sub-session's background turns not over yet. A message typed in its window waits for
     them (`ws.arslan`), as one typed during a chat turn does; an ordinary conversation's jobs never hold it up."""
@@ -263,7 +320,8 @@ def sub_session_turns(conversation_id: str) -> set[asyncio.Task]:
 
 async def start(conversation_id: str, goal: str, criteria: list[dict], *,
                 outside_seen: bool | Callable[[], bool], origin: str = "mac", parent_id: str | None = None,
-                reports: str | None = None) -> Job:
+                reports: str | None = None, aside: str | None = None, by_run: int | None = None,
+                wait_told: bool = True) -> Job:
     """S64-0: the job runs in a clean context, but its goal is someone's words, and every caller
     says whether they may carry outside content. A turn passes `untrusted.turn_so_far()`, asked
     when the job gets its slot: a queued job reads the history after that turn may have read more.
@@ -271,12 +329,14 @@ async def start(conversation_id: str, goal: str, criteria: list[dict], *,
     put together). SUB3: `parent_id` makes it a sub-session's job (`sub_sessions.start`). SUB4: `reports` makes it a
     summary turn (`sub_sessions`), its id marked so its spend counts in its tree after a restart too. SUB5b: any job
     in a sub-session is the sub-session's, whoever starts it (an accepted Inbox follow-up): its parent is read from
-    the stored kind (`sub_sessions.placement`)."""
+    the stored kind (`sub_sessions.placement`). `by_run`: the run this is started for, None when a person or the app
+    starts it; from `execution_context` or that run's own record, never from a text. `goal` is shown to the user as it
+    is, so what only the model is to read goes in `aside`."""
     _goal(goal)                     # refused before the placement read writes anything
     from server.services import sub_sessions
     placed = await sub_sessions.placement(conversation_id)
     return start_placed(conversation_id, goal, criteria, placed, outside_seen=outside_seen, origin=origin,
-                        parent_id=parent_id, reports=reports)
+                        parent_id=parent_id, reports=reports, aside=aside, by_run=by_run, wait_told=wait_told)
 
 
 def _goal(goal: str) -> str:
@@ -288,23 +348,33 @@ def _goal(goal: str) -> str:
 
 def start_placed(conversation_id: str, goal: str, criteria: list[dict], placed: tuple[str | None, str | None], *,
                  outside_seen: bool | Callable[[], bool], origin: str = "mac", parent_id: str | None = None,
-                 reports: str | None = None) -> Job:
+                 reports: str | None = None, aside: str | None = None, by_run: int | None = None,
+                 wait_told: bool = True) -> Job:
     """`start` once its `sub_sessions.placement` is read. Not async, so nothing can come between a caller's last
     check and the job's registration: SUB5a's `sub_sessions.start` reads the placement, checks the stop, then calls
     this, so a stop either refuses it or finds its job (`stop_tree`)."""
     from server.services import sub_sessions
     goal = _goal(goal)
+    if sub_sessions.taken_back(by_run):         # also the turn that a command's end wakes
+        raise sub_sessions.SubSessionError("sub_session_stopped")
     stored_parent, commander = placed
-    job = Job(job_id=f"{sub_sessions.SUMMARY_JOB if reports is not None else 'job-'}{uuid.uuid4()}",
+    kind = sub_sessions.SUMMARY_JOB if reports is not None else "job-" if by_run is None else f"{BY_RUN}{by_run}-"
+    job = Job(job_id=f"{kind}{uuid.uuid4()}",
               conversation_id=conversation_id, goal=goal, acceptance=criteria_to_acceptance(criteria),
               origin="phone" if origin == "phone" else "mac",
               outside_seen=True if outside_seen is None else outside_seen,   # None: nobody knows
-              parent_id=parent_id or stored_parent, commander=commander, reports=reports)
+              parent_id=parent_id or stored_parent, commander=commander, reports=reports, aside=aside,
+              wait_told=wait_told)
+    return _begin(job)
+
+
+def _begin(job: Job) -> Job:
     _forget_old_finished()
     _jobs[job.job_id] = job
+    app_events.note("job_queued", ref=job.job_id, conversation_id=job.conversation_id)
     # A clean context: the job must not inherit the starting turn's task,
     # budget, memory lease or save authority.
-    job.task = asyncio.get_running_loop().create_task(_run(job), context=contextvars.Context())
+    job.begins, job.task = True, asyncio.get_running_loop().create_task(_run(job), context=contextvars.Context())
     _emit(job)
     return job
 
@@ -319,11 +389,7 @@ def start_goal(conversation_id: str, task_id: str, spec, *, origin: str = "mac",
     job = Job(job_id=task_id, conversation_id=conversation_id, goal=_goal(spec.objective),
               acceptance=goal_mode.acceptance(spec), origin="phone" if origin == "phone" else "mac",
               outside_seen=resume is not None, goal_spec=spec, goal_resume=resume, goal_left=left)
-    _forget_old_finished()
-    _jobs[job.job_id] = job
-    job.task = asyncio.get_running_loop().create_task(_run(job), context=contextvars.Context())
-    _emit(job)
-    return job
+    return _begin(job)
 
 
 def goal_round(record, items: dict, budget) -> None:
@@ -357,7 +423,11 @@ def stop(conversation_id: str, job_id: str) -> bool:
     job = _jobs.get(job_id)
     if job is None or job.conversation_id != conversation_id or job.phase == "finished" or job.task is None:
         return False
-    job.task.cancel()
+    now = time.monotonic()
+    if job.stopped_at is None or now - job.stopped_at > STOP_AGAIN_S:
+        job.stopped_at = now
+        if not job.begins:                      # `_run` sees it as it begins
+            job.task.cancel()
     return True
 
 
@@ -389,18 +459,48 @@ def _job_sink(job: Job, downstream, *, counts_steps: bool = True):
     return sink
 
 
+async def _write_down(job: Job) -> None:
+    """Before the job waits for a slot: its task row, by which the next start tells of it if this process goes first
+    (`report_interrupted`). A goal has its row already, which says it is not started, or where it stopped."""
+    from server.services import task_service
+    try:
+        await task_service.record_waiting(job.job_id, job.conversation_id, job.goal, job.acceptance)
+    except Exception as exc:  # noqa: BLE001 — the job runs all the same
+        logger.warning("background job %s waits unrecorded: %s", job.job_id, getattr(exc, "code", type(exc).__name__))
+
+
+async def _never_began(job: Job) -> None:
+    from server.services import task_service
+    try:
+        await asyncio.wait({task_service.forget_waiting(job.job_id)}, timeout=FORGET_WAIT_S)
+    except asyncio.CancelledError:              # it goes on by itself, and logs a failure
+        pass
+
+
 async def _run(job: Job) -> None:
     from server.orchestrator import untrusted
-    global _slots
+    global _slots, _line
+    job.begins = False
     if _slots is None:
         _slots = asyncio.Semaphore(MAX_CONCURRENT)
+    if _line is None:
+        _line = asyncio.Lock()
     token = _inside_job.set(job.job_id)
     from server.services import terminal_exec
     terminal_exec.PYCACHE_APART.set(job.goal_spec is not None)    # L7-5: this job's task only (its own context)
-    final_text, phase, reason = "", "failed", "task_execution_failed"
+    final_text, phase, reason, cut = "", "failed", "task_execution_failed", False
     try:
+        if job.stopped_at is not None:
+            raise asyncio.CancelledError
+        if job.goal_spec is None:
+            async with _line:
+                if job.wait_told:
+                    await _write_down(job)
+            if job.stopped_at is not None:      # a second stop can end that write with the database's own error
+                raise asyncio.CancelledError
         async with _slots:
             job.phase = "running"
+            app_events.note("job_started", ref=job.job_id, conversation_id=job.conversation_id)
             if job.goal_spec is not None:   # L7-6: a resumed goal's card shows its round and receipts so far
                 from server.services import goal_command
                 try:
@@ -413,13 +513,13 @@ async def _run(job: Job) -> None:
             # each of its turns starts from it; NET-a: with the sites its goal, its criteria (the model reads them too)
             # and a summary turn's reports name, which else would be unknown at the proxy here, and pass. A site the
             # user typed here, in a `/goal` too, stays allowed (`net_policy._named`)
-            brought = (job.goal, json.dumps(job.acceptance, ensure_ascii=False, default=str), job.reports)
+            brought = (job.goal, json.dumps(job.acceptance, ensure_ascii=False, default=str), job.reports, job.aside)
             with untrusted.carried(job.outside_seen, text="\n\n".join(filter(None, brought))) as run:
                 final_text, phase, reason = await _execute(job)
             job.outside_seen = run["seen"]          # S64-0b: or one of its turns read outside content
             job.external_seen = bool(run["seen"])   # SUB4: only a job that ended on its own is believed
     except asyncio.CancelledError:
-        phase, reason = "cancelled", None
+        phase, reason, cut = "cancelled", None, job.stopped_at is None      # by nobody: the server is ending
     except Exception as exc:  # noqa: BLE001 — a job failure is reported, never raised into the loop
         logger.warning("background job %s failed: %s %s", job.job_id, type(exc).__name__,
                        getattr(exc, "code", ""))
@@ -427,16 +527,21 @@ async def _run(job: Job) -> None:
         _inside_job.reset(token)
         from server.registry import hands_tools
         hands_tools.forget_job(job.job_id)      # approvals never outlive their job
+        if job.goal_spec is None and not job.runs and (job.stopped_at is not None or phase != "cancelled"):
+            await _never_began(job)
         outcome = outcome_of(phase, job.results, reason, glances=job_glances(job))
         # Judged before the job reads as finished, so nothing shows "done" in between.
-        if outcome == "done" and await _goal_not_reached(job, final_text):
+        if outcome == "done" and job.stopped_at is None and await _goal_not_reached(job, final_text):
             outcome, reason = "blocked", "goal_not_reached"
+        if job.stopped_at is not None:          # wherever the stop landed: after the work too, whose answer is still posted
+            phase, reason, outcome = "cancelled", None, "stopped"
         if job.goal_spec is not None:
             phase, reason = await _goal_ended(job, phase, reason)
             from server.services import goal_mode
             job.goal_status = goal_mode.status_of(phase, reason)
         job.phase = "finished"
         job.outcome = outcome
+        app_events.note("job_ended", word="cut" if cut else outcome, ref=job.job_id, conversation_id=job.conversation_id)
         job.detail = reason or job.detail
         try:
             _emit(job)
@@ -464,11 +569,14 @@ async def _goal_ended(job: Job, phase: str, reason: str | None) -> tuple[str, st
     if not job.pausing or phase != "cancelled":
         return phase, reason
     from server.services.task_repository import repository
-    try:
+
+    async def pause():
         async with repository() as repo:
             await repo.pause_goal(job.job_id)
+    try:
+        await uncut(pause())                    # a second stop doesn't leave it between the two
         return "waiting_user", "goal_paused"
-    except Exception as exc:  # noqa: BLE001 — not paused: it stays stopped, as Stop leaves it
+    except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 — not paused: it stays stopped, as Stop leaves it
         logger.warning("goal %s not paused: %s", job.job_id, type(exc).__name__)
         return phase, reason
 
@@ -517,16 +625,18 @@ async def _goal_not_reached(job: Job, text: str) -> bool:
     """A job with no checks of its own is "done" as soon as it answers, also when the answer says
     it could not do it (seen 2026-10-04: "复制没做成" under a green check). The judge reads the goal
     and the answer (with what the user said on the job's cards, L7-5f: then as `job.accomplished.noted`); only a
-    confident "no" changes the word, and no answer leaves it as it was.
+    confident "no" changes the word, and no answer leaves it as it was. A stop ends the judging, not the job (`_run`).
     A job with its own checks was judged by them already."""
     if any(check.get("id") != "answer-delivered" for check in job.acceptance) or not text.strip():
         return False
     from server.services import judgment
-    # The job's own run; None for a job whose run took no step, which never noted one (`_job_sink`).
     point, facts = (("job.accomplished.noted", {"goal": job.goal, "answer": text, "user_notes": list(job.user_notes)})
                     if job.user_notes else ("job.accomplished", {"goal": job.goal, "answer": text}))
-    verdict = await judgment.judge(point, facts,
-                                   ref=job.job_id, conversation_id=job.conversation_id, run_id=job.run_id)
+    try:
+        verdict = await judgment.judge(point, facts,
+                                       ref=job.job_id, conversation_id=job.conversation_id, run_id=job.run_id)
+    except asyncio.CancelledError:
+        return False
     return verdict is not None and goal_missed(verdict.answer, verdict.probability)
 
 
@@ -548,28 +658,36 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
     from server.orchestrator import arslan, untrusted
     from arslan.execution_budget import BudgetExceeded, run_budget
     from server.db import session as db_session
-    from server.services import (approvals, host_run, permissions, personal_context, settings_service, steering,
-                                 sub_sessions, task_context, task_service)
+    from server.services import (approvals, execution_context, host_run, permissions, personal_context, settings_service,
+                                 steering, sub_sessions, task_context, task_service, tool_outputs)
     from server.services.task_repository import repository
     async with db_session.AsyncSessionLocal() as db:
         tier = await settings_service.background_job_budget(db)
     ctx = await task_context.load(job.conversation_id, user_message=job.goal)
-    ctx = replace(ctx, task_id=job.job_id, run_id=f"job-{job.job_id}", explicit_save_digest=None,
-                  explicit_save_ref=None, allow_global_save=False)    # SUB5c: `sub_folder` kept from the load
+    ctx = replace(ctx, task_id=job.job_id, run_id=f"job-{job.job_id}")    # SUB5c: `sub_folder` kept from the load
     # SUB3: a sub-session's cards are asked in its parent's conversation, and answered for the sub-session.
     confirmations = approvals.JobConfirmations(job.conversation_id, job_id=job.job_id,
                                                **({"ask_in": job.parent_id} if job.parent_id else {}))
     downstream = run_registry.make_emit(job.conversation_id)
+    output, cut = None, False
 
     async def function(conversation_id, instruction, emit):
+        nonlocal output
+
         async def body(sink):
-            if job.reports is not None:                  # SUB5a: its task row is written; a restart is this turn's
+            job.run_id = job.run_id or execution_context.current_run_id()       # also of one that calls no tool
+            job.runs.add(execution_context.current_run_id())
+            if job.erased:
+                tool_outputs.wait(job.runs)
+            if job.reports is not None:                  # SUB5a: also here, when it waited unrecorded
                 await sub_sessions.summing(job.job_id)
             goal = instruction
             if job.parent_id and job.outside_seen is not False:
                 goal = untrusted.wrap_external(goal)     # SUB3: a brief that may carry outside content, framed
             if job.reports is not None:
                 goal = f"{goal}\n\n{job.reports}"       # SUB4: a summary turn's reports, framed each
+            if job.aside:
+                goal = f"{goal}\n\n{job.aside}"
             runtime = task_service.current()
             try:
                 return await arslan.background_body(conversation_id, goal, _job_sink(job, sink), confirmations,
@@ -581,7 +699,8 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
                     job.files = list(dict.fromkeys((*job.files, *sub_sessions.files_written(runtime.trace))))
                     if runtime.limit_reason == "output_cut":     # file saved, last reply cut: the card says so
                         job.detail = "output_cut"
-        return await host_run.execute(conversation_id, instruction, emit, body, announce=False)
+        output = await host_run.execute(conversation_id, instruction, emit, body, announce=False)
+        return output
 
     # 0.1.61: everything the job asks (permissions.decide, Hands too) asks on its own card surface.
     with personal_context.bind(ctx), desktop_status.working(job.conversation_id, title=job.goal, kind="job",
@@ -599,7 +718,7 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
                                                                                  job.goal_spec.objective)}
                                                                 if job.goal_resume is not None else {}))
         except asyncio.CancelledError:
-            raise
+            cut = True                          # the task's row knows whether its work had ended by then
         except Exception as exc:  # noqa: BLE001 — the task row records the failure; read it below
             logger.exception("background job %s execution raised %s %s", job.job_id, type(exc).__name__,
                              getattr(exc, "code", ""))
@@ -611,16 +730,23 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
         finally:
             if goal_row:
                 steering.close_box(job.job_id)  # a note it never read goes back to the job's own queue
-    async with repository() as repo:
-        row = await repo.get(job.job_id)
-        for result in row.results or ():
-            job.results[result.get("check_id")] = result.get("status")
-        if row.results:
-            from server.services import task_validation
-            job.report = await task_validation.latest_report(repo, row)
-        job.budget_stop = budget_stop_of(row.budget or {}, pause_reason=row.pause_reason, tier=tier) or job.budget_stop
-        text = output if isinstance(output, str) else (output or {}).get("final") if isinstance(output, dict) else ""
-        return text or "", row.phase, row.pause_reason
+
+    async def ended():
+        async with repository() as repo:
+            row = await repo.get(job.job_id)
+            if cut and (output is None or row.phase in {"running", "verifying", "cancelled"}):
+                raise asyncio.CancelledError
+            if row.phase == "queued":           # its start was refused: this is still the row it waited under
+                return "", "failed", "task_execution_failed"
+            for result in row.results or ():
+                job.results[result.get("check_id")] = result.get("status")
+            if row.results:
+                from server.services import task_validation
+                job.report = await task_validation.latest_report(repo, row)
+            job.budget_stop = budget_stop_of(row.budget or {}, pause_reason=row.pause_reason, tier=tier) or job.budget_stop
+            text = output if isinstance(output, str) else (output or {}).get("final") if isinstance(output, dict) else ""
+            return text or "", row.phase, row.pause_reason
+    return (await uncut(ended()))[0]            # a stop from here on doesn't lose the answer (`_run`)
 
 
 _COUNTED = ("model_requests", "tool_calls", "tokens")
@@ -630,9 +756,7 @@ _CLOCK_LAG_S = 60.0      # a wall-clock stop's saved count may lag the clock by 
 def _reached(budget: dict) -> dict | None:
     """L7-5i: the limit the budget's own counts reached, a hard one always before a soft one: a counted hard limit;
     the hard wall clock (time used within `_CLOCK_LAG_S` of it: None here, the caller's wall-clock stop); then a
-    counted soft limit, the soft dollar limit a run before v0.1.67 had (below), the soft wall time.
-    None when none was reached."""
-    from arslan.execution_budget import HARD_OVER_SOFT
+    counted soft limit, the soft wall time. None when none was reached."""
     used, hard, soft = budget.get("used") or {}, budget.get("limits") or {}, budget.get("soft_limits") or {}
 
     def counted(limits: dict) -> dict | None:
@@ -649,11 +773,6 @@ def _reached(budget: dict) -> dict | None:
         return None                     # the hard clock fired, whatever soft count came before it
     if (stop := counted(soft)) is not None:
         return {**stop, "soft": True}
-    # DELETE-BY: v0.1.69 — only a run saved before v0.1.67 carries a dollar cap (it wrapped up at cap / HARD_OVER_SOFT).
-    spend = budget.get("spend") or {}
-    usd, cap = spend.get("usd"), spend.get("usd_cap")
-    if isinstance(usd, (int, float)) and isinstance(cap, (int, float)) and cap > 0 and usd >= cap / HARD_OVER_SOFT:
-        return {"reason": "usd", "used": f"${usd:.2f}", "limit": f"${cap / HARD_OVER_SOFT:.2f}", "soft": True}
     if timed and isinstance(soft_wall, (int, float)) and wall >= soft_wall:
         return {"reason": "wall_seconds", "used": round(wall), "limit": round(soft_wall), "soft": True}
     return None
@@ -661,6 +780,7 @@ def _reached(budget: dict) -> dict | None:
 
 def budget_stop_of(budget: dict, *, pause_reason: str | None, tier: str) -> dict | None:
     """What a job card says about the limit that stopped it, or None."""
+    from arslan.execution_budget import STOP_REASONS
     reason = budget.get("stop_reason")
     if not reason and pause_reason == "task_budget_exhausted":
         # L7-5i (L7-7 r3, T20): a goal that wrapped up at a soft limit records no stop reason either; it said
@@ -670,14 +790,8 @@ def budget_stop_of(budget: dict, *, pause_reason: str | None, tier: str) -> dict
         if reached is not None:
             return {**reached, "tier": tier}
         reason = "wall_seconds"   # asyncio.timeout ends the turn without recording a stop reason
-    if not reason:
+    if reason not in STOP_REASONS:      # none, or a stored one that names no limit: the card says it without counts
         return None
-    if reason == "usd":     # DELETE-BY: v0.1.69 — a run the dollar limit stopped before v0.1.67 still says so
-        spend = budget.get("spend") or {}
-        used, limit = spend.get("usd") or 0.0, spend.get("usd_cap")
-        if isinstance(limit, (int, float)):
-            return {"reason": reason, "used": f"${max(used, limit):.2f}", "limit": f"${limit:.2f}", "tier": tier}
-        return {"reason": reason, "used": f"${used:.2f}", "limit": None, "tier": tier}
     # A stop reason means that limit was reached; the last saved checkpoint
     # can lag the final count, so never show less than the limit.
     limit = (budget.get("limits") or {}).get(reason)
@@ -779,9 +893,10 @@ async def report_interrupted() -> int:
     """Boot pass, after `task_service.recover_interrupted`: jobs never survive a
     restart (they live in this process). Each one the restart cut short is
     closed as cancelled and its conversation is told, once, in plain words —
-    a job that silently vanished would look like it was still coming. SUB5a: then
-    each sub-session's parent that was still waiting is told, also for one whose job
-    never had a slot (`sub_sessions.report_restart`)."""
+    a job that silently vanished would look like it was still coming. One that still
+    waited for its slot (`_write_down`) is told that it had not begun. None is started
+    again. SUB5a: then each sub-session's parent that was still waiting is told
+    (`sub_sessions.report_restart`)."""
     from server.services import sub_sessions
     try:
         return await _report_interrupted_jobs()
@@ -797,7 +912,7 @@ async def _report_interrupted_jobs() -> int:
 
     from arslan.companion.memory import MemoryError
     from server.db import session as db_session
-    from server.db.models import CompanionTask
+    from server.db.models import CompanionTask, TaskAttempt
     from server.orchestrator import memory, untrusted
     from server.services import runtime_messages
     from server.services.task_repository import repository
@@ -815,9 +930,10 @@ async def _report_interrupted_jobs() -> int:
         async with repository() as repo:
             row = await repo.get(task_id, owner_id=owner_id)
             goal = (await repo.spec(row)).instruction[:200]
+            began = await repo.db.get(TaskAttempt, row.attempt_id) is not None
             await repo.cancel(task_id, owner_id=owner_id, reason="process_interrupted")   # INB7: not the user's cancel
         # S64-0b: the note names the goal, and nothing here knows whether it carries outside content.
-        note = runtime_messages.render("job_interrupted", locale, goal=goal)
+        note = runtime_messages.render("job_interrupted" if began else "job_not_begun", locale, goal=goal)
         try:
             await memory.add_message(conversation_id, "arslan", untrusted.job_result(note), display_content=note,
                                      job_outcome="interrupted")
@@ -860,9 +976,9 @@ async def _post_completed_goals() -> int:
 
 
 def _reset_for_tests() -> None:
-    global _slots
+    global _slots, _line
     for job in _jobs.values():
         if job.task is not None and not job.task.done():
             job.task.cancel()
     _jobs.clear()
-    _slots = None
+    _slots = _line = None

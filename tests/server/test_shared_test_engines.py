@@ -77,7 +77,7 @@ async def test_a_select_cancelled_before_its_fetch_does_not_hold_up_the_next_com
 
     try:
         task = asyncio.create_task(reader())
-        await asyncio.wait_for(parked.wait(), 5)
+        await asyncio.wait_for(parked.wait(), 30)
         task.cancel()
         try:
             await task

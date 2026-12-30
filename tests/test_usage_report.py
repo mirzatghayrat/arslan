@@ -228,11 +228,11 @@ def test_tool_failures_fold_mcp_and_skip_other_step_kinds(db):
                              "web_search": [(0, 0), (1, 0)], "other": [(0, 0), (2, 2)]}
 
 
-def test_the_report_counts_the_run_kinds_the_usage_page_counts():
+def test_the_report_counts_the_run_kinds_the_progress_page_counts():
     """One constant for both (server/run_kinds.py): the report counted only 'live' for weeks after chat
     turns became 'host', and every run-based table read 0."""
-    from server.api import usage
-    assert usage._RUN_KINDS is usage_report.USER_RUN_KINDS
+    from server.services import progress_page
+    assert progress_page.USER_RUN_KINDS is usage_report.USER_RUN_KINDS
 
 
 def test_a_chat_turn_is_recorded_under_a_kind_the_report_counts():

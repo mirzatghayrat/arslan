@@ -1,9 +1,9 @@
 /**
  * SIDE-2 (v0.1.64, card docs/plans/0164/SIDE-side-chat.md): the web side of side chats. A selection in a reply shows a
  * bar; "Start a side chat" branches at that reply with the selection waiting as a quote, and nothing is sent until the
- * user sends; "Bring back to main" fills the main input and sends nothing; "+" starts one at the newest message; a
- * closed tab keeps its side chat, which Overview lists, reopens and deletes; the outside-content line shows only on one
- * that started marked (the user, 2026-11-11, A and B).
+ * user sends; "Bring back to main" fills the main input and sends nothing; "+" starts one at the newest message; it
+ * takes pictures and files; closing its tab deletes it, with Undo; the outside-content line shows only on one that
+ * started marked (the user, 2026-11-11, A and B).
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ const { files, jobsApi, mcp, client, conv, sides, ws } = vi.hoisted(() => ({
   jobsApi: { list: vi.fn(), stop: vi.fn() },
   mcp: { listMcpServers: vi.fn(), reconnectMcpServer: vi.fn() },
   client: { fetchProviderModels: vi.fn(), updateProviderConfig: vi.fn(),
-    api: { runCheckpoint: vi.fn(), undoTurn: vi.fn(), extractAttachmentUrl: vi.fn(), extractAttachmentFile: vi.fn() } },
+    api: { runCheckpoint: vi.fn(), undoTurn: vi.fn(), extractAttachmentUrl: vi.fn(), extractAttachmentFile: vi.fn(), pastedPicture: vi.fn() } },
   conv: { get: vi.fn(), set: vi.fn(), clear: vi.fn() },
   sides: { list: vi.fn(), create: vi.fn(), remove: vi.fn() },
   ws: { handlers: new Map<string, (m: unknown) => void>(), sends: [] as { path: string; frame: unknown }[] },
@@ -30,6 +30,7 @@ vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), ...client
 vi.mock("../api/conversationModel", () => ({ conversationModelApi: conv }));
 vi.mock("../api/lessons", () => ({ lessonsApi: { folderRules: vi.fn().mockRejectedValue(new Error("none")) } }));
 vi.mock("../api/sideChats", () => ({ sideChatsApi: sides }));
+vi.mock("../lib/imagePayload", () => ({ fileToImagePayload: vi.fn(async (f: File) => ({ name: f.name, mime_type: "image/png", data: "QUJD" })) }));
 vi.mock("../components/BrowserReader", () => ({ default: () => <div data-testid="browser-reader" /> }));
 // A side chat's tab talks to its own conversation's socket; every frame it sends is recorded here.
 vi.mock("../hooks/useWebSocket", () => ({
@@ -46,7 +47,8 @@ import { useSettingsStore } from "../stores/settingsStore";
 import { useWorkbench } from "../stores/workbenchStore";
 import OrchestratorChat from "../components/OrchestratorChat";
 import Workbench from "../components/workbench/Workbench";
-import { composerDrafts } from "../lib/composerDrafts";
+import { ToastHost } from "../components/kit";
+import { composerDrafts, discardComposerDraft } from "../lib/composerDrafts";
 import { forgetBroughtBack, sideChatField } from "../lib/quote";
 
 const chat = (id: string, extra: Partial<SideChat> = {}): SideChat => ({ conversation_id: id, parent_id: "c1", branch_message_id: 42,
@@ -82,7 +84,7 @@ function select(replyId: string, word: string) {
 beforeAll(() => { Element.prototype.scrollIntoView = vi.fn(); });
 beforeEach(() => {
   useArslanStore.setState(initialArslanState(), true);
-  useWorkbench.setState({ open: true, tab: "overview", reader: null, folder: null, expanded: false, sides: {}, openSides: {}, sideQuotes: {} });
+  useWorkbench.setState({ open: true, tab: "overview", reader: null, folder: null, expanded: false, sides: {}, sideNumbers: {}, sideQuotes: {} });
   useSettingsStore.setState({ settings: { phone_bridge_enabled: false } } as never);
   files.home.mockResolvedValue({ path: null, project: null });
   files.conversationFiles.mockResolvedValue({ files: [] });
@@ -140,7 +142,7 @@ describe("Start a side chat", () => {
     select("42", "about a year");
     fireEvent.click(screen.getByTestId("selection-start-side"));
     await waitFor(() => expect(sides.create).toHaveBeenCalledWith("c1", 42));
-    const tab = await screen.findByTestId("workbench-side-tab-side-1");
+    const tab = await screen.findByTestId("workbench-tab-side-1");
     expect(tab).toHaveAttribute("aria-selected", "true");
     expect(tab).toHaveTextContent('sideChat.tab:{"n":1}');
     expect(screen.getByTestId("side-chat-tab")).toBeInTheDocument();
@@ -170,6 +172,125 @@ describe("Start a side chat", () => {
     expect(screen.queryByTestId("side-streaming")).toBeNull();
     expect(screen.getByTestId("side-reply")).toHaveTextContent("Roughly a year.");
   });
+
+  it("lists the web pages opened for a reply, as it ends and from the history", async () => {
+    await useWorkbench.getState().startSide("c1", 42);
+    mountBench();
+    const push = ws.handlers.get("/ws/arslan/side-1")!;
+    const opened_pages = [{ url: "https://drives.example/lifetime", title: "How long drives last" }];
+    act(() => { push({ type: "history", messages: [{ message_id: 6, role: "arslan", content: "Before.", opened_pages }] });
+      push({ type: "stream_start" }); push({ type: "stream_chunk", content: "Roughly a year." });
+      push({ type: "stream_end", message_id: 7, opened_pages }); });
+    const pills = screen.getAllByTestId("reply-pages");
+    expect(pills).toHaveLength(2);
+    fireEvent.click(pills[1]);
+    expect(within(screen.getAllByTestId("side-reply")[1]).getByTestId("page-host")).toHaveTextContent("drives.example");
+  });
+});
+
+describe("pictures and files in a side chat (v0.1.69)", () => {
+  const made = vi.fn(() => "blob:shown"), revoked = vi.fn();
+  beforeEach(() => {
+    URL.createObjectURL = made as never;
+    URL.revokeObjectURL = revoked as never;
+    client.api.extractAttachmentFile.mockResolvedValue({ text: "Budget: 1200", chars: 12, truncated: false });
+    client.api.pastedPicture.mockResolvedValue(new Blob(["x"]));
+    discardComposerDraft("side-1");
+  });
+  const picture = () => new File(["x"], "poster.png", { type: "image/png" });
+  const file = () => new File(["Budget"], "budget.md", { type: "text/markdown" });
+  const open = async () => {
+    await useWorkbench.getState().startSide("c1", 42);
+    mountBench();
+    return screen.findByTestId("side-input");
+  };
+  const tab = () => screen.getByTestId("side-chat-tab");
+  const drop = async (input: HTMLElement, list: File[]) => {
+    await act(async () => { fireEvent.drop(input.closest(".composer-box")!, { dataTransfer: { files: list, types: ["Files"] } }); });
+    await waitFor(() => expect(tab().querySelectorAll(".attach-chip")).toHaveLength(list.length));
+  };
+
+  it("a dropped picture and file go with the message in the main chat's own fields, and stay shown on it", async () => {
+    const input = await open();
+    await drop(input, [picture(), file()]);
+    expect(sent("/ws/arslan/side-1")).toEqual([]);
+    expect(screen.getByTestId("side-send")).toBeDisabled();                         // as in the main chat: words go with them
+    fireEvent.change(input, { target: { value: "Does the poster fit?" } });
+    fireEvent.click(screen.getByTestId("side-send"));
+    expect(sent("/ws/arslan/side-1")).toEqual([{ type: "user_message", content: "Does the poster fit?",
+      attached_context: "Budget: 1200", attached: [{ name: "poster.png" }, { name: "budget.md" }],
+      images: [{ name: "poster.png", mime_type: "image/png", data: "QUJD" }] }]);
+    const line = screen.getByTestId("side-user-line");
+    expect(within(line).getByAltText("poster.png")).toHaveAttribute("src", "blob:shown");
+    expect(line).toHaveTextContent("budget.md");
+    expect(line).toHaveTextContent("Does the poster fit?");
+    expect(revoked).not.toHaveBeenCalled();
+    expect(tab().querySelectorAll(".attach-chip")).toHaveLength(0);
+  });
+
+  it("a pasted picture is taken, and a typed address is not fetched", async () => {
+    const input = await open();
+    await act(async () => { fireEvent.paste(input, { clipboardData: { files: [picture()], getData: () => "" } }); });
+    await waitFor(() => expect(tab().querySelectorAll(".attach-chip")).toHaveLength(1));
+    fireEvent.paste(input, { clipboardData: { files: [], getData: () => "https://example.com/a" } });
+    fireEvent.change(input, { target: { value: "https://example.com/a " } });
+    await act(async () => { await new Promise((r) => setTimeout(r, 750)); });
+    expect(client.api.extractAttachmentUrl).not.toHaveBeenCalled();
+  });
+
+  it("a stored message shows its saved pictures, its picture lines taken out of the words", async () => {
+    await open();
+    const line = "[\u56fe\u7247:poster.png]";
+    act(() => ws.handlers.get("/ws/arslan/side-1")!({ type: "history", messages: [
+      { message_id: 5, role: "user", content: `Does it fit?\n${line}`, pasted: [{ name: "poster.png", id: "c/poster.png" }] }] }));
+    await waitFor(() => expect(client.api.pastedPicture).toHaveBeenCalledWith("c/poster.png"));
+    expect(screen.getByTestId("side-user-line")).toHaveTextContent("Does it fit?");
+    expect(screen.getByTestId("side-user-line")).not.toHaveTextContent(line);
+    expect(screen.getByTestId("pasted-picture")).toBeInTheDocument();
+  });
+
+  it("sends why a file was not read whole, and names one of which nothing was read", async () => {
+    const input = await open();
+    client.api.extractAttachmentFile.mockResolvedValueOnce({ text: "Budget: 12", chars: 10, truncated: true })
+      .mockResolvedValueOnce({ text: "", chars: 0, truncated: false });
+    await drop(input, [file(), new File(["x"], "blank.txt", { type: "text/plain" })]);
+    fireEvent.change(input, { target: { value: "Read these" } });
+    fireEvent.click(screen.getByTestId("side-send"));
+    expect((sent("/ws/arslan/side-1")[0] as { attached: unknown }).attached)
+      .toEqual([{ name: "budget.md", status: "truncated" }, { name: "blank.txt", status: "empty" }]);
+  });
+
+  it("a stored message still names what was attached, each once: a saved picture shows itself", async () => {
+    await open();
+    const line = "[\u56fe\u7247:poster.png]";
+    act(() => ws.handlers.get("/ws/arslan/side-1")!({ type: "history", messages: [
+      { message_id: 5, role: "user", content: `Does it fit?\n${line}`, pasted: [{ name: "poster.png", id: "c/poster.png" }],
+        attached: [{ name: "poster.png" }, { name: "budget.md", status: "truncated" }, { name: "map.png", status: "image_unavailable" },
+          { name: "notes.md", status: "something_new" }] },
+      { message_id: 6, role: "arslan", content: "Yes.", attached: [{ name: "never.md" }] }] }));
+    const told = await screen.findByTestId("side-user-line");
+    expect([...told.querySelectorAll(".sent-attachment__name")].map((x) => x.textContent)).toEqual(["budget.md", "map.png", "notes.md"]);
+    expect([...told.querySelectorAll(".sent-attachment__status")].map((x) => x.textContent))
+      .toEqual(["attach.delivery_truncated", "attach.delivery_image_unavailable"]);
+    expect(screen.getAllByTestId("pasted-picture")).toHaveLength(1);
+    expect(tab()).not.toHaveTextContent("never.md");
+  });
+
+  it("words and files not sent yet are still there after another tab was shown", async () => {
+    const input = await open();
+    await drop(input, [file()]);
+    fireEvent.change(input, { target: { value: "Half a question" } });
+    fireEvent.click(screen.getByTestId("workbench-tab-overview"));
+    expect(screen.queryByTestId("side-chat-tab")).toBeNull();
+    fireEvent.click(screen.getByTestId("workbench-tab-side-1"));
+    expect((screen.getByTestId("side-input") as HTMLTextAreaElement).value).toBe("Half a question");
+    expect(tab().querySelectorAll(".attach-chip")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("side-send"));
+    fireEvent.click(screen.getByTestId("workbench-tab-overview"));
+    fireEvent.click(screen.getByTestId("workbench-tab-side-1"));
+    expect((screen.getByTestId("side-input") as HTMLTextAreaElement).value).toBe("");
+    expect(tab().querySelectorAll(".attach-chip")).toHaveLength(0);
+  });
 });
 
 describe("Bring back to main", () => {
@@ -191,77 +312,112 @@ describe("Bring back to main", () => {
 describe('"+"', () => {
   it("starts a blank side chat at the newest message in one click: a POST with no branch", async () => {
     mountBench();
-    fireEvent.click(screen.getByTestId("workbench-new-side"));
+    fireEvent.click(screen.getByTestId("workbench-add"));
+    fireEvent.click(screen.getByTestId("workbench-add-side"));
     await waitFor(() => expect(sides.create).toHaveBeenCalledTimes(1));
     expect(sides.create.mock.calls[0][0]).toBe("c1");
     expect(sides.create.mock.calls[0][1] ?? null).toBeNull();
-    expect(await screen.findByTestId("workbench-side-tab-side-1")).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByTestId("workbench-tab-side-1")).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByTestId("side-quote")).toBeNull();
   });
 
   it("is not offered in a temporary conversation", () => {
     mountBench(true);
-    expect(screen.queryByTestId("workbench-new-side")).toBeNull();
+    fireEvent.click(screen.getByTestId("workbench-add"));
+    expect(screen.getByTestId("workbench-add-files")).toBeInTheDocument();
+    expect(screen.queryByTestId("workbench-add-browser")).toBeNull();
+    expect(screen.queryByTestId("workbench-add-side")).toBeNull();
   });
 });
 
-describe("closing, Overview's list, reopening and deleting", () => {
-  it("closing the selected tab falls back to Overview, and the side chat is still listed there, closed", async () => {
-    await useWorkbench.getState().startSide("c1", 42);
-    mountBench();
-    fireEvent.click(screen.getByTestId("workbench-side-close-side-1"));
-    expect(screen.queryByTestId("workbench-side-tab-side-1")).toBeNull();
+describe("closing a side chat deletes it, with Undo (the user, 2026-12-24)", () => {
+  const openTwo = () => { twoOpen(chat("side-1"), chat("side-2")); render(<ToastHost />); mountBench(); };
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+  afterEach(() => { vi.useRealTimers(); });
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  it("the tab goes at once and says so; the delete is sent only when Undo is over", async () => {
+    openTwo();
+    fireEvent.change(screen.getByTestId("side-input"), { target: { value: "not sent" } });
+    fireEvent.click(screen.getByTestId("workbench-close-side-1"));
+    expect(screen.queryByTestId("workbench-tab-side-1")).toBeNull();
     expect(screen.getByTestId("workbench-tab-overview")).toHaveAttribute("aria-selected", "true");
-    expect(useWorkbench.getState()).toMatchObject({ open: true, tab: "overview" });
-    const row = await screen.findByTestId("overview-side-side-1");
-    expect(row).toHaveTextContent('sideChat.tab:{"n":1}');
-    expect(row).toHaveTextContent("sideChat.closed");
-    expect(sides.remove).not.toHaveBeenCalled();                       // closing is not deleting
-  });
-
-  it("closing a tab that isn't selected leaves the selected tab alone", async () => {
-    await useWorkbench.getState().startSide("c1", 42);
-    await useWorkbench.getState().startSide("c1", 42);
-    mountBench();
-    fireEvent.click(screen.getByTestId("workbench-side-close-side-1"));
-    expect(screen.getByTestId("workbench-side-tab-side-2")).toHaveAttribute("aria-selected", "true");
-  });
-
-  it("lists the conversation's side chats from GET, and a row reopens its tab", async () => {
-    sides.list.mockResolvedValue([chat("side-a"), chat("side-b")]);
-    mountBench();
-    await waitFor(() => expect(sides.list).toHaveBeenCalledWith("c1"));
-    const rows = await screen.findAllByTestId("overview-side-open");
-    expect(rows.map((r) => r.textContent)).toEqual(['sideChat.tab:{"n":1}sideChat.closed', 'sideChat.tab:{"n":2}sideChat.closed']);
-    fireEvent.click(rows[1]);
-    expect(screen.getByTestId("workbench-side-tab-side-b")).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("side-chat-tab")).toBeInTheDocument();
-  });
-
-  it("deletes one side chat only after a confirm, naming it as a side chat", async () => {
-    sides.list.mockResolvedValue([chat("side-a"), chat("side-b")]);
-    mountBench();
-    const row = await screen.findByTestId("overview-side-side-a");
-    fireEvent.click(within(row).getByTestId("overview-side-delete"));
+    expect(screen.getByText("sideChat.deleted")).toBeInTheDocument();
+    await wait(4_000);
     expect(sides.remove).not.toHaveBeenCalled();
-    fireEvent.click(within(row).getByTestId("overview-side-confirm-delete"));
-    await waitFor(() => expect(sides.remove).toHaveBeenCalledWith("side-a"));
-    await waitFor(() => expect(screen.queryByTestId("overview-side-side-a")).toBeNull());
-    expect(screen.getByTestId("overview-side-side-b")).toBeInTheDocument();
+    expect(composerDrafts.get("side-1")).toBe("not sent");                          // Undo still has it
+    await wait(3_000);
+    expect(composerDrafts.has("side-1")).toBe(false);
+    expect(sides.remove).toHaveBeenCalledTimes(1);
+    expect(sides.remove).toHaveBeenCalledWith("side-1");
+    expect(screen.getByTestId("workbench-tab-side-2")).toBeInTheDocument();
+  });
+
+  it("Undo puts it back in its place and nothing is deleted, even with a list landing in between", async () => {
+    openTwo();
+    fireEvent.click(screen.getByTestId("workbench-close-side-1"));
+    await act(async () => { await useWorkbench.getState().loadSides("c1"); });
+    expect(screen.queryByTestId("workbench-tab-side-1")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "inbox.undo" }));
+    expect(useWorkbench.getState().sides.c1.map((c) => c.conversation_id)).toEqual(["side-1", "side-2"]);
+    await wait(8_000);
+    expect(sides.remove).not.toHaveBeenCalled();
+  });
+
+  it("a delete the server refuses puts it back and says so", async () => {
+    sides.remove.mockRejectedValueOnce(new Error("offline"));
+    openTwo();
+    fireEvent.click(screen.getByTestId("workbench-close-side-1"));
+    await wait(7_000);
+    expect(screen.getByTestId("workbench-tab-side-1")).toBeInTheDocument();
+    expect(screen.getByText("sideChat.deleteFailed")).toBeInTheDocument();
+  });
+
+  it("the others keep their names when one goes, Undo brings its name back, and a new one takes the next number", async () => {
+    sides.list.mockResolvedValue([chat("side-a"), chat("side-b")]);
+    render(<ToastHost />);
+    mountBench();
+    fireEvent.click(await screen.findByTestId("workbench-tab-side-a"));
+    fireEvent.click(screen.getByTestId("workbench-close-side-a"));
+    expect(screen.queryByTestId("workbench-tab-side-a")).toBeNull();
+    expect(screen.getByTestId("workbench-tab-side-b")).toHaveTextContent('sideChat.tab:{"n":2}');
+    sides.create.mockResolvedValue(chat("side-c"));
+    await act(async () => { await useWorkbench.getState().startSide("c1"); });
+    expect(screen.getByTestId("workbench-tab-side-c")).toHaveTextContent('sideChat.tab:{"n":3}');
+    fireEvent.click(screen.getByRole("button", { name: "inbox.undo" }));
+    expect(screen.getByTestId("workbench-tab-side-a")).toHaveTextContent('sideChat.tab:{"n":1}');
+  });
+
+  it("every side chat of the conversation has its tab, from GET; a press shows it", async () => {
+    sides.list.mockResolvedValue([chat("side-a"), chat("side-b")]);
+    mountBench();
+    fireEvent.click(await screen.findByTestId("workbench-tab-side-b"));
+    expect(screen.getByTestId("workbench-tab-side-b")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("side-chat-tab")).toBeInTheDocument();
+    expect(screen.queryByTestId("workbench-close-side-a")).toBeNull();      // the × is on the shown one alone
   });
 });
 
-describe("the outside-content line (the user, 2026-11-11, B)", () => {
-  it("shows only in a side chat that started marked", async () => {
+describe("what a side chat may do, and the outside-content line (the user, 2026-11-11, B; one press away since 2026-12-27)", () => {
+  it("is told by a press on Read-only, the outside line only in a side chat that started marked", async () => {
     sides.list.mockResolvedValue([chat("side-clean"), chat("side-marked", { outside_at_start: true })]);
     mountBench();
-    const rows = await screen.findAllByTestId("overview-side-open");
-    fireEvent.click(rows[0]);
+    fireEvent.click(await screen.findByTestId("workbench-tab-side-clean"));
     expect(screen.getByTestId("side-chat-tab")).toBeInTheDocument();
     expect(screen.queryByTestId("side-outside")).toBeNull();
-    fireEvent.click(screen.getByTestId("workbench-tab-overview"));
-    fireEvent.click((await screen.findAllByTestId("overview-side-open"))[1]);
+    fireEvent.click(screen.getByTestId("workbench-tab-side-marked"));
+    const press = screen.getByRole("button", { name: "panelHome.readOnly" });      // its word is always in view
+    expect(press).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("sideChat.scope")).not.toBeVisible();
+    expect(screen.getByTestId("side-outside")).not.toBeVisible();
+    fireEvent.click(press);
+    expect(press).toHaveAttribute("aria-expanded", "true");
+    expect(document.getElementById(press.getAttribute("aria-controls")!)).toBe(screen.getByTestId("side-limits"));
+    expect(screen.getByText("sideChat.scope")).toBeVisible();
+    expect(screen.getByTestId("side-outside")).toBeVisible();
     expect(screen.getByTestId("side-outside")).toHaveTextContent("sideChat.outside");
+    fireEvent.click(press);
+    expect(screen.getByText("sideChat.scope")).not.toBeVisible();
   });
 });
 
@@ -290,8 +446,7 @@ describe("the client calls", () => {
 /** Two side chats with a tab each, `first` selected; each tab's socket gets one reply when it is shown. */
 function twoOpen(first: SideChat, second: SideChat) {
   sides.list.mockResolvedValue([first, second]);
-  useWorkbench.setState({ sides: { c1: [first, second] }, openSides: { c1: [first.conversation_id as never, second.conversation_id as never] },
-    tab: first.conversation_id as never });
+  useWorkbench.setState({ sides: { c1: [first, second] }, tab: first.conversation_id as never });
 }
 const replyIn = (id: string, text: string) => act(() => ws.handlers.get(`/ws/arslan/${id}`)!({ type: "history", messages: [
   { message_id: 1, role: "user", content: "Q" }, { message_id: 2, role: "arslan", content: text }] }));
@@ -341,7 +496,7 @@ describe("from_side_chat on the main send (PR #952)", () => {
     mountBench();
     replyIn("side-m", "From the marked one.");
     fireEvent.click(screen.getByTestId("side-bring-back"));
-    fireEvent.click(screen.getByTestId("workbench-side-tab-side-n"));
+    fireEvent.click(screen.getByTestId("workbench-tab-side-n"));
     replyIn("side-n", "From the clean one.");
     fireEvent.click(screen.getByTestId("side-bring-back"));          // the more recent one, but clean
     expect(mainInput().value).toBe("> From the marked one.\n\n> From the clean one.\n\n");
@@ -357,13 +512,13 @@ describe("a side chat's frames stay in its own tab", () => {
     twoOpen(chat("side-p"), chat("side-q"));
     mountBench();
     const late = ws.handlers.get("/ws/arslan/side-p")!;
-    fireEvent.click(screen.getByTestId("workbench-side-tab-side-q"));
+    fireEvent.click(screen.getByTestId("workbench-tab-side-q"));
     act(() => { late({ type: "stream_start" }); late({ type: "stream_chunk", content: "LEAKED" }); });
     expect(screen.getByTestId("side-chat-tab")).not.toHaveTextContent("LEAKED");
     expect(screen.queryByTestId("side-streaming")).toBeNull();
-    fireEvent.click(screen.getByTestId("workbench-side-close-side-p"));
+    act(() => { useWorkbench.getState().hideSide("c1", "side-p"); });
     act(() => { late({ type: "stream_chunk", content: " more" }); late({ type: "stream_end", message_id: 9 }); });
-    fireEvent.click(screen.getByTestId("workbench-side-tab-side-q"));
+    fireEvent.click(screen.getByTestId("workbench-tab-side-q"));
     expect(screen.getByTestId("side-chat-tab")).not.toHaveTextContent("LEAKED");
     expect(screen.queryByTestId("side-reply")).toBeNull();
   });

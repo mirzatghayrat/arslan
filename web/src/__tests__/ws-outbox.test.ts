@@ -6,7 +6,7 @@
  * away destroyed the only copy. Zero errors anywhere.
  *
  * Contract now: send() while not-OPEN QUEUES; the queue FLUSHES in order on
- * open; a genuinely-open socket still sends immediately.
+ * open, once the history it brings is here; a genuinely-open socket still sends immediately.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ReconnectingSocket } from "../api/ws";
@@ -26,7 +26,8 @@ class FakeWS {
     this.sent.push(d);
   }
   close() { this.readyState = 3; }
-  open() { this.readyState = 1; this.onopen?.(); }
+  /** As the server does it: the conversation's history is the first thing a connection brings. */
+  open() { this.readyState = 1; this.onopen?.(); this.onmessage?.({ data: '{"type":"history","messages":[]}' }); }
 }
 
 beforeEach(() => {

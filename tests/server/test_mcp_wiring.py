@@ -19,6 +19,7 @@ from server.db.models import MCPServer
 from server.mcp import discovery, session
 from server.mcp import supervisor as sm
 from server.services import capability_list, mcp_service
+from tests.server.conftest import SOON_S
 
 
 async def _seed(maker, sid=1, **kw):
@@ -413,7 +414,7 @@ async def test_a_connect_whose_start_was_overtaken_answers_with_the_next_start(e
     monkeypatch.setattr(session.manager, "_open_session", open_)
     connect = asyncio.create_task(mcp_service.connect(1))
     try:
-        await asyncio.wait_for(first_open.wait(), 5)
+        await asyncio.wait_for(first_open.wait(), 30)
         await session.manager.drop(1)              # e.g. set_folders while it started
     finally:
         release.set()
@@ -476,7 +477,7 @@ async def test_a_start_whose_session_died_under_another_lister_never_ends_ready(
     monkeypatch.setattr(discovery, "_write", gated_write)
     start = asyncio.create_task(own_supervisor.restart(1))
     try:
-        await asyncio.wait_for(listed.wait(), 5)
+        await asyncio.wait_for(listed.wait(), 30)
         with pytest.raises(McpError):             # another caller lists on the live session: dead
             await session.manager.list_tools({"id": 1, "live_only": True})
         assert session.manager.cached(1) is None
@@ -527,7 +528,7 @@ def _a_yes_to_every_card():
 @pytest.mark.usefixtures("_a_yes_to_every_card")
 async def test_a_tool_error_echoing_the_servers_key_is_masked_wherever_it_goes(execution_db, monkeypatch):
     """F3 (review I-2, P4): the executor masks both failure texts — a tool's own error and a failed
-    call — before it stores them and before the model reads them. The server's own key reaches
+    call — before the model reads them, and stores only which kind it was. The server's own key reaches
     neither mcp_servers.last_error, the server list, the Capabilities rows, the /connect fallback
     nor the tool result in plain form."""
     from server.mcp import executor
@@ -540,20 +541,21 @@ async def test_a_tool_error_echoing_the_servers_key_is_masked_wherever_it_goes(e
 
     async def call_failed(server, name, args):
         raise RuntimeError(f"upstream rejected {secret}")
-    for fake, said in ((tool_error, "invalid key ****"), (call_failed, "upstream rejected ****")):
+    for fake, said, kind in ((tool_error, "invalid key ****", "the tool answered with an error"),
+                             (call_failed, "upstream rejected ****", "failed (RuntimeError)")):
         monkeypatch.setattr(session.manager, "call_tool", fake)
         out = await executor.MCPProxyExecutor(1, "t").execute({})
         assert out["ok"] is False and said in out["error"] and secret not in out["error"]
         async with execution_db() as db:
             stored = (await db.get(MCPServer, 1)).last_error
-        assert said in stored and secret not in stored
+        assert stored.endswith(f"call_tool t: {kind}")
     async with execution_db() as db:
         (await db.get(MCPServer, 1)).status = "error"          # a row the Capabilities page details
         await db.commit()
     (listed,) = await mcp_service.list_servers()
     rows = {r["key"]: r for r in await capability_list._mcp_rows()}
     served = [listed["last_error"], rows["mcp:1"]["detail"], await mcp_service.last_error_text(1)]
-    assert all("****" in text and secret not in text for text in served)
+    assert all("failed (RuntimeError)" in text and secret not in text for text in served)
 
 
 async def test_the_boot_reset_retry_spares_a_ready_this_process_wrote(execution_db, own_supervisor, monkeypatch):
@@ -621,7 +623,7 @@ async def test_an_install_test_survives_one_overtaken_start(execution_db, own_su
     monkeypatch.setattr(session.manager, "_open_session", open_)
     test = asyncio.create_task(capability_flow.test_mcp("src5"))
     try:
-        await asyncio.wait_for(first_open.wait(), 5)
+        await asyncio.wait_for(first_open.wait(), 30)
         await session.manager.drop(5)
     finally:
         release.set()
@@ -667,7 +669,7 @@ async def test_boot_never_waits_for_the_forgotten_prune_and_logs_its_failure(own
 
     def slow_failing_prune():
         began.set()
-        release.wait(5)
+        release.wait(60)                       # longer than the wait below: a boot that waits for it is still seen
         raise OSError("the Trash is not writable")
     monkeypatch.setattr(session, "prune_forgotten", slow_failing_prune)
 
@@ -678,7 +680,7 @@ async def test_boot_never_waits_for_the_forgotten_prune_and_logs_its_failure(own
     monkeypatch.setenv("ARSLAN_MCP_SUPERVISOR", "1")
     with caplog.at_level(logging.WARNING, logger="server.main"):
         try:
-            assert await asyncio.wait_for(main._start_mcp_supervisor(), 2) is True   # not held up
+            assert await asyncio.wait_for(main._start_mcp_supervisor(), SOON_S) is True   # not held up
             assert await asyncio.to_thread(began.wait, 5)
         finally:
             release.set()
@@ -717,10 +719,10 @@ async def test_an_edit_during_a_connects_tool_write_is_followed_not_failed(execu
     connect = asyncio.create_task(mcp_service.connect(1))
     edit = None
     try:
-        await asyncio.wait_for(listed.wait(), 5)
+        await asyncio.wait_for(listed.wait(), 30)
         edit = asyncio.create_task(mcp_service.restart_after_edit(1))
         if slow_close:
-            await asyncio.wait_for(closing.wait(), 5)
+            await asyncio.wait_for(closing.wait(), 30)
         else:
             await asyncio.wait_for(edit, 5)
         write_gate.set()
@@ -803,7 +805,7 @@ async def test_an_http_start_whose_session_died_under_another_lister_says_the_co
     monkeypatch.setattr(discovery, "_write", gated_write)
     start = asyncio.create_task(own_supervisor.restart(1))
     try:
-        await asyncio.wait_for(listed.wait(), 5)
+        await asyncio.wait_for(listed.wait(), 30)
         with pytest.raises(McpError):
             await session.manager.list_tools({"id": 1, "live_only": True})
     finally:

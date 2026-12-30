@@ -1,0 +1,1869 @@
+[
+{
+"id": "words-zh-01",
+"kind": "words",
+"lang": "zh",
+"q": "押金什么时候退给我？",
+"answer": [
+"七个工作日内无息退还"
+]
+},
+{
+"id": "words-zh-02",
+"kind": "words",
+"lang": "zh",
+"q": "这房子可以养狗吗？家里能养宠物不",
+"answer": [
+"体重不超过十公斤的犬只"
+]
+},
+{
+"id": "words-zh-03",
+"kind": "words",
+"lang": "zh",
+"q": "我想提前解约要付多少违约金",
+"answer": [
+"相当于一个月租金的违约金"
+]
+},
+{
+"id": "words-zh-04",
+"kind": "words",
+"lang": "zh",
+"q": "冬天供暖费谁出？",
+"answer": [
+"冬季集中供暖费由甲方承担"
+]
+},
+{
+"id": "words-zh-05",
+"kind": "words",
+"lang": "zh",
+"q": "热水器显示 E1 是什么意思",
+"answer": [
+"E1：点火失败"
+]
+},
+{
+"id": "words-zh-06",
+"kind": "words",
+"lang": "zh",
+"q": "滤网多久清洗一次？",
+"answer": [
+"每半年清洗一次进水口滤网"
+]
+},
+{
+"id": "words-zh-07",
+"kind": "words",
+"lang": "zh",
+"q": "热水器保修几年啊",
+"answer": [
+"整机保修三年"
+]
+},
+{
+"id": "words-zh-08",
+"kind": "words",
+"lang": "zh",
+"q": "Kestrel 的 beta 定在哪一天？",
+"answer": [
+"beta 定在 9 月 26 日"
+]
+},
+{
+"id": "words-zh-09",
+"kind": "words",
+"lang": "zh",
+"q": "为什么正式版要推迟",
+"answer": [
+"正式版推迟到十一月"
+]
+},
+{
+"id": "words-zh-10",
+"kind": "words",
+"lang": "zh",
+"q": "数据库的备份是怎么安排的？",
+"answer": [
+"每晚两点做增量备份"
+]
+},
+{
+"id": "words-zh-11",
+"kind": "words",
+"lang": "zh",
+"q": "Android 蓝牙断开的问题谁在查？",
+"answer": [
+"后台超过十五分钟会断开蓝牙"
+]
+},
+{
+"id": "words-zh-12",
+"kind": "words",
+"lang": "zh",
+"q": "日志现在保留多少天",
+"answer": [
+"保留期从 90 天缩短到 30 天"
+]
+},
+{
+"id": "words-zh-13",
+"kind": "words",
+"lang": "zh",
+"q": "缆车多少钱",
+"answer": [
+"单程票价 65 元"
+]
+},
+{
+"id": "words-zh-14",
+"kind": "words",
+"lang": "zh",
+"q": "想看萤火虫要几月份去？",
+"answer": [
+"只有六月到八月能看到"
+]
+},
+{
+"id": "words-zh-15",
+"kind": "words",
+"lang": "zh",
+"q": "环湖一圈有多少公里？",
+"answer": [
+"全程 23 公里"
+]
+},
+{
+"id": "words-zh-16",
+"kind": "words",
+"lang": "zh",
+"q": "AB-2047 订的是什么型号？",
+"answer": [
+"型号ＫＸ－９００"
+]
+},
+{
+"id": "words-zh-17",
+"kind": "words",
+"lang": "zh",
+"q": "碳粉盒到货了没有",
+"answer": [
+"碳粉盒２０个"
+]
+},
+{
+"id": "words-zh-18",
+"kind": "words",
+"lang": "zh",
+"q": "复印纸受潮怎么处理的？",
+"answer": [
+"其中两箱受潮"
+]
+},
+{
+"id": "words-zh-19",
+"kind": "words",
+"lang": "zh",
+"q": "关掉窗口以后任务还会继续跑吗？",
+"answer": [
+"后台 job 可以在应用服务继续运行时执行"
+]
+},
+{
+"id": "words-zh-20",
+"kind": "words",
+"lang": "zh",
+"q": "Mac 关机的时候 iPhone 还能干活吗",
+"answer": [
+"手机并不能让一台已经关机的 Mac 继续工作",
+"Mac 不可用时消息会在 iCloud 等待"
+]
+},
+{
+"id": "words-zh-21",
+"kind": "words",
+"lang": "zh",
+"q": "二维码的有效期是多久？",
+"answer": [
+"有效期不超过 600 秒"
+]
+},
+{
+"id": "words-zh-22",
+"kind": "words",
+"lang": "zh",
+"q": "手机发过来的文件最大能多大",
+"answer": [
+"文件上限为 20 MiB"
+]
+},
+{
+"id": "words-zh-23",
+"kind": "words",
+"lang": "zh",
+"q": "全文检索和向量是怎么融合排名的？",
+"answer": [
+"通过 RRF 把排名融合"
+]
+},
+{
+"id": "words-zh-24",
+"kind": "words",
+"lang": "zh",
+"q": "删除记忆之后旧备份会不会把它带回来？",
+"answer": [
+"降低旧备份让已删除记忆重新出现的可能"
+]
+},
+{
+"id": "words-zh-25",
+"kind": "words",
+"lang": "zh",
+"q": "怎么撤回 Arslan 对文件的改动？",
+"answer": [
+"“撤回这一轮”（在回复的 ⋯ 下）会把文件放回去"
+]
+},
+{
+"id": "words-zh-26",
+"kind": "words",
+"lang": "zh",
+"q": "审批卡片在 Mac 上等多长时间？",
+"answer": [
+"卡片在 Mac 上等待 30 分钟"
+]
+},
+{
+"id": "words-zh-27",
+"kind": "words",
+"lang": "zh",
+"q": "能不能限制每个任务花的金额？",
+"answer": [
+"每个任务的上限已在 0.1.67 移除"
+]
+},
+{
+"id": "words-zh-28",
+"kind": "words",
+"lang": "zh",
+"q": "为什么版本号一直是 0.1.x",
+"answer": [
+"五十多个编号反映了迭代历程"
+]
+},
+{
+"id": "words-en-01",
+"kind": "words",
+"lang": "en",
+"q": "How many days of annual leave do I get?",
+"answer": [
+"27 days of paid holiday"
+]
+},
+{
+"id": "words-en-02",
+"kind": "words",
+"lang": "en",
+"q": "When do I need a doctor's note?",
+"answer": [
+"From the fourth day you need a doctor's note"
+]
+},
+{
+"id": "words-en-03",
+"kind": "words",
+"lang": "en",
+"q": "Can I work from abroad for a while?",
+"answer": [
+"limited to 20 days a year"
+]
+},
+{
+"id": "words-en-04",
+"kind": "words",
+"lang": "en",
+"q": "what is the notice period if I leave after four years",
+"answer": [
+"three months after that"
+]
+},
+{
+"id": "words-en-05",
+"kind": "words",
+"lang": "en",
+"q": "Which receipts should I keep?",
+"answer": [
+"Keep receipts for anything over 15 pounds"
+]
+},
+{
+"id": "words-en-06",
+"kind": "words",
+"lang": "en",
+"q": "How often do I have to feed the starter in the fridge?",
+"answer": [
+"it survives three weeks without feeding"
+]
+},
+{
+"id": "words-en-07",
+"kind": "words",
+"lang": "en",
+"q": "how much water goes in one loaf",
+"answer": [
+"350 g water"
+]
+},
+{
+"id": "words-en-08",
+"kind": "words",
+"lang": "en",
+"q": "Why is my crust so pale?",
+"answer": [
+"A pale crust means the oven was too cold"
+]
+},
+{
+"id": "words-en-09",
+"kind": "words",
+"lang": "en",
+"q": "How long does the bulk rise take?",
+"answer": [
+"the bulk rise takes about four hours"
+]
+},
+{
+"id": "words-en-10",
+"kind": "words",
+"lang": "en",
+"q": "How far does the K2 sensor reach?",
+"answer": [
+"the range is about 8 km"
+]
+},
+{
+"id": "words-en-11",
+"kind": "words",
+"lang": "en",
+"q": "is the K2 housing waterproof? rated IP what",
+"answer": [
+"The housing is rated IP68"
+]
+},
+{
+"id": "words-en-12",
+"kind": "words",
+"lang": "en",
+"q": "How do I mount the probe?",
+"answer": [
+"drill a 50 mm hole"
+]
+},
+{
+"id": "words-en-13",
+"kind": "words",
+"lang": "en",
+"q": "What happens to sensor data when there is no network?",
+"answer": [
+"Data is kept on the device for 90 days"
+]
+},
+{
+"id": "words-en-14",
+"kind": "words",
+"lang": "en",
+"q": "How much is the excess for collision damage?",
+"answer": [
+"an excess of 900 euros"
+]
+},
+{
+"id": "words-en-15",
+"kind": "words",
+"lang": "en",
+"q": "Can I take the rental car to Switzerland?",
+"answer": [
+"allowed inside the EU and Switzerland"
+]
+},
+{
+"id": "words-en-16",
+"kind": "words",
+"lang": "en",
+"q": "what does an additional driver cost",
+"answer": [
+"An additional driver costs 7 euros a day"
+]
+},
+{
+"id": "words-en-17",
+"kind": "words",
+"lang": "en",
+"q": "Do I have to return it with a full tank?",
+"answer": [
+"Return the car with a full tank"
+]
+},
+{
+"id": "words-en-18",
+"kind": "words",
+"lang": "en",
+"q": "What happens to a running task when I close the window?",
+"answer": [
+"a background job can run while the app"
+]
+},
+{
+"id": "words-en-19",
+"kind": "words",
+"lang": "en",
+"q": "How long is the QR code valid?",
+"answer": [
+"valid for at most 600 seconds"
+]
+},
+{
+"id": "words-en-20",
+"kind": "words",
+"lang": "en",
+"q": "Which encryption does the bridge use?",
+"answer": [
+"encrypts and authenticates with ChaCha20-Poly1305"
+]
+},
+{
+"id": "words-en-21",
+"kind": "words",
+"lang": "en",
+"q": "How big can a file from the phone be?",
+"answer": [
+"Files are limited to 20 MiB"
+]
+},
+{
+"id": "words-en-22",
+"kind": "words",
+"lang": "en",
+"q": "Can I use a local model with Arslan?",
+"answer": [
+"including an OpenAI-compatible local server"
+]
+},
+{
+"id": "words-en-23",
+"kind": "words",
+"lang": "en",
+"q": "Does learning change the model weights?",
+"answer": [
+"it does not change foundation-model weights"
+]
+},
+{
+"id": "words-en-24",
+"kind": "words",
+"lang": "en",
+"q": "Can I undo what a turn did to my files?",
+"answer": [
+"\"Undo this turn\" (under ⋯ on the reply) puts the files back"
+]
+},
+{
+"id": "words-en-25",
+"kind": "words",
+"lang": "en",
+"q": "Which search engine is used when a model has none of its own?",
+"answer": [
+"Tavily or SearXNG chosen in Settings"
+]
+},
+{
+"id": "words-en-26",
+"kind": "words",
+"lang": "en",
+"q": "How long does an approval card wait?",
+"answer": [
+"A card waits 30 minutes on the Mac"
+]
+},
+{
+"id": "words-ja-01",
+"kind": "words",
+"lang": "ja",
+"q": "ゴミは何曜日に出せばいいですか",
+"answer": [
+"火曜日と金曜日の朝八時まで"
+]
+},
+{
+"id": "words-ja-02",
+"kind": "words",
+"lang": "ja",
+"q": "自転車の登録料はいくら？",
+"answer": [
+"登録料は年間千二百円"
+]
+},
+{
+"id": "words-ja-03",
+"kind": "words",
+"lang": "ja",
+"q": "ピアノの演奏は何時までできますか？",
+"answer": [
+"午前十時から午後八時まで"
+]
+},
+{
+"id": "words-ja-04",
+"kind": "words",
+"lang": "ja",
+"q": "リフォームの申請書はいつまでに出す？",
+"answer": [
+"開始の三週間前まで"
+]
+},
+{
+"id": "words-ja-05",
+"kind": "words",
+"lang": "ja",
+"q": "集会室のインターネットは有料ですか",
+"answer": [
+"インターネットは無料で使えます"
+]
+},
+{
+"id": "words-ja-06",
+"kind": "words",
+"lang": "ja",
+"q": "粗大ゴミのシールはどこで買えますか",
+"answer": [
+"管理人室で有料シールを買い"
+]
+},
+{
+"id": "reworded-zh-01",
+"kind": "reworded",
+"lang": "zh",
+"q": "房东多久会把保证的钱还我？",
+"answer": [
+"七个工作日内无息退还"
+],
+"again": [
+"押金 退还",
+"押金 退租 返还 工作日",
+"deposit refund return days"
+]
+},
+{
+"id": "reworded-zh-02",
+"kind": "reworded",
+"lang": "zh",
+"q": "下水道堵了该找谁出钱？",
+"answer": [
+"由甲方负责维修"
+],
+"again": [
+"管道 堵塞 维修 费用 承担",
+"疏通 维修责任 房东 租客",
+"drain blocked repair responsibility landlord tenant"
+]
+},
+{
+"id": "reworded-zh-03",
+"kind": "reworded",
+"lang": "zh",
+"q": "公司派我去别的城市，合同没到期就走会罚多少？",
+"answer": [
+"因工作调动搬离本市"
+],
+"again": [
+"提前解约 违约金",
+"提前退租 工作调动 违约金 押金",
+"early termination penalty job relocation"
+]
+},
+{
+"id": "reworded-zh-04",
+"kind": "reworded",
+"lang": "zh",
+"q": "洗澡忽冷忽热而且烫得吓人，机器自己关了",
+"answer": [
+"E3：出水温度过高"
+],
+"again": [
+"热水器 水温 不稳定 过热 自动关机",
+"超温保护 故障代码 水温过高",
+"water heater overheating shutdown error code"
+]
+},
+{
+"id": "reworded-zh-05",
+"kind": "reworded",
+"lang": "zh",
+"q": "回老家过年两个月，家里那台机子会不会冻坏",
+"answer": [
+"须把机内存水排空"
+],
+"again": [
+"防冻 长期不用 排水",
+"热水器 冬季 防冻 断电 放水",
+"frost protection drain long absence winter"
+]
+},
+{
+"id": "reworded-zh-06",
+"kind": "reworded",
+"lang": "zh",
+"q": "什么时候能给客户试一试？",
+"answer": [
+"beta 定在 9 月 26 日"
+],
+"again": [
+"试用 客户 时间 上线",
+"内测 公测 beta 发布日期",
+"beta pilot customer trial date"
+]
+},
+{
+"id": "reworded-zh-07",
+"kind": "reworded",
+"lang": "zh",
+"q": "服务器账单为啥涨了那么多",
+"answer": [
+"云服务费用比预期高出两成"
+],
+"again": [
+"云服务 费用 增加 原因",
+"服务器 成本 上涨 超支",
+"cloud hosting cost increase"
+]
+},
+{
+"id": "reworded-zh-08",
+"kind": "reworded",
+"lang": "zh",
+"q": "最近要找几个新人进来？",
+"answer": [
+"再招一名嵌入式工程师"
+],
+"again": [
+"招聘 人数 岗位",
+"招聘计划 新员工 入职",
+"hiring headcount open positions"
+]
+},
+{
+"id": "reworded-zh-09",
+"kind": "reworded",
+"lang": "zh",
+"q": "腿脚不方便怎么从高处下来",
+"answer": [
+"膝盖不好的人改坐缆车"
+],
+"again": [
+"下山 缆车 索道",
+"无障碍 轮椅 电梯 下山",
+"cable car wheelchair accessible descent"
+]
+},
+{
+"id": "reworded-zh-10",
+"kind": "reworded",
+"lang": "zh",
+"q": "到了那边能刷手机付款吗",
+"answer": [
+"古镇很多小店只收现金"
+],
+"again": [
+"移动支付 支付宝 微信支付",
+"支付方式 现金 信用卡",
+"mobile payment Alipay WeChat Pay cash card"
+]
+},
+{
+"id": "reworded-zh-11",
+"kind": "reworded",
+"lang": "zh",
+"q": "打印用的耗材什么时候能补上",
+"answer": [
+"碳粉盒２０个"
+],
+"again": [
+"墨盒 硒鼓 到货",
+"碳粉 墨水 纸 缺货 补货 采购",
+"toner ink cartridge restock delivery"
+]
+},
+{
+"id": "reworded-zh-12",
+"kind": "reworded",
+"lang": "zh",
+"q": "我写的东西会不会被传出去？",
+"answer": [
+"数据主存储和执行编排在本机"
+],
+"again": [
+"隐私 数据 上传",
+"本地 存储 云端 数据 不会上传",
+"privacy data local upload cloud"
+]
+},
+{
+"id": "reworded-zh-13",
+"kind": "reworded",
+"lang": "zh",
+"q": "它跑到一半我想让它换个做法",
+"answer": [
+"会在下一步到达正在运行的回复"
+],
+"again": [
+"中途 修改 指令 任务 运行中",
+"暂停 打断 任务 调整",
+"interrupt steer running task"
+]
+},
+{
+"id": "reworded-zh-14",
+"kind": "reworded",
+"lang": "zh",
+"q": "旧手机不用了，怎么跟电脑断开关系？",
+"answer": [
+"Mac 可以撤销手机"
+],
+"again": [
+"取消配对 手机",
+"解除配对 移除设备 撤销",
+"unpair remove device revoke phone"
+]
+},
+{
+"id": "reworded-en-01",
+"kind": "reworded",
+"lang": "en",
+"q": "How much vacation am I entitled to?",
+"answer": [
+"27 days of paid holiday"
+],
+"again": [
+"annual leave days",
+"paid leave holiday entitlement",
+"年假 天数"
+]
+},
+{
+"id": "reworded-en-02",
+"kind": "reworded",
+"lang": "en",
+"q": "I have a fever, who should I tell and by when?",
+"answer": [
+"call or text your manager before 9:30"
+],
+"again": [
+"sick leave notify manager",
+"sickness absence report medical certificate",
+"病假 请假 通知"
+]
+},
+{
+"id": "reworded-en-03",
+"kind": "reworded",
+"lang": "en",
+"q": "Which weekday must I be on site?",
+"answer": [
+"Tuesday is the day everybody is in the office"
+],
+"again": [
+"office day remote work",
+"hybrid working mandatory office days",
+"远程办公 到岗 办公室"
+]
+},
+{
+"id": "reworded-en-04",
+"kind": "reworded",
+"lang": "en",
+"q": "Will the company pay for my wine at dinner?",
+"answer": [
+"Alcohol is never reimbursed"
+],
+"again": [
+"alcohol expenses reimbursement",
+"meal allowance travel expense policy",
+"报销 酒 餐费"
+]
+},
+{
+"id": "reworded-en-05",
+"kind": "reworded",
+"lang": "en",
+"q": "We're having a baby, how long can dad stay home?",
+"answer": [
+"Either parent may take up to 26 weeks"
+],
+"again": [
+"paternity leave",
+"parental leave weeks partner birth",
+"陪产假"
+]
+},
+{
+"id": "reworded-en-06",
+"kind": "reworded",
+"lang": "en",
+"q": "My bread came out dense and gummy, what went wrong?",
+"answer": [
+"was usually left to rise too long"
+],
+"again": [
+"dense gummy crumb underproofed",
+"troubleshooting loaf underbaked fermentation",
+"面包 发酵不足 发黏"
+]
+},
+{
+"id": "reworded-en-07",
+"kind": "reworded",
+"lang": "en",
+"q": "How can I tell the bread is finished?",
+"answer": [
+"it sounds hollow underneath"
+],
+"again": [
+"internal temperature loaf baked",
+"bake done crust hollow sound",
+"面包 烤熟 中心温度"
+]
+},
+{
+"id": "reworded-en-08",
+"kind": "reworded",
+"lang": "en",
+"q": "How long until the batteries need replacing?",
+"answer": [
+"two lithium D cells last about four years"
+],
+"again": [
+"battery life",
+"battery years lifetime replacement",
+"电池 寿命 更换"
+]
+},
+{
+"id": "reworded-en-09",
+"kind": "reworded",
+"lang": "en",
+"q": "Our field is mostly dune, are the numbers reliable?",
+"answer": [
+"may be off by up to 12 percent"
+],
+"again": [
+"sandy soil accuracy",
+"sand calibration sensor soil type",
+"沙土 精度 校准"
+]
+},
+{
+"id": "reworded-en-10",
+"kind": "reworded",
+"lang": "en",
+"q": "Does the outdoor gadget survive a Siberian winter?",
+"answer": [
+"Operating temperature is -30 to 60"
+],
+"again": [
+"operating temperature range",
+"minimum temperature frost outdoor °C",
+"工作温度 低温"
+]
+},
+{
+"id": "reworded-en-11",
+"kind": "reworded",
+"lang": "en",
+"q": "Someone hit me on the motorway, what now?",
+"answer": [
+"call the police at once"
+],
+"again": [
+"accident police report",
+"accident procedure breakdown emergency number",
+"事故 报警 处理"
+]
+},
+{
+"id": "reworded-en-12",
+"kind": "reworded",
+"lang": "en",
+"q": "My windscreen has a crack, who pays?",
+"answer": [
+"Glass, tyres and the underside"
+],
+"again": [
+"windshield glass damage insurance",
+"glass coverage excess deductible",
+"挡风玻璃 保险"
+]
+},
+{
+"id": "reworded-en-13",
+"kind": "reworded",
+"lang": "en",
+"q": "I am 22, is there anything extra to pay?",
+"answer": [
+"Drivers under 25 pay a surcharge"
+],
+"again": [
+"young driver surcharge",
+"driver under 25 fee age",
+"年轻驾驶员 附加费"
+]
+},
+{
+"id": "reworded-en-14",
+"kind": "reworded",
+"lang": "en",
+"q": "What if the assistant spends too much money overnight?",
+"answer": [
+"Set a monthly limit at your model provider"
+],
+"again": [
+"budget limit cost cap",
+"spending limit unattended run token cost",
+"预算 上限 费用"
+]
+},
+{
+"id": "other-language-zh-01",
+"kind": "other-language",
+"lang": "zh",
+"q": "一年有多少天年假？",
+"answer": [
+"27 days of paid holiday"
+],
+"again": [
+"年假 天数",
+"annual leave days",
+"vacation holiday entitlement paid leave"
+]
+},
+{
+"id": "other-language-zh-02",
+"kind": "other-language",
+"lang": "zh",
+"q": "租的车可以开去瑞士吗",
+"answer": [
+"allowed inside the EU and Switzerland"
+],
+"again": [
+"Switzerland cross-border rental car",
+"瑞士 跨境 租车",
+"abroad countries allowed Schweiz"
+]
+},
+{
+"id": "other-language-zh-03",
+"kind": "other-language",
+"lang": "zh",
+"q": "面团要发酵多长时间？",
+"answer": [
+"the bulk rise takes about four hours"
+],
+"again": [
+"bulk fermentation hours",
+"dough proof rise time",
+"发酵 时间 小时"
+]
+},
+{
+"id": "other-language-zh-04",
+"kind": "other-language",
+"lang": "zh",
+"q": "这个传感器的电池能用几年？",
+"answer": [
+"two lithium D cells last about four years"
+],
+"again": [
+"battery life years",
+"sensor battery lifetime",
+"电池 寿命 传感器"
+]
+},
+{
+"id": "other-language-zh-05",
+"kind": "other-language",
+"lang": "zh",
+"q": "自行车可以停几辆？",
+"answer": [
+"二台まで登録できます"
+],
+"again": [
+"bicycle parking spaces",
+"bike storage number of bikes",
+"自行车 停车位 车位"
+]
+},
+{
+"id": "other-language-en-01",
+"kind": "other-language",
+"lang": "en",
+"q": "How much is the deposit for the flat?",
+"answer": [
+"支付押金 12,400 元"
+],
+"again": [
+"押金",
+"租房 押金 金额 月租",
+"security deposit rent"
+]
+},
+{
+"id": "other-language-en-02",
+"kind": "other-language",
+"lang": "en",
+"q": "What does error E5 on the water heater mean?",
+"answer": [
+"E5：风机异常"
+],
+"again": [
+"E5 热水器 故障代码",
+"E5",
+"故障代码 错误 含义"
+]
+},
+{
+"id": "other-language-en-03",
+"kind": "other-language",
+"lang": "en",
+"q": "How much does the cable car cost?",
+"answer": [
+"单程票价 65 元"
+],
+"again": [
+"缆车 票价",
+"索道 价格 门票 元",
+"cable car ticket price"
+]
+},
+{
+"id": "everyday-zh-01",
+"kind": "everyday",
+"lang": "zh",
+"q": "好的"
+},
+{
+"id": "everyday-zh-02",
+"kind": "everyday",
+"lang": "zh",
+"q": "谢谢，很好"
+},
+{
+"id": "everyday-zh-03",
+"kind": "everyday",
+"lang": "zh",
+"q": "继续"
+},
+{
+"id": "everyday-zh-04",
+"kind": "everyday",
+"lang": "zh",
+"q": "嗯嗯，可以"
+},
+{
+"id": "everyday-zh-05",
+"kind": "everyday",
+"lang": "zh",
+"q": "不对，再来一次"
+},
+{
+"id": "everyday-zh-06",
+"kind": "everyday",
+"lang": "zh",
+"q": "你好！"
+},
+{
+"id": "everyday-zh-07",
+"kind": "everyday",
+"lang": "zh",
+"q": "辛苦了，今天就到这里吧"
+},
+{
+"id": "everyday-zh-08",
+"kind": "everyday",
+"lang": "zh",
+"q": "这个太长了，短一点"
+},
+{
+"id": "everyday-zh-09",
+"kind": "everyday",
+"lang": "zh",
+"q": "没问题，就这么办"
+},
+{
+"id": "everyday-zh-10",
+"kind": "everyday",
+"lang": "zh",
+"q": "等一下，我想想"
+},
+{
+"id": "everyday-zh-11",
+"kind": "everyday",
+"lang": "zh",
+"q": "你刚才说的是什么意思？"
+},
+{
+"id": "everyday-zh-12",
+"kind": "everyday",
+"lang": "zh",
+"q": "帮我改一下上面那句话"
+},
+{
+"id": "everyday-zh-13",
+"kind": "everyday",
+"lang": "zh",
+"q": "哈哈，有意思"
+},
+{
+"id": "everyday-zh-14",
+"kind": "everyday",
+"lang": "zh",
+"q": "行，开始吧"
+},
+{
+"id": "everyday-en-01",
+"kind": "everyday",
+"lang": "en",
+"q": "ok"
+},
+{
+"id": "everyday-en-02",
+"kind": "everyday",
+"lang": "en",
+"q": "continue"
+},
+{
+"id": "everyday-en-03",
+"kind": "everyday",
+"lang": "en",
+"q": "Thanks, that is great!"
+},
+{
+"id": "everyday-en-04",
+"kind": "everyday",
+"lang": "en",
+"q": "yes please"
+},
+{
+"id": "everyday-en-05",
+"kind": "everyday",
+"lang": "en",
+"q": "no, try again"
+},
+{
+"id": "everyday-en-06",
+"kind": "everyday",
+"lang": "en",
+"q": "can you make it shorter?"
+},
+{
+"id": "everyday-en-07",
+"kind": "everyday",
+"lang": "en",
+"q": "hello there"
+},
+{
+"id": "everyday-en-08",
+"kind": "everyday",
+"lang": "en",
+"q": "What do you mean by that?"
+},
+{
+"id": "everyday-en-09",
+"kind": "everyday",
+"lang": "en",
+"q": "Looks good to me, go ahead"
+},
+{
+"id": "everyday-en-10",
+"kind": "everyday",
+"lang": "en",
+"q": "hmm, let me think about it"
+},
+{
+"id": "everyday-en-11",
+"kind": "everyday",
+"lang": "en",
+"q": "please explain that again more simply"
+},
+{
+"id": "everyday-en-12",
+"kind": "everyday",
+"lang": "en",
+"q": "stop"
+},
+{
+"id": "everyday-en-13",
+"kind": "everyday",
+"lang": "en",
+"q": "sounds good, do it"
+},
+{
+"id": "everyday-en-14",
+"kind": "everyday",
+"lang": "en",
+"q": "that was not what I asked for"
+},
+{
+"id": "everyday-ja-01",
+"kind": "everyday",
+"lang": "ja",
+"q": "ありがとう、とても良いです"
+},
+{
+"id": "everyday-ja-02",
+"kind": "everyday",
+"lang": "ja",
+"q": "続けてください"
+},
+{
+"id": "everyday-ja-03",
+"kind": "everyday",
+"lang": "ja",
+"q": "はい、お願いします"
+},
+{
+"id": "everyday-ja-04",
+"kind": "everyday",
+"lang": "ja",
+"q": "もう少し短くしてください"
+},
+{
+"id": "unrelated-zh-01",
+"kind": "unrelated",
+"lang": "zh",
+"q": "明天北京天气怎么样？"
+},
+{
+"id": "unrelated-zh-02",
+"kind": "unrelated",
+"lang": "zh",
+"q": "帮我写一首关于春天的诗"
+},
+{
+"id": "unrelated-zh-03",
+"kind": "unrelated",
+"lang": "zh",
+"q": "昨天的球赛谁赢了"
+},
+{
+"id": "unrelated-zh-04",
+"kind": "unrelated",
+"lang": "zh",
+"q": "把“生日快乐”翻译成法语"
+},
+{
+"id": "unrelated-zh-05",
+"kind": "unrelated",
+"lang": "zh",
+"q": "137 乘以 46 等于多少"
+},
+{
+"id": "unrelated-zh-06",
+"kind": "unrelated",
+"lang": "zh",
+"q": "推荐几部最近好看的科幻电影"
+},
+{
+"id": "unrelated-zh-07",
+"kind": "unrelated",
+"lang": "zh",
+"q": "怎么用 Python 读取一个 CSV 文件的第二列"
+},
+{
+"id": "unrelated-zh-08",
+"kind": "unrelated",
+"lang": "zh",
+"q": "我今天有点难过，想聊聊"
+},
+{
+"id": "unrelated-zh-09",
+"kind": "unrelated",
+"lang": "zh",
+"q": "给我的小侄女起一个好听的小名"
+},
+{
+"id": "unrelated-zh-10",
+"kind": "unrelated",
+"lang": "zh",
+"q": "红烧肉怎么做才不腻？"
+},
+{
+"id": "unrelated-zh-11",
+"kind": "unrelated",
+"lang": "zh",
+"q": "世界上最高的山是哪一座"
+},
+{
+"id": "unrelated-zh-12",
+"kind": "unrelated",
+"lang": "zh",
+"q": "帮我给老师写一封请假邮件"
+},
+{
+"id": "unrelated-zh-13",
+"kind": "unrelated",
+"lang": "zh",
+"q": "地球到月亮有多远？"
+},
+{
+"id": "unrelated-zh-14",
+"kind": "unrelated",
+"lang": "zh",
+"q": "吉他初学者应该先练什么"
+},
+{
+"id": "unrelated-en-01",
+"kind": "unrelated",
+"lang": "en",
+"q": "What is the weather in Berlin tomorrow?"
+},
+{
+"id": "unrelated-en-02",
+"kind": "unrelated",
+"lang": "en",
+"q": "Write a poem about a cat"
+},
+{
+"id": "unrelated-en-03",
+"kind": "unrelated",
+"lang": "en",
+"q": "Who won the football match yesterday?"
+},
+{
+"id": "unrelated-en-04",
+"kind": "unrelated",
+"lang": "en",
+"q": "Translate \"happy birthday\" into French"
+},
+{
+"id": "unrelated-en-05",
+"kind": "unrelated",
+"lang": "en",
+"q": "What is 137 times 46?"
+},
+{
+"id": "unrelated-en-06",
+"kind": "unrelated",
+"lang": "en",
+"q": "Recommend some good science fiction films"
+},
+{
+"id": "unrelated-en-07",
+"kind": "unrelated",
+"lang": "en",
+"q": "How do I reverse a list in Python?"
+},
+{
+"id": "unrelated-en-08",
+"kind": "unrelated",
+"lang": "en",
+"q": "I feel a bit sad today, can we talk?"
+},
+{
+"id": "unrelated-en-09",
+"kind": "unrelated",
+"lang": "en",
+"q": "What is the highest mountain in the world?"
+},
+{
+"id": "unrelated-en-10",
+"kind": "unrelated",
+"lang": "en",
+"q": "Help me write a cover letter for a design job"
+},
+{
+"id": "unrelated-en-11",
+"kind": "unrelated",
+"lang": "en",
+"q": "How far is the moon from the earth?"
+},
+{
+"id": "unrelated-en-12",
+"kind": "unrelated",
+"lang": "en",
+"q": "Give me five names for a band"
+},
+{
+"id": "unrelated-en-13",
+"kind": "unrelated",
+"lang": "en",
+"q": "How do I knot a tie?"
+},
+{
+"id": "unrelated-en-14",
+"kind": "unrelated",
+"lang": "en",
+"q": "Explain photosynthesis to a child"
+},
+{
+"id": "unrelated-ja-01",
+"kind": "unrelated",
+"lang": "ja",
+"q": "明日の東京の天気は？"
+},
+{
+"id": "unrelated-ja-02",
+"kind": "unrelated",
+"lang": "ja",
+"q": "猫についての詩を書いて"
+},
+{
+"id": "unrelated-ja-03",
+"kind": "unrelated",
+"lang": "ja",
+"q": "世界で一番高い山は何ですか"
+},
+{
+"id": "long-zh-01",
+"kind": "long",
+"lang": "zh",
+"q": "我正在整理下个月的开支，想做一张表把固定要付的钱都列出来，你先帮我看一下合同里写的房租每个季度要在几号之前转过去，如果晚了几天会不会被加收什么费用，然后把结果按日期排好给我。",
+"answer": [
+"按日加收未付金额千分之三的滞纳金"
+]
+},
+{
+"id": "long-zh-02",
+"kind": "long",
+"lang": "zh",
+"q": "周末想带爸妈一起去，他们年纪大了起不了太早，不过我自己很想看一次日出，听说观景台上风很大，你看看资料里有没有写要带什么衣服，另外给我一个大概的时间安排。",
+"answer": [
+"风大，要带厚外套"
+]
+},
+{
+"id": "long-zh-03",
+"kind": "long",
+"lang": "zh",
+"q": "硬件那边又来催我了，说电路板的成本涨了，我记得开会的时候提过换电容供应商这件事，你帮我找一下当时是怎么说的，每块板子到底贵了多少，我好回复他们。",
+"answer": [
+"每块板子成本增加 1.4 美元"
+]
+},
+{
+"id": "long-en-01",
+"kind": "long",
+"lang": "en",
+"q": "I am putting together a checklist for our new colleague who starts on Monday and I want to be sure I tell her the right things. Could you look up what the handbook says about booking travel and handing in expense claims, by which day of the month, and turn it into two short bullet points?",
+"answer": [
+"Claims handed in by the 20th"
+]
+},
+{
+"id": "long-en-02",
+"kind": "long",
+"lang": "en",
+"q": "My sister is coming over on Saturday and I would like to have fresh bread on the table by noon. Working backwards, when do I have to mix the flour and water, when does the salt go in and how many times do I fold the dough? Please make me a timetable.",
+"answer": [
+"Fold the dough four times"
+]
+},
+{
+"id": "long-en-03",
+"kind": "long",
+"lang": "en",
+"q": "We are planning to install about forty of the sensors on the north side of the farm, where the soil is mostly sand. Before I order them, please check whether we have to change the calibration ourselves and how large the error could get, then draft a short mail to the supplier.",
+"answer": [
+"may be off by up to 12 percent"
+]
+},
+{
+"id": "long-unrelated-zh-01",
+"kind": "long-unrelated",
+"lang": "zh",
+"q": "我女儿下周过八岁生日，想请十来个小朋友来家里玩，你帮我想几个室内也能玩的游戏，最好不用买太多道具，再写一张可爱一点的邀请卡，语气活泼一些。"
+},
+{
+"id": "long-unrelated-zh-02",
+"kind": "long-unrelated",
+"lang": "zh",
+"q": "最近总是睡不好，半夜两三点就醒，然后刷手机刷到天亮，白天又没精神。你能不能给我一些简单可行的建议，不要太专业，也别让我去吃药，我想先自己试一试。"
+},
+{
+"id": "long-unrelated-zh-03",
+"kind": "long-unrelated",
+"lang": "zh",
+"q": "帮我写一个小故事，主角是一只住在灯塔里的老海鸥，它每天给迷路的船指路，有一天灯灭了。大概八百字，结尾要温暖，适合睡前讲给孩子听。"
+},
+{
+"id": "long-unrelated-en-01",
+"kind": "long-unrelated",
+"lang": "en",
+"q": "My daughter turns eight next week and we are having ten children over. Could you come up with a few indoor games that do not need many props, and write a cheerful invitation card that mentions there will be cake?"
+},
+{
+"id": "long-unrelated-en-02",
+"kind": "long-unrelated",
+"lang": "en",
+"q": "I keep waking up in the middle of the night and then scroll on my phone until sunrise, so I am tired the whole day. Give me a few simple habits I could try first, nothing too medical, and explain why they work."
+},
+{
+"id": "long-unrelated-en-03",
+"kind": "long-unrelated",
+"lang": "en",
+"q": "Write me a short story about an old seagull who lives in a lighthouse and guides lost ships home, until one night the lamp goes out. About eight hundred words, with a warm ending that suits bedtime."
+},
+{
+"id": "unseen-short-zh-01",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "好的"
+},
+{
+"id": "unseen-short-zh-02",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "谢谢，很有用！"
+},
+{
+"id": "unseen-short-zh-03",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "不对，我说的是下周三，不是这周三。"
+},
+{
+"id": "unseen-short-zh-04",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "再短一点"
+},
+{
+"id": "unseen-short-zh-05",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "换个说法吧，这个太正式了。"
+},
+{
+"id": "unseen-short-zh-06",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "嗯，就按第二个来"
+},
+{
+"id": "unseen-short-zh-07",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "你是不是算错了？再算一遍。"
+},
+{
+"id": "unseen-short-zh-08",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "继续"
+},
+{
+"id": "unseen-short-zh-09",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "可以，不过语气再客气一点。"
+},
+{
+"id": "unseen-short-zh-10",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "不用了，我自己搞定了"
+},
+{
+"id": "unseen-short-zh-11",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "没看懂，能说简单点吗？"
+},
+{
+"id": "unseen-short-zh-12",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "哈哈哈太好笑了，再来一个"
+},
+{
+"id": "unseen-short-zh-13",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "前面那个版本更好，改回去吧。"
+},
+{
+"id": "unseen-short-zh-14",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "行，那就这样"
+},
+{
+"id": "unseen-short-zh-15",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "等一下，我刚才少说了一个人，一共是五个人。麻烦重新分一下。"
+},
+{
+"id": "unseen-short-en-01",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Thanks!"
+},
+{
+"id": "unseen-short-en-02",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Yes please"
+},
+{
+"id": "unseen-short-en-03",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "No, I meant the other one."
+},
+{
+"id": "unseen-short-en-04",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Shorter."
+},
+{
+"id": "unseen-short-en-05",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Perfect, that's exactly what I needed."
+},
+{
+"id": "unseen-short-en-06",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Can you try again but less formal?"
+},
+{
+"id": "unseen-short-en-07",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "ok go on"
+},
+{
+"id": "unseen-short-en-08",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Hmm, that doesn't look right. Check the second step again?"
+},
+{
+"id": "unseen-short-en-09",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Make it funnier"
+},
+{
+"id": "unseen-short-en-10",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Sounds good, let's go with option 1."
+},
+{
+"id": "unseen-short-en-11",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Sorry, I typed that wrong. It's 45, not 54."
+},
+{
+"id": "unseen-short-en-12",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Never mind"
+},
+{
+"id": "unseen-short-en-13",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "I liked the first version better, can you bring that back?"
+},
+{
+"id": "unseen-short-en-14",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "why?"
+},
+{
+"id": "unseen-short-en-15",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Great, now do the same thing for Saturday. And leave out the bit about lunch."
+},
+{
+"id": "unseen-ask-zh-01",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "番茄炒蛋要先炒蛋还是先炒番茄？"
+},
+{
+"id": "unseen-ask-zh-02",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "帮我写一条生日祝福，送给我大学室友，别太肉麻。"
+},
+{
+"id": "unseen-ask-zh-03",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "38乘以17等于多少"
+},
+{
+"id": "unseen-ask-zh-04",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "第一次去京都，三天怎么安排比较合适？我不太想赶路，喜欢安静一点的地方。"
+},
+{
+"id": "unseen-ask-zh-05",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "最近老是半夜三点醒，醒了就睡不着，有什么办法吗"
+},
+{
+"id": "unseen-ask-zh-06",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "推荐几部轻松的喜剧片"
+},
+{
+"id": "unseen-ask-zh-07",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "“不好意思让您久等了”用英语怎么说？"
+},
+{
+"id": "unseen-ask-zh-08",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "米饭煮夹生了还有救吗？"
+},
+{
+"id": "unseen-ask-zh-09",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "明天要跟领导请半天假去看牙，帮我想个得体的说法。"
+},
+{
+"id": "unseen-ask-zh-10",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "猫为什么喜欢钻箱子"
+},
+{
+"id": "unseen-ask-zh-11",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "一百二十块打八五折再减十块，最后多少钱？"
+},
+{
+"id": "unseen-ask-zh-12",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "跑步膝盖外侧有点疼，要停几天？"
+},
+{
+"id": "unseen-ask-zh-13",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "给我家新开的奶茶店起几个名字，要好记，两三个字最好。"
+},
+{
+"id": "unseen-ask-zh-14",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "带四岁小孩坐六个小时飞机，路上怎么哄？"
+},
+{
+"id": "unseen-ask-zh-15",
+"kind": "unseen-talk",
+"lang": "zh",
+"q": "日语的“谢谢”有几种说法，分别什么时候用？"
+},
+{
+"id": "unseen-ask-en-01",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "What can I make with chicken thighs, rice and half a cabbage?"
+},
+{
+"id": "unseen-ask-en-02",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "How do you say \"where is the train station\" in Italian?"
+},
+{
+"id": "unseen-ask-en-03",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Split 186.40 between 4 people with a 15% tip."
+},
+{
+"id": "unseen-ask-en-04",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "I've had a headache since yesterday afternoon and I've been staring at a screen all week. Anything I can do besides painkillers?"
+},
+{
+"id": "unseen-ask-en-05",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Good films like Knives Out?"
+},
+{
+"id": "unseen-ask-en-06",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Write a short text to my neighbour asking if she can water my plants next week."
+},
+{
+"id": "unseen-ask-en-07",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Is Lisbon nice in February?"
+},
+{
+"id": "unseen-ask-en-08",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "What's 72 Fahrenheit in Celsius"
+},
+{
+"id": "unseen-ask-en-09",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Give me a 20 minute workout I can do in a hotel room, no equipment."
+},
+{
+"id": "unseen-ask-en-10",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "How long do hard boiled eggs last in the fridge?"
+},
+{
+"id": "unseen-ask-en-11",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Help me word a polite no to a wedding invitation. It's a cousin I barely know and the flights are really expensive."
+},
+{
+"id": "unseen-ask-en-12",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "Why do onions make you cry?"
+},
+{
+"id": "unseen-ask-en-13",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "I need a fun fact for a team call in five minutes"
+},
+{
+"id": "unseen-ask-en-14",
+"kind": "unseen-talk",
+"lang": "en",
+"q": "What should I pack for a weekend of hiking if it might rain?"
+}
+]

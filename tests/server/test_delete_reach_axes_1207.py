@@ -76,12 +76,40 @@ def test_a_where_a_cd_leaves_the_folder_matches_bash(tree, tmp_path):
 @pytest.mark.parametrize("opening,closing", [('echo "$(echo ', ')"'), ("echo $(echo ", ")"), ("{ ", "; }"),
                                              ("( ", " )"), ("if true; then ", "; fi"), ("echo ${x:-", "}"),
                                              ("while false; do ", "; done")])
-def test_b_nesting_never_raises_and_stays_in_budget(tree, opening, closing):
+def test_b_nesting_never_raises_and_stays_in_budget(tree, monkeypatch, opening, closing):
+    """By a clock that moves a millisecond at each look, so no machine's speed is in it: one look at the start, one for
+    each millisecond of the budget, and the one that is past it."""
     _home, ws = tree
     for depth in (10, 600, 4000):
-        start = time.monotonic()
-        dt.reach(opening * depth + "rm -rf build" + closing * depth, ws)
-        assert time.monotonic() - start < dt._BUDGET_S + 1.0, depth
+        looks = itertools.count(1)
+        with monkeypatch.context() as ticking:
+            ticking.setattr(time, "monotonic", lambda: next(looks) / 1000)
+            dt.reach(opening * depth + "rm -rf build" + closing * depth, ws)
+        assert next(looks) - 1 <= dt._BUDGET_S * 1000 + 2, depth
+
+
+@pytest.mark.parametrize("cut", [1, 2, 700])
+@pytest.mark.parametrize("opening,closing", [("{ ", "; }"), ("( ", " )"), ("if true; then ", "; fi"),
+                                             ("while false; do ", "; done")])
+def test_b_past_its_budget_the_reader_reads_nothing_more(tree, monkeypatch, opening, closing, cut):
+    """By a clock that stands still until its `cut`th look past the start, then is over the budget: that look is the last,
+    and at most one command was read for each look before it. No machine's speed is in it."""
+    _home, ws = tree
+    looks, read, real = [], [], dt._command
+
+    def clock():
+        looks.append(1)
+        return 0.0 if len(looks) <= cut else dt._BUDGET_S + 0.001
+
+    def command(*args):
+        read.append(1)
+        return real(*args)
+    monkeypatch.setattr(dt, "_command", command)
+    with monkeypatch.context() as stopped:
+        stopped.setattr(time, "monotonic", clock)
+        found = dt.reach(opening * 4000 + "rm -rf build" + closing * 4000, ws)
+    assert found == dt.Reach((), (), True)
+    assert len(looks) == cut + 1 and len(read) < cut
 
 
 def test_b_deep_substitutions_are_unsure_past_the_depth_bound(tree):

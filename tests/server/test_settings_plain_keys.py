@@ -69,16 +69,15 @@ def test_exemptions_name_real_keys():
 
 
 async def test_config_id_keys_round_trip(client):
-    """🔴 The write path was DEAD for these two: they rode _PLAIN_KEYS (so
+    """🔴 The write path was DEAD for these keys: they rode _PLAIN_KEYS (so
     update_settings would have stored them) but were on neither schema, and the PUT route
     passes `body.model_dump()` — pydantic dropped them before the service ever saw them.
-    The frontend has been sending embedding_config_id all along (adapters.ts) and the
-    value silently went nowhere.
+    The frontend had been sending one all along (adapters.ts) and the value silently went nowhere.
 
     Asserted through the API in both directions, because that is the path that was broken;
     a service-level test would have passed the whole time.
     """
-    for key in ("router_config_id", "embedding_config_id"):
+    for key in ("router_config_id", "vision_config_id"):
         for value in ("7", ""):
             r = await client.put("/api/v1/settings", json={key: value}, headers=AUTH)
             assert r.status_code == 200, r.text

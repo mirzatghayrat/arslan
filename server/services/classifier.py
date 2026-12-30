@@ -98,7 +98,7 @@ if hard_rules.NEVER_AUTO_KINDS & hard_rules.NEVER_AUTO_RULES:
 #: Arslan's own folder, which is outside the work folder (`outside_scope`). A tool not listed is "ask" (`unknown_effect`).
 EFFECTS: dict[str, Literal["read", "write", "persists"]] = {
     "read_file": "read", "list_dir": "read", "search_files": "read",
-    "write_file": "write", "edit_file": "write", "run_command": "write",
+    "write_file": "write", "edit_file": "write", "move_to_trash": "write", "run_command": "write",
     "remember": "persists", "import_memories": "persists", "memory_note": "persists", "create_skill": "persists",
     "schedule_task": "persists", "cancel_task": "persists",
 }

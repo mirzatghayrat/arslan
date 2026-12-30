@@ -112,7 +112,7 @@ describe("Changes opens the diff", () => {
     fireEvent.click(fold);
     expect(within(reader).queryByTestId("diff-fold")).toBeNull();
     expect(within(reader).getAllByText("line 1")).toHaveLength(2);                // both sides, once unfolded
-    fireEvent.click(within(reader).getByTestId("diff-back"));
+    fireEvent.click(screen.getByRole("button", { name: /^workbench\.closeTab/ }));     // the diff's own tab closes
     await waitFor(() => expect(screen.queryByTestId("diff-reader")).toBeNull());
   });
 

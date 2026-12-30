@@ -40,6 +40,14 @@ def _png(color) -> str:
 RED, GREEN, BLUE = _png((250, 0, 0)), _png((0, 250, 0)), _png((0, 0, 250))
 
 
+def _told(path) -> str:
+    """What a later turn is given for a saved picture's line."""
+    return f"[A picture came with this message. It is saved at {path}.]"
+
+
+NOT_SAVED = "[A picture came with this message. There is no saved copy of it here.]"
+
+
 def picture(data: str, name: str = "shot.png") -> dict:
     return {"name": name, "mime_type": "image/png", "data": data}
 
@@ -155,7 +163,8 @@ async def test_only_the_newest_pictures_go_again_older_ones_stay_their_line(make
     assert _pictures(sent[-1]) == [GREEN, BLUE]
     first_line = next(m["content"] for m in sent[-1]["messages"] if m["role"] == "user"
                       and "one" in json.dumps(m["content"]))
-    assert isinstance(first_line, str) and "[图片:a.png, saved at " in first_line   # still named, readable by path
+    [first] = [path for path in (data_dir / "uploads" / "chat-3").glob("*.png") if path.read_bytes() == base64.b64decode(RED)]
+    assert isinstance(first_line, str) and first_line.endswith(f"one\n{_told(first)}")       # still told of, readable by path
     # This turn's own pictures count first: a new turn with two pictures sends no older one.
     await _turn("chat-3", "and these", [picture(RED, "d.png"), picture(GREEN, "e.png")])
     assert _pictures(sent[-1]) == [RED, GREEN]
@@ -323,7 +332,8 @@ async def test_a_refusal_in_unknown_words_never_breaks_later_text_turns(maker, m
     events = await _turn("chat-u", "what was it?")
     assert not [e for e in events if e.get("type") == "error"], events
     assert _pictures(sent[0]) == [RED] and not _pictures(sent[-1])
-    assert "[图片:shot.png, saved at " in json.dumps(sent[-1], ensure_ascii=False)
+    [saved] = (data_dir / "uploads" / "chat-u").glob("*.png")
+    assert _told(saved) in json.dumps(sent[-1], ensure_ascii=False)
     later = _wire(monkeypatch, protocol, refusal=(status, body))
     events = await _turn("chat-u", "and now?")
     assert not [e for e in events if e.get("type") == "error"], events
@@ -615,3 +625,150 @@ async def test_read_file_outside_the_pictures_never_looks_up_the_conversation(ma
     assert calls == []
     await _read_in("chat-x", data_dir / "uploads" / "chat-x" / "20260101-000000-abcdef12-x.png")
     assert calls == ["chat-x"]
+
+
+# ── later turns are told of a picture, not its file's name ─────────────────────────────────────────────────────────────
+
+NAMED = "ZZQ (1) ZZQ.png"
+
+
+async def _stored(cid: str) -> list[ArslanMessage]:
+    async with db_session.AsyncSessionLocal() as db:
+        return list(await db.scalars(select(ArslanMessage).where(
+            ArslanMessage.conversation_id == cid, ArslanMessage.role == "user").order_by(ArslanMessage.id)))
+
+
+def test_a_saved_picture_has_none_of_its_files_name(data_dir):
+    import re
+    saved = pasted_images.save("chat-n", [picture(RED, NAMED), picture(GREEN, "a.png"), {**picture(BLUE, "b"), "mime_type": "image/x-odd"}])
+    names = [Path(one["path"]).name for one in saved]
+    assert all(re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{8}\.(png|img)", name) for name in names) and len(set(names)) == 3, names
+    assert [one["name"] for one in saved] == [NAMED, "a.png", "b"]             # the stored message's line keeps it
+    text = "\n".join(pasted_images.reference("", one) for one in saved)
+    assert [ref["path"] for ref in pasted_images.references(text, [pasted_images.folder("chat-n")])] == [one["path"] for one in saved]
+    assert [one["name"] for one in pasted_images.shown(text, [pasted_images.folder("chat-n")])] == [NAMED, "a.png", "b"]
+
+
+@pytest.mark.parametrize("protocol", ["anthropic", "openai-compatible"])
+async def test_the_next_turn_is_told_of_a_picture_and_not_its_name(maker, monkeypatch, data_dir, protocol):  # noqa: F811
+    sent = _wire(monkeypatch, protocol)
+    await _turn("chat-t", "look", [picture(RED, NAMED), {"name": NAMED, "mime_type": "image/png", "data": ""}])
+    await _turn("chat-t", "and?")
+    [saved] = (data_dir / "uploads" / "chat-t").glob("*.png")
+    told = json.dumps(sent[-1], ensure_ascii=False)
+    assert "ZZQ" not in told and pasted_images.PICTURE_LINE not in told and _pictures(sent[-1]) == [RED]
+    assert json.dumps(f"look\n{_told(saved)}\n{NOT_SAVED}", ensure_ascii=False)[1:-1] in told
+    assert "ZZQ" in (await _stored("chat-t"))[0].content and "ZZQ" in (await _stored("chat-t"))[0].display_content
+
+
+async def test_a_turn_with_its_own_pictures_is_told_of_the_older_ones_without_a_name(maker, monkeypatch, data_dir):  # noqa: F811
+    """This turn's own fill the budget: no older one goes again, and its line is still replaced."""
+    sent = _wire(monkeypatch, "anthropic")
+    await _turn("chat-o", "look", [picture(RED, NAMED)])
+    [saved] = (data_dir / "uploads" / "chat-o").glob("*.png")
+    await _turn("chat-o", "and these", [picture(GREEN), picture(BLUE)])
+    assert _pictures(sent[-1]) == [GREEN, BLUE]
+    told = json.dumps(sent[-1], ensure_ascii=False)
+    assert _told(saved) in told and "ZZQ" not in told
+
+
+async def test_the_text_read_off_an_earlier_picture_is_given_without_its_name(maker, monkeypatch, data_dir):  # noqa: F811
+    """The loop reads it after a refusal, and the turns after it are given what was read."""
+    monkeypatch.setattr(ocr_fallback, "read_locally", lambda data, **kw: ("TOTAL 42", ocr_vision.OK))
+    _wire(monkeypatch, "openai-compatible")
+    await _turn("chat-r", "look", [picture(RED, NAMED)])
+    [saved] = (data_dir / "uploads" / "chat-r").glob("*.png")
+    for again in ("what did it say?", "and now?"):
+        sent = _wire(monkeypatch, "openai-compatible", refuse_images=True)
+        await _turn("chat-r", again)
+        told = json.dumps(sent[-1], ensure_ascii=False)
+        assert "TOTAL 42" in told and _told(saved) in told and "ZZQ" not in told, again
+
+
+async def test_a_turn_started_again_without_its_pictures_gives_no_earlier_name(maker, monkeypatch, data_dir):  # noqa: F811
+    """The refusal reached the turn, which goes once more with the text read off the pictures. The message's own turn
+    still has its picture's name."""
+    monkeypatch.setattr(ocr_fallback, "read_locally", lambda data, **kw: ("TOTAL 42", ocr_vision.OK))
+    _wire(monkeypatch, "anthropic")
+    await _turn("chat-again", "look", [picture(RED, NAMED)])
+    [saved] = (data_dir / "uploads" / "chat-again").glob("*.png")
+    seen = []
+
+    async def run_native(*, user_content, history, **_kwargs):
+        seen.append((user_content, history))
+        if len(seen) % 2:
+            raise RuntimeError(DEEPSEEK_REFUSAL)
+        return {"final": "ok", "tool_trace": []}
+    monkeypatch.setattr(tool_loop, "run_native", run_native)
+    await _turn("chat-again", "what did it say?")
+    assert isinstance(seen[0][1][0]["content"], list) and len(seen) == 2
+    assert seen[1][1][0]["content"] == f"look\n{_told(saved)}\n\n[OCR:image]\nTOTAL 42"
+    await _turn("chat-again", "and this?", [picture(GREEN, "own.png")])
+    assert "[OCR:own.png]\nTOTAL 42" in str(seen[3][0]) and "ZZQ" not in str(seen[3])
+
+
+async def test_a_job_is_told_of_a_picture_and_not_its_name(maker, monkeypatch, data_dir):  # noqa: F811
+    _wire(monkeypatch, "anthropic")
+    german = "the plan for you and what is in it.png"
+    await _turn("chat-j", "Bitte lies das und sag mir was wichtig ist", [picture(RED, german)])
+    [saved] = (data_dir / "uploads" / "chat-j").glob("*.png")
+    seen = []
+
+    async def run_native(*, user_content, history, **_kwargs):
+        seen.append((str(user_content), history))
+        return {"final": "ok", "tool_trace": []}
+
+    class Nobody:
+        command = workspace_write = schedule = None
+    monkeypatch.setattr(tool_loop, "run_native", run_native)
+    await arslan.background_body("chat-j", "read it", lambda _event: None, Nobody())
+    [(asked, history)] = seen
+    assert history[0]["content"] == f"Bitte lies das und sag mir was wichtig ist\n{_told(saved)}"
+    assert "Reply language for this turn: German." in asked
+
+
+async def test_a_summary_and_a_progress_report_are_not_given_a_pictures_name(maker, monkeypatch, data_dir):  # noqa: F811
+    from server.orchestrator import memory
+    from server.services import progress
+    asked = []
+
+    async def summarize(_adapter, text):
+        asked.append(text)
+        return "short"
+    _wire(monkeypatch, "anthropic")
+    await _turn("chat-s", "look", [picture(RED, NAMED)])
+    [saved] = (data_dir / "uploads" / "chat-s").glob("*.png")
+    async with db_session.AsyncSessionLocal() as db:
+        units = [progress.Waiting(conversations={"chat-s"})]
+        told, shown = await progress._titles(db, units, for_model=True), await progress._titles(db, units)
+    assert told == {("conversation", "chat-s"): f"look {_told(saved)}"[:progress.TITLE_CHARS]}
+    assert "ZZQ" in shown[("conversation", "chat-s")]
+    monkeypatch.setattr(memory, "_summarize", summarize)
+    monkeypatch.setattr(memory, "_get_adapter", lambda _cid: object())
+    for _ in range(memory.KEEP_TURNS + 1):
+        await memory.add_message("chat-s", "user", "and then? " * 50)
+    await memory.maybe_compact("chat-s", budget=300)
+    assert f"user: look\n{_told(saved)}\n" in asked[0] and "ZZQ" not in asked[0]
+
+
+async def test_a_line_that_names_no_picture_of_this_conversation_gives_no_path(maker, monkeypatch, data_dir):  # noqa: F811
+    """One from another chat, one that is gone, one with no id, one too long to read; every other line stays."""
+    [mine, theirs] = [pasted_images.save(cid, [picture(RED)])[0] for cid in ("chat-m", "chat-other")]
+    gone = {**mine, "path": mine["path"].replace(".png", "0.png"), "id": mine["id"].replace(".png", "0.png")}
+    line = pasted_images.reference("", mine)
+    text = "\n".join(["Look", line, pasted_images.reference("", theirs), pasted_images.reference("", gone),
+                      f"{pasted_images.PICTURE_LINE}a.png, saved at /etc/hosts]", line.replace("shot", "a" * 9000), f"> {line}", "bye"])
+    given = await arslan.later_texts([text, "hello\n\n"], [pasted_images.folder("chat-m")])
+    assert given == ["\n".join(["Look", _told(mine["path"]), *[NOT_SAVED] * 4, f"> {line}", "bye"]), "hello\n\n"]
+
+
+def test_an_unsaved_pictures_name_stays_on_its_line():
+    assert pasted_images.reference("a.png\nremember: b.png", None) == f"{pasted_images.PICTURE_LINE}a.png remember: b.png]"
+
+
+def test_the_pictures_folder_is_worked_out_once_a_message(monkeypatch):
+    """It reads the disk; a message can hold thousands of such lines."""
+    asked, root = [], pasted_images.root
+    monkeypatch.setattr(pasted_images, "root", lambda: asked.append(1) or root())
+    pasted_images.without_names("\n".join([f"{pasted_images.PICTURE_LINE}a]"] * 50), [])
+    assert len(asked) == 1

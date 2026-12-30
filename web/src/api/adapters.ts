@@ -58,9 +58,9 @@ export function clampEndpointSilenceMs(raw: string | number | undefined): number
  *
  * UI-only fields with no backend counterpart are kept at their current UI value
  * and therefore should NOT be overwritten on fetch; callers must merge:
- *   theme, telemetry
+ *   theme
  */
-export function toUiSettings(backend: BackendAppSettings): Omit<AppSettings, "theme" | "telemetry"> {
+export function toUiSettings(backend: BackendAppSettings): Omit<AppSettings, "theme"> {
   return {
     searchProvider: backend.search_provider ?? "",
   searchBaseUrl: backend.search_base_url ?? "",
@@ -95,11 +95,13 @@ export function toUiSettings(backend: BackendAppSettings): Omit<AppSettings, "th
     // Empty means "follow the interface language" — resolved at the call site,
     // not stored, so changing the UI language moves it too.
     voiceInputLocale: backend.voice_input_locale ?? "",
-    voiceMode: (["off", "push_to_talk", "conversation"].includes(backend.voice_mode ?? "")
-      ? backend.voice_mode : "push_to_talk") as AppSettings["voiceMode"],
+    voiceMode: backend.voice_mode === "off" ? "off" : "push_to_talk",
     voiceEndpointSilenceMs: clampEndpointSilenceMs(backend.voice_endpoint_silence_ms),
+    callLanguage: backend.call_language ?? "",
+    voiceEnglish: backend.voice_english ?? "",
+    voiceGoogleConfigId: backend.voice_google_config_id ?? "",
+    voiceGoogleVoice: backend.voice_google_voice ?? "",
     toolTimeoutS: clampToolTimeoutS(backend.tool_timeout_s),
-    embeddingConfigId: backend.embedding_config_id ?? "",
   routerConfigId: backend.router_config_id ?? "",
   visionConfigId: backend.vision_config_id ?? "",
   routerModel: backend.router_model ?? "",
@@ -153,8 +155,11 @@ const SETTINGS_WIRE: Record<string, { key: keyof BackendAppSettings; to?: (v: un
   voiceInputLocale: { key: "voice_input_locale", to: (v) => String(v) },
   voiceMode: { key: "voice_mode", to: (v) => String(v) },
   voiceEndpointSilenceMs: { key: "voice_endpoint_silence_ms", to: (v) => String(v) },
+  callLanguage: { key: "call_language", to: (v) => String(v) },
+  voiceEnglish: { key: "voice_english", to: (v) => String(v) },
+  voiceGoogleConfigId: { key: "voice_google_config_id", to: (v) => String(v) },
+  voiceGoogleVoice: { key: "voice_google_voice", to: (v) => String(v) },
   toolTimeoutS: { key: "tool_timeout_s", to: (v) => String(v) },
-  embeddingConfigId: { key: "embedding_config_id", to: (v) => (v as string) ?? "" },
   routerConfigId: { key: "router_config_id", to: (v) => (v as string) ?? "" },
   visionConfigId: { key: "vision_config_id", to: (v) => (v as string) ?? "" },
   routerModel: { key: "router_model", to: (v) => (v as string) ?? "" },
@@ -323,8 +328,11 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
         timestamp,
         // Session-only attachment echo (image thumbnails / doc chips in the sent bubble).
         attachments: item.attachments,
+        ...(item.attached?.length ? { attached: item.attached } : {}),
         ...(item.pasted?.length ? { pasted: item.pasted } : {}),
         ...(item.fromPhone ? { fromPhone: true } : {}),
+        ...(item.turnFailed ? { turnFailed: item.turnFailed } : {}),
+        ...(item.runId != null ? { runId: item.runId } : {}),       // K9b: read by that turn as it ran
       };
     }
 
@@ -427,6 +435,7 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
       process,
       files,
       pictures,
+      openedPages: item.openedPages,
     };
   });
 }
@@ -490,7 +499,6 @@ export function toUiRun(dto: RunDetailDto, t: TranslateFn): UiRun {
     totalMs: run.total_ms,
     taskTokens: run.task_tokens,
     steps: uiSteps,
-    noLearning: run.no_learning ?? false,
     model: run.model ?? undefined,
     provider: run.provider ?? undefined,
     tokensIn: run.tokens_in ?? undefined,

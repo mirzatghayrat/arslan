@@ -19,6 +19,7 @@ from server.services.goal_mode import GoalProgress
 from server.services.task_repository import TaskError, repository
 
 from tests.server import test_l7_goal_start as start
+from tests.server.test_background_jobs import _wait
 from tests.server.test_l7_goal_start import CID, DRAFT, PROMPT, _row, _say
 
 active, fresh, model = start.active, start.fresh, start.model        # L7-3's fixtures, shared
@@ -148,11 +149,9 @@ async def test_resume_gets_a_fresh_budget_of_the_goals_own_tier(pause_reason, ol
     row = await _blocked(execution_db, model)
     spent = dict(row.budget)
     spent["used"] = {**spent["used"], "tool_calls": spent["limits"]["tool_calls"]}
-    changes = {}
-    if old_cap:             # as v0.1.66 saved a `/goal $2` its cap had stopped
+    if old_cap:             # the budget v0.1.66 saved for a `/goal $2` its cap had stopped
         spent |= {"stop_reason": "usd", "spend": {"usd": 2.1, "usd_cap": 2.0, "unpriced_requests": 0}}
-        changes["privacy"] = {**row.privacy, "goal_spec": {**row.privacy["goal_spec"], "usd_cap": 2.0}}
-    await _set(row.id, budget=spent, pause_reason=pause_reason, **changes)
+    await _set(row.id, budget=spent, pause_reason=pause_reason)
     (disk / "notes.md").write_text("Reconciled INV-07")
     await _say("/goal resume")
     await _finish(row.id)
@@ -243,6 +242,39 @@ async def test_boot_leaves_a_paused_blocked_budget_limited_or_not_started_goal_u
     after = await _row(execution_db)
     assert (after.phase, after.pause_reason, after.version) == (before.phase, before.pause_reason, before.version)
     assert background_jobs.active() == [] and turns == []            # Q0, Q5: nothing runs after a restart
+
+
+@pytest.mark.parametrize("how", ["start", "resume"])
+async def test_a_goal_that_waited_for_a_slot_when_the_app_quit_is_as_it_was_and_can_be_started_again(
+        execution_db, active, model, disk, turns, monkeypatch, how):
+    """Its row says so by itself, on its card: not started, or where it stopped. No message, as for one that was cut."""
+    if how == "resume":
+        row = await _blocked(execution_db, model)
+    else:
+        model.draft = NOTES
+        await _say(f"/goal {PROMPT}")
+        row = await _row(execution_db)
+    ran = len(turns)
+    background_jobs._reset_for_tests()
+    monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 0)                   # no slot is free
+    await _say(f"/goal {how}")
+    job = background_jobs.goal_job(row.id)
+    await _wait(lambda: job.phase == "queued")
+    await asyncio.sleep(0.1)
+    assert job.phase == "queued"
+    background_jobs._reset_for_tests()                                          # the process and its memory are gone
+    await asyncio.gather(job.task, return_exceptions=True)
+    await _boot()
+    after = await _row(execution_db)
+    assert (after.phase, after.pause_reason) == (row.phase, row.pause_reason)
+    async with execution_db() as db:
+        assert (await db.scalars(select(ArslanMessage).where(ArslanMessage.job_outcome == "interrupted"))).all() == []
+    assert background_jobs.active() == [] and len(turns) == ran
+    monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 3)
+    (disk / "notes.md").write_text("Reconciled INV-07")
+    await _say(f"/goal {how}")
+    await _finish(row.id)
+    assert (await _row(execution_db)).phase == "succeeded"
 
 
 async def test_a_goal_completed_but_not_posted_is_posted_once_on_boot(execution_db, active, model, disk, turns):

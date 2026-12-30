@@ -24,6 +24,8 @@ from server.orchestrator import answer_rules
 from server.orchestrator import arslan as arslan_mod
 from server.orchestrator import tool_loop as tool_loop_mod
 from server.orchestrator.turn_answer import CUT_NOTE, EMPTY_NOTE
+from server.registry import tool_defs
+from server.registry.tool import Traits
 from tests.server.test_continue_history_repro import (  # noqa: F401  (fixtures and helpers)
     ASK, PLAN, _clean, age, cut_reply, flat, make_client, rows, seen, send, text_reply)
 
@@ -144,6 +146,8 @@ def world(monkeypatch):
     monkeypatch.setattr(arslan_mod, "_callable_tools", tools)
     monkeypatch.setitem(tool_loop_mod.EXECUTORS, "fixture_read", read)
     monkeypatch.setitem(tool_loop_mod.EXECUTORS, "fixture_write", write)
+    for key in ("fixture_read", "fixture_write"):        # as every real tool says it: nothing from outside
+        monkeypatch.setitem(tool_defs.TRAITS, key, Traits(effect="read", parallel=False, outside="brought", saves=False))
 
     def wire(replies, streamed):
         provider = Provider(replies, streamed)
@@ -448,17 +452,6 @@ def test_gemini_a_cut_call_is_never_run_whether_the_reply_came_whole_or_streamed
     assert write.ran == [] and len(bodies) == 2 and guard.violations == []
     assert "nothing was executed" in json.dumps(bodies[1], ensure_ascii=False)
     assert last_answer(client, "cut-10").startswith("我分几次写。") and "output_truncated" in last_answer(client, "cut-10")
-
-
-def test_the_receipt_of_model_requests_is_never_served_to_the_app(make_client, world):
-    wire, *_ = world
-    wire([text_reply(PLAN)], False)
-    client = make_client()
-    send(client, "cut-11", ASK)
-    assert receipt_requests(client, "cut-11")[0]                   # the host kept it
-    served = client.get("/api/v1/conversations/cut-11/context/receipts")
-    assert served.status_code == 200 and served.json()
-    assert all("requests" not in item["receipt"] for item in served.json())
 
 
 def test_a_receipt_note_costs_one_small_write_and_only_where_a_receipt_exists(monkeypatch):

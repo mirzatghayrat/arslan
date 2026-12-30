@@ -53,6 +53,10 @@ real_data_dir_guard.forbid_real_secret_folder()   # no open under the real ~/.ar
 # would take them from every child a test starts. Marked done here; the scrub's own tests run it in a child.
 from server import env_scrub as _env_scrub  # noqa: E402
 _env_scrub._done = []
+# Whether macOS's sandbox starts here is tested by a running server; without one the answer stays open, which counts as
+# yes. The suite wants it before the modules that skip by it are read: where it can't start, their tests are left out.
+from server.services import command_sandbox as _command_sandbox  # noqa: E402
+_command_sandbox._available = _command_sandbox._testable() and _command_sandbox._starts()
 
 import functools  # noqa: E402 — after the HOME pin, on purpose
 import re  # noqa: E402

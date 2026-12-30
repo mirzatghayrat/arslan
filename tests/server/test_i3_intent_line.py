@@ -52,4 +52,4 @@ def test_no_prompt_text_still_promises_a_card_for_every_install():
         assert "shows the user the command first" not in joined, module.__name__
         assert "Harmless commands just run; deleting" not in joined, module.__name__     # deleting always carded
     description = " ".join(Path(terminal.__file__).read_text().split()).replace('" "', "")
-    assert "In the working folder a delete or install runs with no card; such a delete is permanent" in description
+    assert "In the working folder an install runs with no card. To delete, use move_to_trash if you have it: rm is permanent" in description

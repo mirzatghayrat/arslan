@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type CollectionOut } from "../../api/client";
 import { companionApi, type Project, type ProjectInput } from "../../api/companion";
 import { openCheckpointsOf, projectsApi, type Board, type BoardCard, type Leftover } from "../../api/projects";
 import LeftoverSheet from "../projects/LeftoverSheet";
@@ -11,24 +10,15 @@ import ProjectsBoard from "../projects/ProjectsBoard";
 import CompanionDialog, { buttonClass, inputClass, primaryClass } from "./CompanionDialog";
 import { companionError, companionErrorParams } from "./errors";
 
-/** A project's settings (name, type, finish line, folder, materials, App Store binding). */
+/** A project's settings (name, type, finish line, folder, App Store binding). */
 export function ProjectEditor({ project, onClose, onSaved }: { project?: Project; onClose: () => void; onSaved: () => void }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<ProjectInput>(project ?? {
-    name: "", kind: "general", summary: "", workspace_ref: null, collection_ids: [], app_binding: null,
+    name: "", kind: "general", summary: "", workspace_ref: null, app_binding: null,
   });
-  const [collections, setCollections] = useState<CollectionOut[]>([]);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorParams, setErrorParams] = useState<Record<string, string> | undefined>();
-  useEffect(() => {
-    let alive = true;
-    api.listCollections().then(rows => { if (alive) setCollections(rows); })
-      .catch(() => { if (alive) setError("brain.read_failed"); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
-  }, []);
   const field = (key: "name" | "summary" | "workspace_ref" | "finish_line", value: string) => setDraft(row => ({ ...row, [key]: value }));
   async function save(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError(null);
@@ -52,13 +42,6 @@ export function ProjectEditor({ project, onClose, onSaved }: { project?: Project
         {["general", "software", "research", "design"].map(kind => <option key={kind} value={kind}>{t(`companion.${kind}`)}</option>)}</select></label>
       <label className="block">{t("companion.summary")}<textarea rows={3} maxLength={10000} className={`${inputClass} mt-1`} value={draft.summary} onChange={e => field("summary", e.target.value)} /></label>
       <label className="block">{t("projectsUI.q3")}<input className={`${inputClass} mt-1`} value={draft.workspace_ref ?? ""} onChange={e => field("workspace_ref", e.target.value)} /></label>
-      <fieldset className="space-y-2 rounded-lg border border-border p-3"><legend className="px-1">{t("companion.collectionIds")}</legend>
-        {loading && <p role="status">{t("companion.loading")}</p>}
-        {collections.map(collection => <label className="flex items-center gap-2" key={collection.id}>
-          <input type="checkbox" checked={draft.collection_ids.includes(collection.id)} onChange={e => setDraft(row => ({ ...row,
-            collection_ids: e.target.checked ? [...row.collection_ids, collection.id] : row.collection_ids.filter(id => id !== collection.id),
-          }))} />{collection.name}</label>)}
-      </fieldset>
       {draft.kind === "software" && <div className="grid gap-3 sm:grid-cols-2">{(["app_id", "bundle_id", "version_id"] as const).map(key => <label key={key}>
         {t(key === "app_id" ? "companion.appId" : key === "version_id" ? "companion.appVersionId" : "companion.bundleId")}<input className={`${inputClass} mt-1`} value={draft.app_binding?.[key] ?? ""}
           onChange={e => setDraft(row => ({ ...row, app_binding: { app_id: null, bundle_id: null, ...row.app_binding, [key]: e.target.value || null } }))} />

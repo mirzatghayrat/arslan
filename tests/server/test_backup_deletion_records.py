@@ -1,6 +1,7 @@
 import copy
 import json
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -73,6 +74,28 @@ async def test_restore_selects_latest_consistent_records_and_never_modifies_inpu
     assert current.read_bytes() == database_before
     assert (record.read_bytes() if record.exists() else None) == record_before
     assert not list(tmp_path.glob(".arslan-restore-*"))
+
+
+@pytest.mark.parametrize("with_current", [True, False])
+async def test_an_archive_from_before_a_column_existed_is_restored(execution_db, tmp_path, with_current):
+    """v0.1.68 added `memory_entries.brought_back` (0112). A restore reads the unpacked store before its migrations, the
+    backup taken by that very upgrade included."""
+    user = MemoryActor(origin="user")
+    async with repository() as repo:
+        entries = [await repo.create(MemoryWrite(content=text, scope=MemoryScope(kind="global")), user)
+                   for text in ("Synthetic, kept", "Synthetic, deleted since")]
+    old, archive, database = tmp_path / "old.db", tmp_path / "old.zip", tmp_path / "execution.db"
+    with closing(sqlite3.connect(database)) as db, closing(sqlite3.connect(old)) as copy_of:
+        db.backup(copy_of)
+        copy_of.execute("ALTER TABLE memory_entries DROP COLUMN brought_back")
+        copy_of.commit()
+    backup.create(tmp_path, archive, db_path=old)
+    async with repository() as repo:
+        await repo.delete_entry(entries[1]["id"], 1, user)
+    backup.restore(archive, tmp_path / "restored", **({"current_db_path": database} if with_current else {}))
+    with closing(sqlite3.connect(tmp_path / "restored" / "arslan.db")) as db:
+        assert dict(db.execute("SELECT id, status FROM memory_entries").fetchall()) == {
+            entries[0]["id"]: "quarantined", entries[1]["id"]: "deleted" if with_current else "quarantined"}
 
 
 @pytest.mark.parametrize("mode", ["corrupt_ledger", "foreign_ledger", "unsafe_permissions", "foreign_import",

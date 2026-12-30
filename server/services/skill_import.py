@@ -16,7 +16,10 @@ Safety/discipline:
 """
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
+import os
 import re
 from urllib.parse import quote
 from datetime import datetime, timezone
@@ -28,7 +31,7 @@ from sqlalchemy import select
 from pathlib import Path
 
 from server.db import session as db_session
-from server.db.models import SkillPack
+from server.db.models import CapabilitySource, SkillPack
 from server.services import github_eval
 from server.services.skill_forge import MAX_SKILL_BYTES
 
@@ -486,12 +489,14 @@ async def prepare_skill(ref: str, path: str, *, snapshot=None, repo_license: str
             "hook_rows": hook_rows}
 
 
-async def install_prepared(prepared: dict, *, source_id: str | None = None, approved: bool = True) -> dict:
+async def install_prepared(prepared: dict, *, source_id: str | None = None, approved: bool = True,
+                           dossier: CapabilitySource | None = None) -> dict:
     """Write exactly what `prepare_skill` fetched, then the row. No second fetch, so what was scanned and shown is
     what is installed (CAP4a-1). `source_id`: the plugin it belongs to (CAP7b), in the row's one commit, so a hard
-    stop never leaves it outside its group. `approved=False` (CAP8-2, a skill copied in from another tool, which no
-    card has shown yet): the row starts off and no hashes are recorded as approved, so its first switch-on shows
-    CAP6a's card.
+    stop never leaves it outside its group; the row is off until the whole plugin is in (`plugin_package.install`).
+    `dossier`: its own capability source, new, in that commit too. `approved=False` (CAP8-2, a skill copied in from
+    another tool, which no card has shown yet): the row starts off and no hashes are recorded as approved, so its
+    first switch-on shows CAP6a's card.
 
     v0.1.64 CAP6a: into ~/.agents/skills/<key>/ (agent_skills), the open standard's folder: a SKILL.md holding the
     row's text, its scripts under `scripts/` and references under `references/`. The hash of every file goes to
@@ -501,7 +506,11 @@ async def install_prepared(prepared: dict, *, source_id: str | None = None, appr
     #539 review 2 and 8: a leftover under the key (a removed or failed import: in the data folder from before CAP6a,
     or a folder the manifest says Arslan installed) goes to the Trash first. Every file is created new, never through a link, then the folder is read back against the
     prepared hashes: exactly those files, those bytes. On any failure the folder goes to the Trash and no row is
-    written."""
+    written.
+
+    v0.1.69: the files are written beside their place (`agent_skills.NEW`), and the folder moves in whole once the
+    manifest says it is going in, so a crash leaves nothing that reads as another tool's skill (`agent_skills.sync`
+    clears both). A stop during the row's commit waits for it and takes the row away again."""
     from server.services import agent_skills, capability_install
     key, info, sha = prepared["key"], prepared["info"], prepared["commit"]
     async with db_session.AsyncSessionLocal() as db:
@@ -523,25 +532,52 @@ async def install_prepared(prepared: dict, *, source_id: str | None = None, appr
             # never joined to the new skill. One that differs from its hashes may be someone else's now: refused.
             capability_install.to_trash(folder, prefix="Arslan leftover skill files")
             agent_skills.forget(key)
-        folder.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            folder.mkdir()
-        except FileExistsError:
-            raise ValueError(f"a skill folder named '{key}' is already in ~/.agents/skills (another tool's)") from None
+        taken = ValueError(f"a skill folder named '{key}' is already in ~/.agents/skills (another tool's)")
+        if os.path.lexists(folder):
+            raise taken
+        new = agent_skills.root() / f"{agent_skills.NEW}{key}"
+        agent_skills.clear_unfinished()
+        new.mkdir(parents=True)
         try:
             skill_md = agent_skills.skill_md(info["name"], info["description"], body)
-            files = agent_skills.write_new(folder, _expected(prepared, skill_md))
+            files = agent_skills.write_new(new, _expected(prepared, skill_md))
             # The hooks its frontmatter had, stripped from this copy: kept for its card (CAP6a's), never run. HOOK-1:
             # their rows too, switches included, in this record in the data folder; a plugin's skill's are its
             # plugin's (on the plugin's row), so they aren't kept twice.
-            agent_skills.record(key, by=agent_skills.ARSLAN, files=files if approved else None, written=files,
-                                hooks=prepared.get("hooks") or [],
-                                hook_rows=[] if source_id else prepared.get("hook_rows") or [])
-            return await _install_row(prepared, key, info, body, stored, stored_refs, source_id, enabled=approved)
+            entry = dict(by=agent_skills.ARSLAN, files=files if approved else None, written=files,
+                         hooks=prepared.get("hooks") or [],
+                         hook_rows=[] if source_id else prepared.get("hook_rows") or [])
+            agent_skills.record(key, **entry, going_in=True)
+            try:
+                new.rename(folder)              # never over a folder that holds anything, nor over a link
+            except OSError as exc:
+                raise taken from exc
+            writing = asyncio.ensure_future(_install_row(prepared, key, info, body, stored, stored_refs, source_id,
+                                                         enabled=approved and source_id is None, dossier=dossier))
+            try:
+                done = await asyncio.shield(writing)
+            except asyncio.CancelledError:
+                await asyncio.shield(_take_back(writing, key, dossier))
+                raise
+            with contextlib.suppress(OSError):      # its rows are stored: a mark left behind changes nothing then
+                agent_skills.record(key, **entry)
+            return done
         except BaseException:
             agent_skills.forget(key)
-            capability_install.to_trash(folder, prefix="Arslan failed skill import")
+            capability_install.to_trash(new if os.path.lexists(new) else folder, prefix="Arslan failed skill import")
             raise
+
+
+async def _take_back(writing: asyncio.Future, key: str, dossier: CapabilitySource | None) -> None:
+    """The rows of a skill whose install was stopped while they were being stored."""
+    await asyncio.wait({writing})
+    if writing.exception() is not None:
+        return
+    async with db_session.AsyncSessionLocal() as db:
+        await db.delete(await db.get(SkillPack, key))
+        if dossier is not None:
+            await db.delete(await db.get(CapabilitySource, dossier.id))
+        await db.commit()
 
 
 def _expected(prepared: dict, skill_md: str | None = None) -> dict[str, str]:
@@ -585,13 +621,14 @@ def _body(prepared: dict, key: str, info: dict, sha: str, stored: list, stored_r
 
 
 async def _install_row(prepared: dict, key: str, info: dict, body: str, stored: list, stored_refs: list,
-                       source_id: str | None = None, *, enabled: bool = True) -> dict:
+                       source_id: str | None = None, *, enabled: bool = True,
+                       dossier: CapabilitySource | None = None) -> dict:
     spdx, source, sha = prepared["license"], prepared["license_source"], prepared["commit"]
     async with db_session.AsyncSessionLocal() as db:
         row = SkillPack(key=key, name=info["name"], category="imported",
                         description=info["description"], tier="safe",
-                        status="registered", body=body, source_id=source_id, enabled=enabled)
-        db.add(row)
+                        status="registered", body=body, source_id=dossier.id if dossier else source_id, enabled=enabled)
+        db.add_all([row, *([dossier] if dossier else [])])
         await db.commit()
     return {"key": key, "name": info["name"], "description": info["description"],
             "scripts": stored, "references": stored_refs, "license": spdx,

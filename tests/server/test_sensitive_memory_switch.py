@@ -66,12 +66,11 @@ async def test_it_needs_remember_me(store):
     assert await _allowed() is False
 
 
-async def test_what_an_old_row_says_decides_nothing(store):
-    await _row(store, "ticked", kind="chat", allow_sensitive=True, cloud_memory_allowed=True)
-    assert await _allowed("ticked") is False
+async def test_a_stored_conversation_reads_the_one_switch(store):
+    await _row(store, "stored", kind="chat")
+    assert await _allowed("stored") is False
     await _set(store, **{KEY: "true"})
-    await _row(store, "unticked", kind="chat")
-    assert await _allowed("unticked") is True
+    assert await _allowed("stored") is True
 
 
 async def test_a_phones_quick_question_and_what_it_starts_never_get_them(store):
@@ -284,12 +283,11 @@ async def test_a_turns_task_stores_what_it_had(store, monkeypatch, then):
         row = (await session.scalars(select(CompanionTask).where(CompanionTask.conversation_id == "c1"))).one()
     assert row.privacy["allow_sensitive"] is (then == "true")
     everything = replace(await task_context.load("c1", user_message="hi"), allow_sensitive=True, cloud_memory_default=True,
-                         cloud_memory_allowed=True, no_learning=False)
+                         no_learning=False)
     held = task_service._within(everything, row.privacy)
     assert held.allow_sensitive is (then == "true") and held.cloud_memory_default is True
     nothing = task_service._within(everything, {})                          # an old task's row: no key is no
-    assert (nothing.allow_sensitive, nothing.cloud_memory_default, nothing.cloud_memory_allowed,
-            nothing.no_learning) == (False, False, False, True)
+    assert (nothing.allow_sensitive, nothing.cloud_memory_default, nothing.no_learning) == (False, False, True)
 
 
 @pytest.mark.parametrize("local", [False, True], ids=["cloud", "local"])

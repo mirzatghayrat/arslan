@@ -5,8 +5,8 @@ Its settings are read through its parents each time they are used, never copied 
 reaches the child's next turn. `INHERITANCE` says how each column of ConversationContext behaves, and a test fails when
 a column is added without a line here.
 
-A chain that can't be read (a parent gone, a loop, more layers than exist) fails closed: no memory, no learning, none of
-the permissions.
+A chain that can't be read (a parent gone, a loop, more layers than exist) fails closed: no memory (so no project
+materials either) and no learning.
 
 SUB3: `start` opens one and runs it as a background job of its own conversation (`background_jobs.start` with a
 `parent_id`). Its cards are asked in the parent's conversation and answered for the sub-session
@@ -47,6 +47,7 @@ import contextvars
 import dataclasses
 import logging
 import math
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import uuid4
@@ -89,8 +90,7 @@ _starting: asyncio.Lock | None = None
 #: sub-session. INTERRUPTED: a restart found it WORKING.
 WORKING, SUMMING, INTERRUPTED = "working", "summing", "interrupted"
 
-#: How a child reads each column. strictest_on: on if anyone along the chain has it on. strictest_off: on only if
-#: everyone along the chain has it on. parent: the top of the chain's value. own: the child's own.
+#: How a child reads each column. strictest_on: on if anyone along the chain has it on. parent: the top of the chain's value. own: the child's own.
 INHERITANCE: dict[str, str] = {
     "id": "own",
     "owner_id": "parent",
@@ -98,8 +98,6 @@ INHERITANCE: dict[str, str] = {
     "no_memory": "strictest_on",
     "no_learning": "strictest_on",
     "temporary": "strictest_on",
-    "cloud_memory_allowed": "strictest_off",
-    "allow_sensitive": "strictest_off",
     "kind": "own",
     "parent_id": "own",
     "learns_after_message_id": "own",
@@ -116,7 +114,6 @@ INHERITANCE: dict[str, str] = {
     "updated_at": "own",
 }
 _ON = tuple(name for name, how in INHERITANCE.items() if how == "strictest_on")
-_OFF = tuple(name for name, how in INHERITANCE.items() if how == "strictest_off")
 
 
 class SubSessionError(Exception):
@@ -131,8 +128,6 @@ class EffectiveSettings:
     no_memory: bool
     no_learning: bool
     temporary: bool
-    cloud_memory_allowed: bool
-    allow_sensitive: bool
     #: This conversation, or one it was started from, is a phone's quick question (`phone_ids.kind_of`).
     quick: bool = False
 
@@ -159,13 +154,11 @@ async def effective_settings(db, row: ConversationContext) -> EffectiveSettings:
     """What this conversation's settings are right now. An ordinary conversation reads its own row."""
     chain, whole = await _chain(db, row)
     on = {name: any(bool(getattr(r, name)) for r in chain) for name in _ON}
-    off = {name: all(bool(getattr(r, name)) for r in chain) for name in _OFF}
     if row.kind in UNDER:
         on["no_learning"] = True              # a sub-session or a side chat never learns, whatever its row says
     if not whole:
         on["no_memory"] = True
-        off = dict.fromkeys(_OFF, False)
-    return EffectiveSettings(project_id=chain[-1].project_id, **on, **off,
+    return EffectiveSettings(project_id=chain[-1].project_id, **on,
                              quick=any(phone_ids.kind_of(r.id, r.kind) == "quick" for r in chain))
 
 
@@ -200,8 +193,7 @@ async def create_child(db, parent_id: str, child_id: str | None = None) -> Conve
         raise SubSessionError("sub_session_depth")
     child = ConversationContext(
         id=child_id or f"{CHILD_PREFIX}{uuid4()}", owner_id=parent.owner_id, kind=SUB, parent_id=parent_id,
-        project_id=effective.project_id, no_learning=True, sub_state=WORKING,
-        cloud_memory_allowed=effective.cloud_memory_allowed, allow_sensitive=effective.allow_sensitive)
+        project_id=effective.project_id, no_learning=True, sub_state=WORKING)
     db.add(child)
     await db.flush()
     return child
@@ -250,7 +242,7 @@ async def start(parent_id: str, brief: str, *, outside_seen: bool) -> str:
     async."""
     from server.db import session as db_session
     from server.orchestrator import memory, untrusted
-    from server.services import background_jobs, execution_context
+    from server.services import background_jobs, execution_context, net_policy
     brief = brief.strip()
     if not brief:
         raise SubSessionError("sub_session_brief_required")
@@ -279,7 +271,8 @@ async def start(parent_id: str, brief: str, *, outside_seen: bool) -> str:
             await _set_state([child], None)
             raise SubSessionError("sub_session_stopped")
         _parents[child] = parent_id
-        background_jobs.start_placed(child, brief, [], placed, outside_seen=outside_seen, parent_id=parent_id)
+        net_policy.hand_on(parent_id, child)
+        background_jobs.start_placed(child, brief, [], placed, outside_seen=outside_seen, parent_id=parent_id, by_run=turn)
     return child
 
 
@@ -408,6 +401,7 @@ _waiting: dict[str, int] = {}                   # a sub-session -> its cards wai
 _summing: dict[str, list[str]] = {}             # SUB5a: a summary turn's job -> the sub-sessions it sums up
 _hushed: set[str] = set()                       # SUB5a: jobs stopped with what they work for: they report nothing
 _stopped_runs: set[int] = set()                 # SUB5a: runs the window stopped (`stopping`)
+_taken_back: set[int] = set()                    # runs a call's "Misheard, stop" took back (`stop_started_by`)
 _deleted: set[str] = set()                      # SUB5a: conversations deleted in this process (`deleted`)
 
 
@@ -441,6 +435,8 @@ def ended(job, text: str) -> None:
     if job.job_id in _hushed:
         _hushed.discard(job.job_id)
         return
+    from server.services import net_policy
+    net_policy.hand_on(job.conversation_id, job.parent_id)
     _reports.setdefault(job.parent_id, []).append({
         "sub_session": job.conversation_id, "outcome": job.outcome or "blocked", "result": (text or "").strip(),
         "files": list(job.files), "outside": job.external_seen is not False})
@@ -503,15 +499,20 @@ async def _summarise(parent_id: str) -> None:
             above = row.parent_id if row is not None and row.kind == SUB else None
             while _at_work(parent_id) or not _idle(parent_id):
                 await asyncio.sleep(POLL_SECONDS)
-            reports = _reports.pop(parent_id)
+            if not _reports.get(parent_id):              # what they came of was taken back meanwhile (`stop_started_by`)
+                continue
+            placed = await placement(parent_id)          # the last await: a stop finds the reports, or the turn about them
+            reports = _reports.pop(parent_id, None)
+            if not reports:
+                continue
             waiting = sum(1 for cid, parent in _parents.items() if parent == parent_id and _waiting.get(cid))
             framed = "\n\n".join(
                 f"Report {n} (outcome: {r['outcome']}):\n" + untrusted.wrap_external(_report_text(r))
                 for n, r in enumerate(reports, start=1))
             if waiting:
                 framed += f"\n\n{waiting} more sub-session(s) are waiting for the user's answer on a card."
-            job = await background_jobs.start(parent_id, goal, [], outside_seen=any(r["outside"] for r in reports),
-                                              parent_id=above, reports=f"{_SUMMARY_NOTE}\n\n{framed}")
+            job = background_jobs.start_placed(parent_id, goal, [], placed, outside_seen=any(r["outside"] for r in reports),
+                                               parent_id=above, reports=f"{_SUMMARY_NOTE}\n\n{framed}")
             ids = _summing[job.job_id] = [r["sub_session"] for r in reports]
             await asyncio.wait({job.task})
             _summing.pop(job.job_id, None)
@@ -527,7 +528,7 @@ def _reset_for_tests() -> None:
     _starting = None
     for task in _summaries.values():
         task.cancel()
-    for held in (_reports, _summaries, _parents, _waiting, _summing, _hushed, _stopped_runs, _deleted):
+    for held in (_reports, _summaries, _parents, _waiting, _summing, _hushed, _stopped_runs, _taken_back, _deleted):
         held.clear()
 
 
@@ -608,8 +609,7 @@ async def looser_than_chain(db, row: ConversationContext, values: dict) -> bool:
     chain = await effective_settings(db, parent)
     if not values.get("no_learning") or values.get("project_id") != chain.project_id:
         return True
-    return (any(getattr(chain, name) and not values.get(name) for name in _ON)
-            or any(values.get(name) and not getattr(chain, name) for name in _OFF))
+    return any(getattr(chain, name) and not values.get(name) for name in _ON)
 
 
 # -- SUB5a: restart, stop, delete -----------------------------------------------------------------------------------
@@ -641,6 +641,11 @@ def is_deleted(conversation_id: str, row: ConversationContext | None) -> bool:
     return conversation_id in _deleted or (row is not None and row.kind == DELETED)
 
 
+def tombstones():
+    """The ids of the conversations whose delete was committed, for a statement that leaves them out or clears them."""
+    return select(ConversationContext.id).where(ConversationContext.kind == DELETED)
+
+
 async def tombstone(db, ids) -> int:
     """DELETE /conversations/{id}, in its transaction: each of these conversations' context rows becomes a tombstone
     (kind DELETED, the strictest values, no project, pin, parent, state or learning mark), one written where none
@@ -658,7 +663,7 @@ async def tombstone(db, ids) -> int:
         ConversationContext.id.in_(ids), ConversationContext.kind.is_distinct_from(DELETED)))
     now = datetime.utcnow()
     values = dict(kind=DELETED, project_id=None, parent_id=None, no_memory=True, no_learning=True, temporary=False,
-                  cloud_memory_allowed=False, allow_sensitive=False, pinned=False, sub_state=None,
+                  pinned=False, sub_state=None,
                   learns_after_message_id=None, branch_message_id=None, outside_at_start=None, updated_at=now)
     for cid in ids:
         statement = insert(ConversationContext).values(id=cid, version=1, created_at=now, **values)
@@ -684,10 +689,10 @@ async def _set_state(ids, state: str | None, db=None) -> None:
         await session.commit()
 
 
-async def summing(job_id: str) -> None:
-    """A summary turn's own run began (its task row is written): a restart from here on cuts that turn, which is
+async def summing(job_id: str, db=None) -> None:
+    """A summary turn's task row is written, before it waits for its slot: a restart from here on cuts that turn, which is
     closed as any job's (`background_jobs.report_interrupted`), not the sub-sessions it sums up."""
-    await _set_state(_summing.get(job_id, ()), SUMMING)
+    await _set_state(_summing.get(job_id, ()), SUMMING, db)
 
 
 async def report_restart() -> int:
@@ -720,6 +725,10 @@ def stopping(run_id: int) -> None:
     would start from now on is refused (`start`), as H3's `hands_service.carry_stop_to` stops a job a stopped turn
     starts."""
     _stopped_runs.add(int(run_id))
+
+
+def was_stopped(run_id: int) -> bool:
+    return run_id in _stopped_runs
 
 
 def _forget(ids) -> None:
@@ -792,6 +801,48 @@ async def stop_with(db, run_id: int, task_id: str | None) -> None:
     if run is not None:
         await stop_tree(db, run.conversation_id)
         await db.commit()
+
+
+async def stop_started_by(db, run_id: int) -> bool:
+    """A call's "Misheard, stop": what this run started and still works stops, as far down as that goes: its commands in the
+    background, its jobs, its sub-sessions with their reports, the summary turn that is about these alone. Nothing more
+    begins for it (`taken_back`). Whatever else works in the conversation goes on. False when there was nothing of it."""
+    from server.services import background_jobs, background_tasks
+    runs, subs, at_work, found = {run_id}, set(), set(), False
+    # First, with no await, everything that could begin something more has its stop. In the order they began: what a job
+    # started comes after it, and a summary turn after what it sums up.
+    for job in list(background_jobs._jobs.values()):
+        about = _summing.get(job.job_id)
+        if background_jobs.started_by(job.job_id) not in runs and not (about and subs.issuperset(about)):
+            continue
+        runs |= job.runs
+        if _started_its_sub_sessions(job):
+            subs.add(job.conversation_id)
+        found |= background_jobs.stop(job.conversation_id, job.job_id)
+        if job.parent_id and job in background_jobs.unreported():       # at work, or its report still to come
+            _hushed.add(job.job_id)
+            if _started_its_sub_sessions(job):
+                at_work.add(job.conversation_id)
+    for parent, reports in list(_reports.items()):                      # told already, not summed up yet
+        at_work.update(r["sub_session"] for r in reports if r["sub_session"] in subs)
+        _reports[parent] = [r for r in reports if r["sub_session"] not in subs]
+        if not _reports[parent]:
+            del _reports[parent]
+    _stopped_runs.update(runs)
+    _taken_back.update(runs)
+    commands = [task for task in background_tasks._tasks.values() if task.run_id in runs and task.state in background_tasks.ACTIVE]
+    await asyncio.gather(*(background_tasks.stop(task, by="user") for task in commands))
+    if at_work:
+        await _set_state(sorted(at_work), None, db)
+        for sub in sorted(at_work):
+            await stop_tree(db, sub)
+        await db.commit()
+    return bool(found or at_work or commands)
+
+
+def taken_back(run_id: int | None) -> bool:
+    """He said that this run came of a sentence he never said: no job, no sub-session and no turn begins for it any more."""
+    return run_id in _taken_back
 
 
 #: SUB5 (commander stop): the island's one entry for a commander's sub-sessions (`desktop_status.under_commanders`)
@@ -896,7 +947,6 @@ async def _stop_for_delete(gone: list[str], sub_session: str | None, parent_id: 
     for job in jobs:
         background_jobs.stop(job.conversation_id, job.job_id)
     runs = [run_id for cid in gone for run_id in run_registry.active_for(cid)]
-    turns = {task for run_id in runs if (task := run_registry.get(run_id)) is not None}
     for run_id in runs:
         task_id = task_service.task_for_run(run_id)
         try:
@@ -906,9 +956,11 @@ async def _stop_for_delete(gone: list[str], sub_session: str | None, parent_id: 
         except TaskError:                       # its task can't be cancelled (it ended): the run itself is stopped
             pass
         run_registry.cancel(run_id)
-    if jobs or turns:
-        await asyncio.wait({*(job.task for job in jobs), *turns}, timeout=STOP_WAIT_S)
-        mark()
+    until = time.monotonic() + STOP_WAIT_S      # asked again: a run stopped before its first step ends in another task
+    while (left := until - time.monotonic()) > 0 and (going := {
+            task for task in (*(job.task for job in jobs), *map(run_registry.get, runs)) if task and not task.done()}):
+        await asyncio.wait(going, timeout=left)
+    mark()
 
 
 async def _promote(db, conversation_id: str) -> None:

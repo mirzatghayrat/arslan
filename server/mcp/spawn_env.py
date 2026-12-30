@@ -169,10 +169,20 @@ def merged_path() -> str:
     """Current PATH first (dev behaviour unchanged), then login-shell additions,
     then hard fallbacks — deduplicated, order-preserving. Only absolute folders: a `.` or a relative entry (an rc
     that adds `.`) would let a file planted in a command's working folder shadow the real tool (#674 review)."""
+    return _merged(login_shell_path())
+
+
+def path_so_far() -> str:
+    """`merged_path` for code on the event loop: with the login shell's additions once they have been read, else
+    without them. It never waits for the shell."""
+    return _merged(_login_shell_path_once() if _login_shell_path_once.cache_info().currsize else "")
+
+
+def _merged(login: str) -> str:
     parts: list[str] = []
     home = os.environ.get("HOME") or os.path.expanduser("~")
     fallbacks = [*_FALLBACK_DIRS, *(os.path.join(home, d) for d in _HOME_FALLBACK_DIRS)]
-    for chunk in (os.environ.get("PATH", ""), login_shell_path(), os.pathsep.join(fallbacks)):
+    for chunk in (os.environ.get("PATH", ""), login, os.pathsep.join(fallbacks)):
         for p in chunk.split(os.pathsep):
             if p and "\0" not in p and os.path.isabs(p) and p not in parts:   # a NUL breaks every spawn
                 parts.append(p)

@@ -63,17 +63,17 @@ async def _turn(monkeypatch, history: list[dict], latest: str, practices: list[d
     async def adapter():
         return Adapter()
 
-    async def working(cid):
-        return {"history": history + [{"role": "user", "content": latest}]}
-
-    async def known():
-        return ""
+    async def known(_said):
+        return "", {}
     pending = []
+    for said in [*history, {"role": "user", "content": latest}]:
+        number = await turn_facts.memory.add_message(CID, "user" if said["role"] == "user" else "arslan", said["content"],
+                                            came_in=("typed", None))
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
-    monkeypatch.setattr(turn_facts.memory, "assemble_working_context", working)
     monkeypatch.setattr(turn_facts, "_known", known)
     monkeypatch.setattr(lessons, "later", pending.append)
-    await turn_facts.capture(CID, latest, lambda e: None)
+    with pc.bind(pc.TaskMemoryContext(task_id="t", run_id="r", conversation_id=CID, source_message_id=number)):
+        await turn_facts.capture(CID, latest, lambda e: None)
     for coro in pending:
         await coro
 

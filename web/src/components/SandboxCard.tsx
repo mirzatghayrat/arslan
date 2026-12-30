@@ -8,11 +8,13 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Router, ShieldCheck } from 'lucide-react';
 import { ApiError, request } from '../api/client';
 import type { SandboxCardItem } from '../api/client.types';
 import { openSection } from '../lib/sections';
 import { useArslanStore } from '../stores/arslanStore';
 import { Button, toast } from './kit';
+import { CardTile } from './kit/CardTile';
 import { refusalText } from './settings/SandboxNetworkPanel';
 
 export default function SandboxCard({ card }: { card: SandboxCardItem }) {
@@ -58,25 +60,31 @@ export default function SandboxCard({ card }: { card: SandboxCardItem }) {
     : card.state === 'trusted' ? t('sandboxNet.lanTrusted') : t('sandboxNet.lanBody');
   return (
     <div data-testid="sandbox-card" data-kind={card.kind} data-state={card.state}
-      className="flex max-w-[560px] flex-col gap-2 rounded-[10px] border border-border border-l-[3px] border-l-ask bg-surface px-3.5 py-3">
-      <div className="text-[13px] font-semibold text-foreground" data-testid="sandbox-card-title">{title}</div>
-      <p className="text-[12.5px] text-muted-foreground">{body}</p>
-      {error && <p role="alert" className="text-[12px] text-danger" data-testid="sandbox-card-error">{error}</p>}
-      <div className="flex flex-wrap gap-2">
+      className="card-unfold @container flex w-full flex-col gap-3.5 rounded-2xl border border-border bg-surface p-[18px] text-[13px] leading-5 text-foreground shadow-card">
+      <div className="flex items-start gap-3.5">
+        <CardTile icon={lan ? Router : ShieldCheck} />
+        <div className="flex min-h-9 min-w-0 flex-1 flex-col justify-center gap-0.5">
+          <div className="text-[15px] font-semibold leading-[21px] [overflow-wrap:anywhere]" data-testid="sandbox-card-title">{title}</div>
+          <p className="text-muted-foreground [overflow-wrap:anywhere]">{body}</p>
+          {error && <p role="alert" className="text-danger" data-testid="sandbox-card-error">{error}</p>}
+        </div>
+      </div>
+      {/* No, then yes, as on the other cards. */}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button size="card" tone="outline" data-testid="sandbox-card-not-now" onClick={notNow}>
+          {t('sandboxNet.notNow')}
+        </Button>
         {!lan && (
-          <Button size="sm" tone="primary" data-testid="sandbox-card-settings"
+          <Button size="card" tone="primary" data-testid="sandbox-card-settings"
             onClick={() => openSection('settings', 'sandbox_certificates')}>
             {t('sandboxNet.openSettings')}
           </Button>
         )}
         {lan && card.state === 'open' && (
-          <Button size="sm" tone="primary" data-testid="sandbox-card-trust" disabled={busy} onClick={() => void trust()}>
+          <Button size="card" tone="primary" data-testid="sandbox-card-trust" disabled={busy} onClick={() => void trust()}>
             {t('sandboxNet.trustDevice')}
           </Button>
         )}
-        <Button size="sm" tone="secondary" data-testid="sandbox-card-not-now" onClick={notNow}>
-          {t('sandboxNet.notNow')}
-        </Button>
       </div>
     </div>
   );

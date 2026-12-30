@@ -9,13 +9,13 @@ userinfo it pinned is gone here too. Stand-in values only (`zz-user:FAKE`, examp
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 
 import pytest
 
 from server.services import card_purpose
 from server.ws import protocol
+from tests.server.conftest import computing
 from tests.server.test_hr3_card_credentials import FORMS, LANGS, LINE, _no_userinfo
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -109,9 +109,9 @@ def test_over_hiding_is_the_cost_and_is_pinned(text, shown):
 ])
 def test_long_texts_read_in_linear_time(text):
     """No regex search for a scheme (quadratic on a run of letters): `://` is found and read back."""
-    start = time.perf_counter()
-    card_purpose.shown_words(text)
-    assert time.perf_counter() - start < 0.5
+    with computing() as took:
+        card_purpose.shown_words(text)
+    assert took.seconds < 0.5
 
 
 #: Arguments whose record a scrub made name a host the command never contacts (after #1042, on e99f03612): an MCP
@@ -147,11 +147,11 @@ def test_args_summary_is_the_arguments_as_given(args):
 
 
 def test_every_tool_call_event_builds_args_summary_this_way():
-    """Each place a `tool_call` event is emitted takes `card_purpose.args_summary`, none its own `json.dumps`."""
-    for name in ("server/orchestrator/tool_loop.py", "server/orchestrator/tool_batch.py"):
-        source = (ROOT / name).read_text(encoding="utf-8")
-        assert '"args_summary": json.dumps' not in source, name
-        assert "card_purpose.args_summary(args)" in source, name
+    """The one place that makes a `tool_call` event takes `card_purpose.args_summary`, not its own `json.dumps`
+    (`test_shown_line_secrets` pins that there is one)."""
+    source = (ROOT / "server/orchestrator/tool_loop.py").read_text(encoding="utf-8")
+    assert '"args_summary": json.dumps' not in source
+    assert '"type": "tool_call", "tool": tool_key, "args_summary": card_purpose.args_summary(shown)' in source
 
 
 @pytest.mark.parametrize("text", [

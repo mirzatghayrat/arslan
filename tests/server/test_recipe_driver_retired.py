@@ -26,7 +26,7 @@ _RECIPE_DRIVER = {"kind": "recipe", "id": 3, "version_id": 1}
 def active_context(monkeypatch):
     async def load(cid, **kwargs):
         return pc.TaskMemoryContext(task_id="entry-task", run_id="initial", conversation_id=cid,
-                                    no_learning=True, query=kwargs.get("retrieval_query") or kwargs.get("user_message", ""))
+                                    no_learning=True, query=kwargs.get("user_message", ""))
     monkeypatch.setattr(task_context, "load", load)
 
 

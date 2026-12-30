@@ -26,7 +26,7 @@ from __future__ import annotations
 import os
 import re
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from server.db import session as db_session
@@ -104,11 +104,12 @@ def _files_stored(key: str) -> bool:
     return os.path.lexists(agent_skills.folder(key))
 
 
-async def _conversation_read_outside(conversation_id: str | None) -> bool:
+async def conversation_read_outside(conversation_id: str | None) -> bool:
     """Whether an earlier turn of this conversation read outside content (#472 F2, R3): "save what we just
     did" usually comes in the turn after the page. Read from what the history keeps: a `<turn_tools>` line
     (an outside tool, a cut block, or the turn's own mark for an attachment or OCR text), a job's result
-    posted under S64-0b's header, or a rolling summary marked as folding one in. With the tools summary
+    posted under S64-0b's header, a message of the user's stored framed as outside content (a side chat's reply
+    brought back, a sub-session's brief), or a rolling summary marked as folding one in. With the tools summary
     switched off there is nothing to read, so the answer is yes (the safe side).
     DELETE-BY: when INB2's `runs.read_outside` lands (#475): read that instead."""
     if not conversation_id:
@@ -120,8 +121,12 @@ async def _conversation_read_outside(conversation_id: str | None) -> bool:
     phrases = (*_HISTORY_OUTSIDE, turn_tools.OUTSIDE, untrusted.JOB_RESULT_FROM_OUTSIDE)
     async with db_session.AsyncSessionLocal() as db:
         hit = await db.scalar(select(ArslanMessage.id).where(
-            ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "arslan",
-            or_(*(ArslanMessage.content.contains(phrase) for phrase in phrases))).limit(1))
+            ArslanMessage.conversation_id == conversation_id, or_(
+                and_(ArslanMessage.role == "arslan",
+                     or_(*(ArslanMessage.content.contains(phrase) for phrase in phrases))),
+                and_(ArslanMessage.role == "user", or_(*(ArslanMessage.content.startswith(frame, autoescape=True)
+                                                         for frame in untrusted.USER_FRAMES)))))
+            .limit(1))
         if hit is None:
             hit = await db.scalar(select(ArslanSummary.id).where(
                 ArslanSummary.conversation_id == conversation_id,
@@ -188,16 +193,13 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
     card = {"kind": AUTHORED, "key": key, "name": name, "description": description, "body": body, "why": why,
             # This conversation read a page, a file or another tool's result, in this turn or an earlier one:
             # the text may carry what that said. The saved skill keeps it (#472 F1, F2).
-            "outside": untrusted.external_seen() or await _conversation_read_outside(conversation_id)}
+            "outside": untrusted.external_seen() or await conversation_read_outside(conversation_id)}
     from server.services import card_purpose
     card_purpose.said_on_phone(card, str(why or ""))     # v0.1.66: the why as the phone's own row ("Arslan says")
-    approvals.LAST_OUTCOME.set(None)          # only this card's own outcome may read as expired
-    decision = await ask(card)
-    await permissions.record_card_outcome(request, context, approved=bool(decision.get("approved")),
-                                          expired=approvals.LAST_OUTCOME.get() == "expired")
+    decision = await permissions.ask_card(ask, card, request, context)
     if not decision.get("approved"):
         outcome = approvals.LAST_OUTCOME.get() or "declined"
-        return {"ok": False, "declined": True,
+        return {"ok": False, "declined": True, "executed": False, **approvals.unanswered(),
                 "note": f"The user did not save it ({outcome}). Do not propose it again now."}
     if not await register(key=key, name=name, description=description, body=body, outside=card["outside"]):
         return {"ok": False, "error": f"not saved: a skill with the key '{key}' was added meanwhile"}

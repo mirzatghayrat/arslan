@@ -3,15 +3,21 @@ settled, under its limit, and turn what can go wrong into what the model is told
 from __future__ import annotations
 
 import asyncio
+import logging
 
-from arslan.aio import within
-from arslan.execution_budget import BudgetExceeded
+from arslan.execution_budget import BudgetExceeded, OverTime, own_work
 from server.orchestrator import command_gate, parallel_reads
 from server.orchestrator.turn_state import TOOL_TIMEOUT_S, ToolTurn
+from server.registry import tool_time
+
+logger = logging.getLogger(__name__)
 
 # 0.1.62 F1: run_command's backstop stops this much before the turn's own timeout, so the order
 # is fixed: the command's limit first (with its output), this backstop next, the turn last.
 _RUN_COMMAND_BACKSTOP_RESERVE_S = 10.0
+#: What to do instead, for a step refused over what looks like a secret: here, and before its line (`tool_loop`).
+NO_SECRETS = ("Don't put secrets in files or commands: read them from an environment variable or a file the user "
+              "names.")
 # Task-record refusals that end one call, never the turn or the job (`run_executor`): what the model is told.
 _REFUSED_STEP = {
     "task_reconciliation_required": "This exact action already ran and its outcome is unknown. Do not repeat it; "
@@ -21,9 +27,8 @@ _REFUSED_STEP = {
     # D6 (K3's Claude run, T2 r2): it used to stop the whole background job.
     "task_action_arguments_not_journalable": (
         "This step did not run: its arguments can't go into the task record. They are over 256 KB, or contain "
-        "something that looks like a secret (a password, key, token or cookie value). Don't put secrets in files "
-        "or commands: read them from an environment variable or a file the user names. Split a very long write "
-        "into several smaller ones."),
+        f"something that looks like a secret (a password, key, token or cookie value). {NO_SECRETS} Split a very "
+        "long write into several smaller ones."),
 }
 
 
@@ -64,31 +69,45 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                               "note": "Ask the user again if it is still needed."}
 
         async def execute(admitted_args):
+            # v0.1.69 (rule 3): read again as the call starts: a command may have started alone while it waited
+            from server.services import background_tasks
+            refused = background_tasks.beside(tool_key, conversation_id)
+            if refused is not None:
+                return refused | {"not_started": True}          # no grant used
             grant_use["invoked"] = True            # the executor is invoked now (no await before this line)
-            # A tool that waits for the user's card or a slow app declares its own limit
-            # (`timeout_s`): the default cut a Notes look mid-card on a real Mac (0.1.53).
-            own = getattr(executor, "timeout_s", None)
-            if tool_key == "run_command" and isinstance(own, (int, float)):
-                # 0.1.62 F1: the command's own limit decides, not the loop's 20 s default.
-                timeout = (max(0.0, min(float(own), budget.remaining_seconds() - _RUN_COMMAND_BACKSTOP_RESERVE_S))
-                           if budget else float(own))
-            else:
-                # v0.1.66 (7): a tool's own limit wins over the user's setting, as Settings says; the setting is for the
-                # rest. Its floor is the loop's limit capped at the built-in default: a tool's own limit under it gets
-                # that, as before, and a raised setting doesn't stretch a tool that declares less.
-                timeout = (max(min(tool_timeout_s, TOOL_TIMEOUT_S), float(own)) if isinstance(own, (int, float))
-                           else tool_timeout_s)
-            return await within(executor.execute(admitted_args), timeout=timeout)
+            # v0.1.69: the one cut. A call has its own work's time, `tool_time.most` at the longest; a card of it that
+            # waits for the user stops that clock (`own_work`). A tool that works with something slow declares its own
+            # limit (`timeout_s`): the default cut a Notes look on a real Mac (0.1.53).
+            # A goal's own check ends in its call (`check_s`): the host waits for it, not the model.
+            own = getattr(executor, "check_s" if turn.host_check else "timeout_s", None)
+            # v0.1.66 (7): a tool's own limit wins over the user's setting, as Settings says; the setting is for the
+            # rest. Its floor is the loop's limit capped at the built-in default: a tool's own limit under it gets
+            # that, as before, and a raised setting doesn't stretch a tool that declares less.
+            timeout = (max(min(tool_timeout_s, TOOL_TIMEOUT_S), float(own)) if isinstance(own, (int, float))
+                       else tool_timeout_s)
+            if not turn.host_check:
+                timeout = min(timeout, float(tool_time.most(tool_key)))
+            if tool_key == "run_command" and budget:
+                timeout = max(0.0, min(timeout, budget.remaining_seconds() - _RUN_COMMAND_BACKSTOP_RESERVE_S))
+            try:
+                return await own_work(lambda: executor.execute(admitted_args), timeout)
+            except OverTime:
+                logger.error("tool %s hung: cut after %.0f s of its own work, it should have answered by itself",
+                             tool_key, timeout)
+                raise
         runtime = current_task()
 
         async def run_once(outside: bool) -> dict:
-            from server.services import terminal_exec
+            from server.services import command_sandbox, terminal_exec
             token = terminal_exec.OUTSIDE_SANDBOX.set(outside)
+            clicked = command_sandbox.CLICKED.set(plan.clicked)
             bare = terminal_exec.UNWRAPPED.set(outside and unwrapped)
             later = terminal_exec.HOLD_RUN_LATER.set(outside and plan.holds_run_later)   # HR-1, the outside floor
             no_lctl = terminal_exec.HOLD_LAUNCHCTL.set(plan.holds_launchctl)   # v0.1.66: the floor, out or sandbox off
             git_config = terminal_exec.GIT_CONFIG.set(not outside and plan.git_config)   # HR-1b: the sandbox only
             once = terminal_exec.OPEN_ONCE.set(None if outside else plan.open_once)       # SBX-5b: the sandbox only
+            opens = terminal_exec.OPENS.set(plan.opens)     # the protected places the click opened (the sandbox only)
+            sends = terminal_exec.SENDS.set(plan.sends)                             # v0.1.69
             only = terminal_exec.SANDBOX_ONLY.set(plan.sandbox_only)                # ASK1-b G2: a fire's command
             unread = terminal_exec.UNREAD.set(tool_key == "run_command" and plan.unread_online)   # v0.1.66
             check = terminal_exec.HOST_CHECK.set(turn.host_check)      # L6 review: a goal's check is never moved
@@ -97,6 +116,10 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             # B5: a plan-mode command runs read-only; the executor reads this conversation's mode again as it starts.
             read_only = terminal_exec.READ_ONLY.set(plan.read_only)
             whose = terminal_exec.CONVERSATION.set(conversation_id if tool_key == "run_command" else None)
+            # v0.1.69: whether asking for the network can turn it on: not in wrap-up, nor with nobody to ask
+            from server.services import permissions
+            cut_here = bool(network.get("offline")) and not terminal_exec.OFFLINE.get()
+            ask_network = terminal_exec.ASK_NETWORK.set(cut_here and permissions.current_asker() is not None)
             # S2a-1 piece 2: offline after outside content (wrap-up may have set it too).
             cut = terminal_exec.OFFLINE.set(True) if network.get("offline") else None
             try:
@@ -105,17 +128,21 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             finally:
                 if cut is not None:
                     terminal_exec.OFFLINE.reset(cut)
+                terminal_exec.ASK_NETWORK.reset(ask_network)
                 terminal_exec.CONVERSATION.reset(whose)
                 terminal_exec.READ_ONLY.reset(read_only)
                 terminal_exec.SANDBOX_ONLY.reset(only)
+                terminal_exec.SENDS.reset(sends)
                 terminal_exec.UNREAD.reset(unread)
                 terminal_exec.HOST_CHECK.reset(check)
                 terminal_exec.GATE_READINGS.reset(switch)
+                terminal_exec.OPENS.reset(opens)
                 terminal_exec.OPEN_ONCE.reset(once)
                 terminal_exec.GIT_CONFIG.reset(git_config)
                 terminal_exec.HOLD_LAUNCHCTL.reset(no_lctl)
                 terminal_exec.HOLD_RUN_LATER.reset(later)
                 terminal_exec.UNWRAPPED.reset(bare)
+                command_sandbox.CLICKED.reset(clicked)
                 terminal_exec.OUTSIDE_SANDBOX.reset(token)
         if result is None:
             try:
@@ -140,7 +167,11 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             if by_grant and not ran_outside and not read_only and not not_started and isinstance(result, dict):
                 result["grant_note"] = ("this conversation's permission to run commands outside the sandbox was "
                                         "taken back; it ran in the sandbox")
-            if tool_key in ("run_command", "verify") and isinstance(result, dict) and result.get("net_refused"):
+            # v0.1.69: a command that was handed back names the sites when `process` reads its end
+            ended, unread = (result.pop("net_refused_by", ""), result.pop("net_unread", False)) \
+                if tool_key == "process" and isinstance(result, dict) else ("", plan.unread_online)
+            if (tool_key in ("run_command", "verify") or ended) and isinstance(result, dict) \
+                    and result.get("net_refused"):
                 # NET-a: the proxy refused sites this run reached (a command's, or verify's smoke test: Codex round 1,
                 # F8, named by its own command); the user is asked once whether commands in this conversation may
                 # reach them (net_policy.offer), and the model reads the answer.
@@ -148,8 +179,8 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 from server.services import net_policy
                 asked = set(network.get("preflight_refused") or ())
                 answer = await net_policy.offer([host for host in result.pop("net_refused") if host not in asked],
-                                                command or result.get("command", ""), conversation_id,
-                                                unread=plan.unread_online)
+                                                ended or command or result.get("command", ""), conversation_id,
+                                                unread=unread)
                 if answer:
                     result["network_note"] = f"{result.get('network_note') or ''} {answer}".strip()
         # A stop goes back to the model with its note, to find another way (the calibration of 2026-11-07).
@@ -161,9 +192,11 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 result["kept_for_comment"] = True   # only its comments kept it wrapped: the hint says so
         # #1149 review: a command that ran offline after all isn't told it ran online; the runner's flag is the tool
         # loop's alone, taken off whatever the tool and the note (audit P2-4)
-        fell = isinstance(result, dict) and bool(result.pop("fell_offline", False))
+        fell = isinstance(result, dict) and result.pop("fell_offline", False)
         if tool_key == "run_command" and isinstance(result, dict) and (fell or network.get("note")):
-            note = ((command_gate.UNREAD_FELL_OFFLINE_NOTE if plan.unread_online else command_gate.FELL_OFFLINE_NOTE)
+            from server.services import sandbox_proxy
+            note = (sandbox_proxy.HELD_NOTE if fell == "held" else
+                    (command_gate.UNREAD_FELL_OFFLINE_NOTE if plan.unread_online else command_gate.FELL_OFFLINE_NOTE)
                     if fell else network["note"])
             result["network_note"] = " ".join(filter(None, (note, result.get("network_note"))))
         if tool_key == "run_command" and plan.offline_reason and isinstance(result, dict):
@@ -182,8 +215,11 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
         raise
     except TimeoutError:
         # M2 counts the run_command wording (0.1.62 F1): keep it as it is.
+        from server.services.task_service import effect_of
         result = ({"ok": False, "code": "time_limit", "error": "stopped by the time limit; no output was captured"}
-                  if tool_key == "run_command" else {"ok": False, "error": f"tool '{tool_key}' timed out"})
+                  if tool_key == "run_command" else {"ok": False, "error": f"tool '{tool_key}' timed out" + (
+                      "" if await effect_of(tool_key, args) == "read" else
+                      ". It isn't known whether it finished: check what it did before you call it again")})
     except Exception as exc:  # noqa: BLE001
         result = {"ok": False, "error": f"tool '{tool_key}' failed: {exc}"}
     finally:

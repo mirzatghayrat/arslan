@@ -12,6 +12,7 @@ import pytest
 from server import auth
 from server.db.models import ArslanMessage
 from server.services import pasted_images
+from tests.server.conftest import computing
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"synthetic"
 FILE = "20261201-101500-0a1b2c3d-shot.png"
@@ -117,6 +118,17 @@ async def test_an_encoded_slash_reaches_the_same_picture_only(client, uploads):
     """The path is decoded before it is matched: `conv1%2F<file>` is the id `conv1/<file>` itself, nothing else."""
     r = await client.get(url(f"conv1%2F{FILE}"))
     assert r.status_code == 200 and r.content == PNG
+
+
+async def test_a_picture_saved_without_a_name_is_served_and_only_that(client, uploads):
+    """v0.1.69: `save` leaves the user's file name out. The text read off one, and a file that only looks alike, are not."""
+    base, _ = uploads
+    for name in (new := "20261224-101500-0a1b2c3d.png", *(others := (f"{new}.ocr.txt", "20261224-101500-0a1b2c3d", "20261224-101500-0a1b2c3d.",
+                                                                    "20261224-101500-0a1b2c3d.x.png", "20261224-101500-0a1b2c3dx.png"))):
+        (base / "conv1" / name).write_bytes(PNG)
+    assert (await client.get(url(f"conv1/{new}"))).content == PNG
+    for name in others:
+        assert (await client.get(url(f"conv1/{name}"))).status_code == 404, name
 
 
 async def test_a_missing_picture_is_a_404(client, uploads):
@@ -331,15 +343,14 @@ def test_shown_never_sends_the_stored_path_as_a_name(uploads):
 def test_shown_never_parses_a_line_longer_than_any_stored_one(uploads):
     """A real stored line is under ~4.4 KB; one longer than `MAX_LINE` is never matched (so a crafted line can't make
     the line pattern's backtracking add up), and gets no id even when it would parse."""
-    import time
     base, _ = uploads
     long_name = "n" * pasted_images.MAX_LINE
     assert pasted_images.shown(_line(long_name, "conv1", FILE), [base / "conv1"]) == []
     assert pasted_images.shown(_line("shot.png", "conv1", FILE), [base / "conv1"])[0]["id"] == f"conv1/{FILE}"
     crafted = pasted_images.PICTURE_LINE + ", saved at / (image/a, " * 20_000
-    started = time.perf_counter()
-    assert pasted_images.shown("\n".join([crafted] * 5), [base / "conv1"]) == []
-    assert time.perf_counter() - started < 1.0
+    with computing() as took:
+        assert pasted_images.shown("\n".join([crafted] * 5), [base / "conv1"]) == []
+    assert took.seconds < 1.0
 
 
 async def test_rows_the_user_did_not_type_get_no_pictures(client, uploads):

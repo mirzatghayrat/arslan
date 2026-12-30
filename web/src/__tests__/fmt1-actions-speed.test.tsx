@@ -24,10 +24,6 @@ vi.mock('react-markdown', async (orig) => {
   return { ...real, default: (props: Parameters<typeof real.default>[0]) => { parsed.push(String(props.children)); return real.default(props); } };
 });
 
-// BrandMark isn't memoized, so it renders whenever the chat does.
-const chatRenders = vi.hoisted(() => ({ count: 0 }));
-vi.mock('../components/BrandMark', () => ({ default: () => { chatRenders.count++; return null; } }));
-
 import { toUiMessages } from '../api/adapters';
 import MessageBody from '../components/MessageBody';
 import OrchestratorChat from '../components/OrchestratorChat';
@@ -183,10 +179,17 @@ describe('splitBlocks', () => {
 
 const CLASS = 'x';
 
-/** What a reply draws: the wrappers that make blocks add no box, and whitespace between blocks draws nothing. */
-function drawn(html: string): string {
-  const host = document.createElement('div');
-  host.innerHTML = html;
+const parse = (html: string) => { const host = document.createElement('div'); host.innerHTML = html; return host; };
+
+/** How many code blocks are in the part of a live reply still being written. */
+const growingCode = (html: string) => [...parse(html).querySelectorAll('div.contents')].at(-1)?.querySelectorAll('[data-testid=code-block]').length ?? 0;
+
+/** What a reply draws: the wrappers that make blocks add no box, and whitespace between blocks draws nothing. The last `growing`
+ *  code blocks count as their code alone: one still being written keeps a shape of its own (v0.1.68, fmt1-code-block.test.tsx). */
+function drawn(html: string, growing = 0): string {
+  const host = parse(html);
+  const code = [...host.querySelectorAll('[data-testid=code-block]')];
+  for (const block of code.slice(code.length - growing)) block.replaceWith(Object.assign(document.createElement('pre'), { textContent: block.querySelector('pre')!.textContent }));
   for (const wrapper of [...host.querySelectorAll('div.contents')]) wrapper.replaceWith(...wrapper.childNodes);
   return host.querySelector('[data-md-root]')!.firstElementChild!.innerHTML.replace(/>\s+</g, '><');
 }
@@ -197,9 +200,10 @@ describe('a live reply', () => {
     const points = [...REPLY].flatMap((_, n) => (n % 11 === 0 || REPLY.slice(Math.max(0, n - 3), n).includes('\n') ? [n + 1] : []));
     for (const n of points) {
       const text = REPLY.slice(0, n);
-      const live = drawn(renderToStaticMarkup(<MessageBody text={text} streaming className={CLASS} />));
-      const whole = drawn(renderToStaticMarkup(<MessageBody text={text} className={CLASS} footerActions />));
-      expect(live, `after ${n} characters`).toBe(whole);
+      const live = renderToStaticMarkup(<MessageBody text={text} streaming className={CLASS} />);
+      const whole = renderToStaticMarkup(<MessageBody text={text} className={CLASS} footerActions />);
+      const growing = growingCode(live);
+      expect(drawn(live, growing), `after ${n} characters`).toBe(drawn(whole, growing));
     }
   }, 60_000);
 
@@ -332,12 +336,18 @@ describe('the chat while a reply streams', () => {
   it('does not render again for a frame with no new step of its own: the timestamp every frame moves is not its business', () => {
     let now = 1_000_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
-    render(<OrchestratorChat {...props} chatHistory={history} />);
+    // The chat goes through its messages each time it renders.
+    let renders = 0;
+    const counted = [...history];
+    counted.map = ((...args: Parameters<typeof history.map>) => { renders++; return [...history].map(...args); }) as typeof counted.map;
+    render(<OrchestratorChat {...props} chatHistory={counted} />);
     act(() => { frame({ type: 'stream_start', source: 'arslan' }); chunk('first'); });
-    chatRenders.count = 0;
+    renders = 0;
     for (const word of [' one', ' two', ' three']) { now += 20; act(() => chunk(word)); }
     expect(store().lastStepAt).toBe(now);
-    expect(chatRenders.count).toBe(0);
+    expect(renders).toBe(0);
+    act(() => frame({ type: 'tool_call', tool: 'web_search', args_summary: 'x' }));      // a new step does: the count is a live one
+    expect(renders).toBeGreaterThan(0);
   });
 
   it('still tells a long quiet from a live turn: a frame clears "still working"', () => {
@@ -350,7 +360,7 @@ describe('the chat while a reply streams', () => {
     act(() => frame({ type: 'tool_call', tool: 'web_search', args_summary: '{}' }));
     expect(screen.queryByText('working.long')).toBeNull();
     // v0.1.66 (board New-4): the running step's own sentence is now the top row's title
-    expect(screen.getByTestId('live-title')).toHaveTextContent('process.t_web_search');
+    expect(screen.getByTestId('live-title')).toHaveTextContent('ui.stepRunning');
   });
 });
 

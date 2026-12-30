@@ -23,11 +23,14 @@ interface Hosts {
   /** Hosts for step keys (several rows may draw the same step: the newest mounted wins), and the end block. */
   steps: Map<string, { id: number; el: HTMLElement }[]>;
   end: { id: number; el: HTMLElement } | null;
+  /** While a call fills the window: what waits is drawn there, whatever its place in the conversation. */
+  front?: { id: number; el: HTMLElement } | null;
 }
 interface HostsApi {
   hosts: Hosts;
   addStep: (key: string, id: number, el: HTMLElement) => () => void;
   setEnd: (id: number, el: HTMLElement | null) => void;
+  setFront: (id: number, el: HTMLElement | null) => void;
 }
 const HostsContext = createContext<HostsApi | null>(null);
 let _hostId = 0;
@@ -48,7 +51,10 @@ export function CardHostsProvider({ children }: { children: ReactNode }) {
   const setEnd = useCallback((id: number, el: HTMLElement | null) => {
     setHosts((h) => (el ? { ...h, end: { id, el } } : h.end?.id === id ? { ...h, end: null } : h));
   }, []);
-  const api = useMemo(() => ({ hosts, addStep, setEnd }), [hosts, addStep, setEnd]);
+  const setFront = useCallback((id: number, el: HTMLElement | null) => {
+    setHosts((h) => (el ? { ...h, front: { id, el } } : h.front?.id === id ? { ...h, front: null } : h));
+  }, []);
+  const api = useMemo(() => ({ hosts, addStep, setEnd, setFront }), [hosts, addStep, setEnd, setFront]);
   return <HostsContext.Provider value={api}>{children}</HostsContext.Provider>;
 }
 
@@ -59,6 +65,19 @@ export function hostFor(hosts: Hosts | undefined, stepKey: string | undefined): 
   if (!hosts) return null;
   const at = stepKey ? hosts.steps.get(stepKey) : undefined;
   return at?.length ? at[at.length - 1] : hosts.end;
+}
+
+/** The call's place for what waits for him (call/CallWindow). */
+export function CardsInFront({ className }: { className?: string }) {
+  const api = useContext(HostsContext);
+  const ref = useRef<HTMLDivElement>(null);
+  const id = useRef(++_hostId).current;
+  const setFront = api?.setFront;
+  useLayoutEffect(() => {
+    setFront?.(id, ref.current);
+    return () => setFront?.(id, null);
+  }, [setFront, id]);
+  return <div ref={ref} data-testid="cards-front" className={className} />;
 }
 
 /** A step row's slot: an empty element the card is placed into. */
@@ -119,12 +138,13 @@ export function PlacedCards({ cards, endExtra }: { cards: PlacedCard[]; endExtra
   const scope = useQueueGuard();
   const own = useAnswerGuardState();
   const doors = useMemo(() => eitherGuard(scope, own), [scope, own]);
-  const placed = cards.map((c) => ({ card: c, host: hostFor(api?.hosts, c.stepKey) }));
+  const placed = cards.map((c) => ({ card: c, home: hostFor(api?.hosts, c.stepKey), host: api?.hosts.front ?? hostFor(api?.hosts, c.stepKey) }));
   const signature = placed.map(({ card, host }) => `${card.key}@${host?.id ?? 0}`).join("|");
-  useLayoutEffect(() => { scope.shown(signature || null); }, [scope, signature]);
-  useLayoutEffect(() => () => scope.shown(null), [scope]);
+  const place = useRef({}).current;
+  useLayoutEffect(() => { scope.shown(signature || null, place); }, [scope, signature, place]);
+  useLayoutEffect(() => () => scope.shown(null, place), [scope, place]);
   const markPlaced = useCardRecords((s) => s.placed);
-  const where = placed.map(({ card, host }) => `${card.callId}:${host && host === api?.hosts.end ? "end" : host ? "step" : ""}`).join(" ");
+  const where = placed.map(({ card, home }) => `${card.callId}:${home && home === api?.hosts.end ? "end" : home ? "step" : ""}`).join(" ");
   useEffect(() => {
     for (const pair of where.split(" ")) {
       const [callId, at] = pair.split(":");
@@ -202,7 +222,7 @@ export function FoldedCardRow({ record }: { record: CardRecord }) {
     <div data-testid="card-folded" data-outcome={record.outcome} data-call={record.callId}
       className="flex min-h-[38px] items-center gap-3 px-1 text-[14px]">
       <span className="min-w-0 flex-1 truncate">{record.title ?? ""}</span>
-      <span data-testid="card-folded-result" className={`whitespace-nowrap text-[12.5px] ${record.outcome === "approved" ? "text-muted-foreground" : "text-ask"}`}>
+      <span data-testid="card-folded-result" className={`whitespace-nowrap text-[12.5px] text-muted-foreground`}>
         {result}</span>
     </div>
   );
@@ -260,7 +280,7 @@ export function WaitingJump({ callIds, placement }: { callIds: string[]; placeme
     .find((el) => el.dataset.waitingCard === callIds[0])?.scrollIntoView({ block: "center", behavior: "smooth" });
   return (
     <button type="button" data-testid="cards-waiting-jump" onClick={toOldest}
-      className="mx-auto flex min-h-8 items-center gap-2 rounded-full bg-ask-soft px-3.5 text-[13px] text-ask">
+      className="mx-auto flex min-h-8 items-center gap-2 rounded-full bg-info-soft px-3.5 text-[13px] text-info-strong">
       <ArrowDown size={12} aria-hidden="true" />{t("kit.step.waiting", { count: shown.length })}
     </button>
   );

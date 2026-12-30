@@ -2,36 +2,22 @@
 
 Plain facts, no judgement and no new permission: the user's previous chat turn failed and why
 (`failed_turn`), nobody is at the Mac when the user is on the phone (`phone_steps`), and which of
-Arslan Hands' macOS permissions are off (`mac_permissions`). Each is its own function returning one
-line or None, so I2 can measure each one alone (H10): `ARSLAN_I1_OFF` names the facts to leave out
-("failed_turn,phone_steps,mac_permissions", or "all"). A fact that can't be read is left out; it never
-fails the turn.
-
-DELETE-BY: v0.1.68, the `ARSLAN_I1_OFF` switch, once I2 has measured each fact (H10); a fact I2
-doesn't keep goes with it. (Was v0.1.67: I2 has measured none of them yet.)
+Arslan Hands' macOS permissions are off (`mac_permissions`). Each is one
+line or none. A fact that can't be read is left out; it never fails the turn.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import time
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, text
+from sqlalchemy import bindparam, select, text
 
 from arslan.aio import within
 
 logger = logging.getLogger(__name__)
-
-FACTS = ("failed_turn", "phone_steps", "mac_permissions")
-
-
-def enabled(fact: str) -> bool:
-    off = {part.strip() for part in os.environ.get("ARSLAN_I1_OFF", "").lower().split(",")}
-    return fact not in off and "all" not in off
-
 
 # failed_turn: Arslan's own words for why the turn failed. The stored text is only matched against the
 # window's own sentences, never classified or quoted: raw provider text can carry key fragments and
@@ -39,6 +25,7 @@ def enabled(fact: str) -> bool:
 _REASONS = {
     "payment": "the model provider reported no credit left",
     "key_limit": "the API key reached its usage limit",
+    "spend_limit": "a spending limit set at the model provider was reached",
     "auth": "the model provider rejected the API key",
     "rate": "the model provider was limiting requests",
     "region": "the model is not available in the user's region",
@@ -56,11 +43,13 @@ MAX_AGE = timedelta(hours=24)
 #: task whose driver is `background`), and a scheduled fire. A job's run is in its task's `run_ids` from
 #: the run's start (`RunRecorder.start` → `link_run`). A fire's `run_id` is written when the fire ends
 #: (`scheduler.record_outcome`), just after its run row. `scheduled_task_runs.run_id` has no index (one row per fire).
-_NOT_A_CHAT_TURN = text(
-    "SELECT 1 FROM scheduled_task_runs WHERE run_id = :run_id "
-    "UNION ALL SELECT 1 FROM task_attempts AS a JOIN companion_tasks AS t ON t.id = a.task_id, "
-    "json_each(a.run_ids) AS j WHERE t.conversation_id = :cid AND j.value = :run_id "
-    "AND json_extract(t.privacy, '$.driver.kind') = 'background' LIMIT 1")
+#: Of `run_ids`, runs of the conversations `cids`, it returns the ids of those.
+NOT_A_CHAT_TURN = text(
+    "SELECT run_id FROM scheduled_task_runs WHERE run_id IN :run_ids "
+    "UNION SELECT j.value FROM task_attempts AS a JOIN companion_tasks AS t ON t.id = a.task_id, "
+    "json_each(a.run_ids) AS j WHERE t.conversation_id IN :cids AND j.value IN :run_ids "
+    "AND json_extract(t.privacy, '$.driver.kind') = 'background'"
+).bindparams(bindparam("run_ids", expanding=True), bindparam("cids", expanding=True))
 #: The moment before `record_outcome` writes a fire's `run_id`: the fire's row is still open (`finished_at` null), and
 #: a run of its conversation that started after the fire did, and ended just now, may be the fire's. Then nothing is
 #: said: no older turn is reported in its place (a later answer may have cleared it). Bounded twice, so a row left
@@ -104,8 +93,6 @@ def _reason(status: str, error_kind: str | None, error_text: str | None) -> str 
 
 async def failed_turn(conversation_id: str, current_run_id: int | None) -> str | None:
     """The user's previous chat turn in this conversation, when it ended without its answer."""
-    if not enabled("failed_turn"):
-        return None
     try:
         reason = await _last_chat_turn(conversation_id, current_run_id)
     except Exception:  # noqa: BLE001 — an unreadable fact is left out, never a failed turn
@@ -133,7 +120,7 @@ async def _last_chat_turn(conversation_id: str, current_run_id: int | None) -> s
                     _FIRE_BEING_RECORDED, {"cid": conversation_id, "started": _stored(started),
                                            "oldest": _stored(now - MAX_AGE)})).first() is not None:
                 return None                  # maybe a fire's run: say nothing rather than an older turn's failure
-            if (await db.execute(_NOT_A_CHAT_TURN, {"run_id": run_id, "cid": conversation_id})).first() is None:
+            if (await db.execute(NOT_A_CHAT_TURN, {"run_ids": [run_id], "cids": [conversation_id]})).first() is None:
                 return _reason(status, error_kind, error_text)
     return None
 
@@ -143,13 +130,11 @@ def _stored(when: datetime) -> str:
     return when.strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
+#: After PHONE_NOTE (arslan.py) on a phone turn.
 PHONE_STEPS = ("Nobody is at the Mac: a step that needs someone there (a system dialog, signing in, granting "
                "a permission) is proposed to the user, not attempted.")
 
 
-def phone_steps() -> str | None:
-    """Added after PHONE_NOTE (arslan.py) on a phone turn."""
-    return PHONE_STEPS if enabled("phone_steps") else None
 
 
 _PERMISSIONS = {
@@ -179,8 +164,6 @@ async def mac_permissions() -> str | None:
     `_status`). Only while Hands is turned on and already running: it is never started for this. A
     permission Hands doesn't report is not named. Automation isn't in Hands' status, so it isn't here.
     Never awaits Hands (`STATUS_MAX_AGE`): the first turn after Hands starts has no fact yet."""
-    if not enabled("mac_permissions"):
-        return None
     try:
         from server.services import hands_client, hands_service
         if not hands_service.settings()["enabled"] or not hands_client.running():

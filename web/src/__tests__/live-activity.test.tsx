@@ -12,6 +12,7 @@ vi.mock('react-i18next', () => ({
         'activity.read_fail': '有个网页没打开,换个来源',
         'process.t_render_deck': '做了幻灯片',
         'process.steps': '{{count}} 步',
+        'ui.stepRunning': '进行中：{{x}}',
         'process.ra_stepOf': '第 {{n}} 步 · {{time}}',
         'process.ra_sec': '{{s}} 秒',
         'process.ra_minSec': '{{m}} 分 {{s}} 秒',
@@ -40,7 +41,7 @@ describe('LiveActivity', () => {
     expect(screen.getByText('搜了「OKX 永续合约」')).toBeTruthy();   // 0.1.58: the query, in plain words
     expect(screen.getByText('有个网页没打开,换个来源')).toBeTruthy(); // calm line, not the raw error
     expect(screen.queryByText(/http 403/)).toBeNull();                // internal error text never shown
-    expect(screen.getByText('做了幻灯片')).toBeTruthy();              // running step visible immediately
+    expect(screen.getByText('进行中：render deck')).toBeTruthy();     // running step visible immediately, not yet in the past
     expect(screen.getByText('第 3 步 · 1 分 5 秒')).toBeTruthy();      // v0.1.66 (New-4): step and time, top right
   });
 

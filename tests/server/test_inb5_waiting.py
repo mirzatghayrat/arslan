@@ -128,7 +128,7 @@ async def test_an_entry_from_the_moment_you_looked_counts_as_seen(client):
 
 
 async def test_a_deleted_conversation_stops_counting(client, monkeypatch):
-    """#590 review F2: deleting a conversation keeps its ledger rows and reminders; neither counts once it is gone."""
+    """#590 review F2: deleting a conversation keeps its reminders, which don't count once it is gone."""
     await _add(client, *_chat("gone"), _refused("gone"), _item(1, "job_followup", "job:1", conversation_id="gone"),
                _item(2, "job_followup", "job:2", conversation_id="never"))               # no conversation by that id
     assert (await _waiting(client))["conversations"] == ["gone"]

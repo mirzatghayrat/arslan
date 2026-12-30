@@ -8,7 +8,7 @@ import { companionApi, type Project } from "../api/companion";
 
 vi.mock("../api/companion", () => ({ companionApi: { createMemory: vi.fn(async () => ({})), editMemory: vi.fn() } }));
 const project: Project = { id: "p", name: "Project A", kind: "design", summary: "", workspace_ref: null,
-  collection_ids: [], app_binding: null, version: 1, status: "active", updated_at: "2026-09-15T00:00:00Z" };
+  app_binding: null, version: 1, status: "active", updated_at: "2026-09-15T00:00:00Z" };
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => { cleanup(); void i18n.changeLanguage("en"); });
 

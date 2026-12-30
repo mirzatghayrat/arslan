@@ -20,7 +20,7 @@ import { OPEN_ACTIVITY_RUN_EVENT } from "../reply/ReplyFooter";
  * page or folder changed. A task's problem and its away entries show under its runs, a change under its watch with the guess and
  * next step. Opening a task's row marks it seen, which clears what its runs could not ask you so far. "Check now" lives here.
  */
-/** A scheduled run opens on Progress, picked in the inspector with its 「诊断」 (the old drawer is gone: the user, 2026-11-02). */
+/** A scheduled run opens on Progress, as the task it is. */
 function openRun(runId: number) {
   window.dispatchEvent(new CustomEvent(OPEN_ACTIVITY_RUN_EVENT, { detail: runId }));
 }
@@ -44,11 +44,19 @@ export default function ScheduledPage({ attention, waitingTasks, onOpenConversat
     onOpenConversation={() => item.conversation_id && onOpenConversation(item.conversation_id, false)} />;
   const needsLook = (task: ScheduledTaskDto) => {
     if (attention.tasks[task.id]?.failing) return "failing";           // red, as the board drew a task that paused itself
-    return waitingTasks.includes(task.id) ? "look" : null;
+    if (!waitingTasks.includes(task.id)) return null;
+    return task.schedule_kind === "once" && task.last_outcome === "error" ? "failing" : "look";
   };
   // Opening a task's row is seeing it: the server stops counting what its runs could not ask you so far, and the badge reads again.
   const markSeen = (taskId: number) => {
     api.markScheduledTaskSeen(taskId).then(announceProactiveChange, () => { /* the next open tries again */ });
+  };
+
+  // Its conversation says how the run went, but not what it could not do or its reminders: those are only under the row.
+  const openConversation = (task: ScheduledTaskDto) => {
+    const { away = 0, problems = [] } = attention.tasks[task.id] ?? {};
+    if (!away && !problems.length) markSeen(task.id);
+    onOpenConversation(scheduledConversation(task), false);
   };
 
   async function checkNow() {
@@ -74,7 +82,8 @@ export default function ScheduledPage({ attention, waitingTasks, onOpenConversat
       {notice && <Notice tone={notice.kind === "error" ? "error" : "info"}
         action={notice.needsModel && onOpenModelSettings ? <button className="text-[13px] underline" onClick={onOpenModelSettings}>{t("proactive.item.errors.openModels")}</button> : undefined}>
         {notice.text}</Notice>}
-      <ScheduledTasksCard onOpenRun={openRun} attention={needsLook} onOpen={markSeen} focus={focus} details={(task) => <div className="mt-3 space-y-3">
+      <ScheduledTasksCard onOpenRun={openRun} onOpenConversation={openConversation}
+        attention={needsLook} onOpen={markSeen} focus={focus} details={(task) => <div className="mt-3 space-y-3">
         {(attention.tasks[task.id]?.problems ?? []).map(reminder)}
         <NotDoneList conversationId={scheduledConversation(task)} hours={AWAY_HOURS} unattended title={t("scheduledPage.awayTitle")} />
         <p className="text-[11px] text-muted-foreground">{t("scheduledPage.seenNote")}</p>

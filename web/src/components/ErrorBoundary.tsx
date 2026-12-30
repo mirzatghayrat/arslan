@@ -13,6 +13,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, RotateCcw } from "lucide-react";
+import { useCall } from "../call/store";
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -78,6 +79,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     // Surface the crash for diagnostics rather than swallowing it silently.
     console.error("[ErrorBoundary] caught render error", error, info);
+    useCall.getState().hangUp("dropped");     // nothing on the screen says any more that the microphone is open
   }
 
   render(): React.ReactNode {

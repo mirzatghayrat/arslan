@@ -76,7 +76,10 @@ async def list_refused(hours: int = 24, conversation_id: str | None = Query(None
     conversation and that aren't allowed there yet (`POST /permissions/grants {refused_id: id}`), else empty. Once
     they all are, an entry is left out as above. A scheduled run's entry (`decided_by` policy) has none: a run with
     nobody to ask reads no grant (S1), so a grant would look like it fixes that run and wouldn't. It stays listed
-    until it ages out, saying the run never takes such a step."""
+    until it ages out, saying the run never takes such a step.
+
+    v0.1.69: `site_names`, for a scheduled run's entry, the sites it was refused: the list in Settings opens each for
+    every run, and the entry says so."""
     hours = max(1, min(168, hours))
     since = datetime.utcnow() - timedelta(hours=hours)
     groups = await permission_store.refused_groups(db, since, conversation_id=conversation_id)
@@ -88,8 +91,8 @@ async def list_refused(hours: int = 24, conversation_id: str | None = Query(None
         if always and all((kind, target) in rules for kind, target, _ in always):
             continue                            # allowed since: nothing is waiting any more
         # A scheduled run's entry offers no grant (S1: it would not count there).
-        named = (net_policy.listed_sites(row.kind, row.target)
-                 if row.conversation_id and row.decided_by != "policy" else [])
+        reached = net_policy.listed_sites(row.kind, row.target)
+        named = reached if row.conversation_id and row.decided_by != "policy" else []
         sites = [site for site in named if (row.conversation_id, f"network:{site}") not in granted]
         if named and not sites:
             continue                            # the same, for NET-a's sites in their conversation
@@ -102,7 +105,9 @@ async def list_refused(hours: int = 24, conversation_id: str | None = Query(None
                     "unopened": row.decided_by == "away",
                     "always": [{"kind": kind, "target": target, "label": label}
                                for kind, target, label in always],
-                    "sites": sites})
+                    "sites": sites,
+                    "site_names": list(dict.fromkeys(net_policy.split_folder(site)[0] for site in reached))
+                    if row.decided_by == "policy" else []})
         if len(out) == REFUSED_GROUPS:
             break
     return out

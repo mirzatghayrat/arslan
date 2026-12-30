@@ -118,37 +118,33 @@ async def main():
             await refused(repo.start(identity, row.version, explicit_resume=True), "reconciliation_required")
             action = await repo.db.scalar(select(TaskAction))
             assert action.status == "uncertain"
-            await refused(repo.reconcile_action(identity, action.id, expected_version=action.version,
-                                                applied=True, evidence=()), "evidence_required")
-            # Trusted harness read-back, not a model claiming its own success.
-            assert hashlib.sha256(artifact.read_bytes()).hexdigest() == ref.sha256
-            await repo.reconcile_action(identity, action.id, expected_version=action.version,
-                                        applied=True, evidence=(ref,))
-    async with repository() as repo:
-        row = await repo.get(identity)
-        resumed = await repo.start(identity, row.version, explicit_resume=True)
-        assert resumed["budget"]["id"] == original["id"]
-        assert resumed["budget"]["used"]["model_requests"] == 1
-        assert resumed["budget"]["used"]["tool_calls"] == 1
-        assert resumed["budget"]["used"]["tokens"] == 42
-        assert resumed["budget"]["used"]["artifact_bytes"] == len(content.encode())
-        assert len((await repo.db.execute(select(TaskAttempt))).scalars().all()) == 2
-        attempt = resumed["state"]["run_id"]
-        await refused(repo.prepare_action(identity, attempt, tool_key="save_file", arguments=arguments,
-                                          effect="local_write"), "already_completed")
-        budget = Budget.from_snapshot(resumed["budget"])
-        budget.model_request(100)  # Another synthetic counter increment only.
-        await repo.checkpoint(identity, attempt, budget.snapshot(),
-                              Progress(completed_steps=("report-saved",), artifacts=(ref,)))
-        final = await repo.finish(identity, attempt, phase="waiting_user", reason="acceptance_review_required")
-        assert final["budget"]["used"]["model_requests"] == 2
-        assert final["budget"]["id"] == original["id"]
+            final = await repo.present(row)
+    else:
+        async with repository() as repo:
+            row = await repo.get(identity)
+            resumed = await repo.start(identity, row.version, explicit_resume=True)
+            assert resumed["budget"]["id"] == original["id"]
+            assert resumed["budget"]["used"]["model_requests"] == 1
+            assert resumed["budget"]["used"]["tool_calls"] == 1
+            assert resumed["budget"]["used"]["tokens"] == 42
+            assert resumed["budget"]["used"]["artifact_bytes"] == len(content.encode())
+            assert len((await repo.db.execute(select(TaskAttempt))).scalars().all()) == 2
+            attempt = resumed["state"]["run_id"]
+            await refused(repo.prepare_action(identity, attempt, tool_key="save_file", arguments=arguments,
+                                              effect="local_write"), "already_completed")
+            budget = Budget.from_snapshot(resumed["budget"])
+            budget.model_request(100)  # Another synthetic counter increment only.
+            await repo.checkpoint(identity, attempt, budget.snapshot(),
+                                  Progress(completed_steps=("report-saved",), artifacts=(ref,)))
+            final = await repo.finish(identity, attempt, phase="waiting_user", reason="acceptance_review_required")
+            assert final["budget"]["used"]["model_requests"] == 2
+            assert final["budget"]["id"] == original["id"]
     after = artifact.stat()
     assert (before.st_ino, before.st_mtime_ns, before.st_size) == (after.st_ino, after.st_mtime_ns, after.st_size)
     assert artifact.read_text() == content
     await engine.dispose()
     return {"mode": mode, "phase": final["state"]["phase"], "budget_id": original["id"],
-            "synthetic_model_counter_before": 1, "synthetic_model_counter_after": 2,
+            "synthetic_model_counter_before": 1, "synthetic_model_counter_after": 2 if mode == "completed" else 1,
             "actual_provider_calls": 0, "artifact_sha256": ref.sha256,
             "checks": ["explicit_resume", "boot_does_not_run", "file_unchanged", "same_budget",
                        "no_repeated_write", "review_not_success"], "native_ui": False}

@@ -26,11 +26,11 @@ vi.mock("../api/client", () => ({
   ApiError: class ApiError extends Error {},
   api: {
     updateSettings: vi.fn().mockResolvedValue({}),
-    embeddingStatus: vi.fn().mockResolvedValue(null),
     getAccessToken: vi.fn().mockResolvedValue({ token_required: false, token: null }),
     resetAccessToken: vi.fn().mockResolvedValue({ token: "new-token" }),
   },
   API_BASE: "",
+  request: vi.fn(() => new Promise(() => {})),   // the whole page is up: other rows ask for their own state
   addProviderConfig: vi.fn().mockResolvedValue({}),
   updateProviderConfig: vi.fn().mockResolvedValue({}),
   setPrimaryProviderConfig: vi.fn().mockResolvedValue({ ok: true }),
@@ -56,7 +56,6 @@ const defaultSettings: AppSettings = {
   githubToken: "",
   language: "en",
   theme: "dark",
-  telemetry: false,
   orchestratorShellEnabled: false,
   defaultPermissionMode: "ask", backgroundJobBudget: "standard", workspaceDir: "", heartbeatEnabled: false, heartbeatChecklist: "", lanDiscoveryEnabled: false, sshEnabled: false, defaultReadEnabled: true, voiceInputLocale: "", voiceMode: "push_to_talk", voiceEndpointSilenceMs: 900,
   mcpServerEnabled: false,

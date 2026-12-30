@@ -4,7 +4,7 @@ The INB card's one function: the badge reads it now, and INB7's brief ("要你�
 never a count of their own. A unit is a conversation, a project or a scheduled task, never a row:
 - a conversation waits when it has a card to approve, something it could not ask while you were away that is newer than your last
   look at it (Q8, approved with the INB5 board on 2026-10-31: opening it is "handled"; the entry stays listed until it expires),
-  a job's 👀 open and newer than your last look (INB9-a), or an open "the job stopped" reminder. Only conversations that still exist count (a deleted one keeps its ledger rows and
+  a job's 👀 open and newer than your last look (INB9-a), or an open "the job stopped" reminder. Only conversations that still exist count (a deleted one keeps its
   reminders; #590 review F2), except a pending card, which is live by definition;
 - a conversation in an active project counts as its project. One in an archived project counts by itself: that project has no
   row in the sidebar, where its conversations are listed under 「最近」 (#590 review F3c). INB5b makes the sidebar show every project
@@ -37,6 +37,7 @@ from server.db.models import (ApprovalEvent, ArslanMessage, CompanionTask, Conve
                               ScheduledTaskRun)
 from server.run_kinds import USER_RUN_KINDS
 from server.services import approvals
+from server.services.permission_store import HAS_TEXTS
 
 #: How long a card nobody could answer stays listed: the window "not done while you were away" has always used.
 AWAY_HOURS = 24
@@ -69,7 +70,7 @@ async def _latest_not_asked(db: AsyncSession, decided_by: str, hours: int) -> di
     conversation it writes into."""
     who, decision = {"away": (("away", "expired"), "expired"), "policy": (("policy",), "deny")}[decided_by]
     rows = await db.execute(select(ApprovalEvent.conversation_id, func.max(ApprovalEvent.created_at))
-                            .where(ApprovalEvent.decided_by.in_(who), ApprovalEvent.decision == decision,
+                            .where(ApprovalEvent.decided_by.in_(who), ApprovalEvent.decision == decision, HAS_TEXTS,
                                    ApprovalEvent.conversation_id.is_not(None),
                                    ApprovalEvent.created_at >= datetime.utcnow() - timedelta(hours=hours))
                             .group_by(ApprovalEvent.conversation_id))
@@ -114,9 +115,8 @@ _FIRST = ("card", "away", "glance", "reminder")
 
 async def _latest_glance(db: AsyncSession) -> dict[str, datetime]:
     """INB9-a: per conversation, the newest task within AWAY_HOURS that waits for the user's review with a 👀 open (a
-    human check not passed, from a job's `glance` criteria). Accepting the review passes it (`accept_review`). Only a row
-    paused for that review counts: a row paused for anything else (a check not run, one that failed) is one
-    `accept_review` refuses, so its 👀 could never be closed (#900 review). Its sheet still lists what to look at."""
+    human check not passed, from a job's `glance` criteria). Only a row paused for that review counts, never one paused
+    for anything else (a check not run, one that failed) (#900 review). Its sheet still lists what to look at."""
     rows = await db.execute(select(CompanionTask.conversation_id, CompanionTask.updated_at, CompanionTask.results)
                             .where(CompanionTask.phase == "waiting_user",
                                    CompanionTask.pause_reason == "acceptance_review_required",
@@ -166,21 +166,26 @@ async def _group(db: AsyncSession, cids: set[str], tasks: list[ScheduledTask],
 async def waiting_on_user(db: AsyncSession, *, hide_private: bool = False) -> Waiting:
     """`hide_private` (INB7-f, #862 review): leave out the conversations another conversation's model may not be shown
     (`private`). The badge, the user's own view, counts them all."""
+    from server.services import scheduler
     asking = await waiting_conversations(db)
     if hide_private:
         asking -= await private(db, asking)
     tasks = list((await db.execute(select(ScheduledTask))).scalars())
     out = await _group(db, asking, tasks)
 
-    latest_run = select(ScheduledTaskRun.task_id, func.max(ScheduledTaskRun.id).label("id")).group_by(ScheduledTaskRun.task_id).subquery()
-    last_outcome = dict((await db.execute(select(ScheduledTaskRun.task_id, ScheduledTaskRun.outcome)
-                                          .join(latest_run, latest_run.c.id == ScheduledTaskRun.id))).all())
+    latest_run = await scheduler.latest_runs(db)
+
+    def failed(task) -> bool:
+        """Its last run did. A task that repeats clears that with its next run; a one-time one has none, so a look does."""
+        run = latest_run.get(task.id)
+        return run is not None and run.outcome == "error" and not (
+            task.schedule_kind == scheduler.ONCE and task.seen_at is not None and task.seen_at >= run.finished_at)
     problems = {key.removeprefix("sched:") for key in (await db.execute(select(ProactiveItem.source_key).where(
         ProactiveItem.kind == "scheduled_problem", ProactiveItem.status.in_(OPEN)))).scalars()}
     unasked = await _latest_not_asked(db, "policy", SCHEDULED_HOURS)
     for task in tasks:
         latest = unasked.get(task.conversation_id or f"scheduled-{task.id}")
-        if (task.paused_reason is not None or last_outcome.get(task.id) == "error" or str(task.id) in problems
+        if (task.paused_reason is not None or failed(task) or str(task.id) in problems
                 or (latest is not None and (task.seen_at is None or latest > task.seen_at))):
             out.scheduled.add(task.id)
     return out
@@ -203,7 +208,7 @@ STUCK_HOURS = SCHEDULED_HOURS
 _STUCK_FIRST = ("interrupted", "failed", "blocked", "stopped", "paused")
 #: How many items each line lists; the rest are counted in `more`.
 LIST_CAP = 10
-#: How much of a conversation's opening line is its title: the sidebar's rule (api/conversations.py, _TITLE_CHARS).
+#: How much of a conversation's name a line here shows.
 TITLE_CHARS = 60
 
 
@@ -299,9 +304,12 @@ def _job_stuck(row: CompanionTask) -> str | None:
 
 
 def _turn_stuck(run: Run) -> str | None:
-    """A conversation's latest turn: cut by a restart (the boot sweep's `interrupted`), failed, or stopped."""
+    """A conversation's latest turn: cut by a restart (the boot sweep's `interrupted`), failed, or stopped. One a limit ended is
+    blocked, as its job is: the clock ends it by a cancel, a count by an error."""
     if run.status == "interrupted":
         return "interrupted"
+    if run.status in ("failed", "cancelled") and (run.execution_budget or {}).get("stop_reason"):
+        return "blocked"
     if run.status == "failed" or run.error_kind:
         return "failed"
     return "stopped" if run.status == "cancelled" else None
@@ -345,28 +353,29 @@ async def stuck(db: AsyncSession, now: datetime | None = None, *, hide_private: 
 
 
 async def _titles(db: AsyncSession, units: list[Waiting], *, for_model: bool = False) -> dict[tuple[str, object], str]:
-    """What the user sees each unit called: a conversation's opening line as the sidebar shows it, a project's or a task's name.
+    """What the user sees each unit called: a conversation's, a project's or a task's name.
     `for_model` (progress_report, v0.1.66 privacy fix B): the opening line is the first user message a model may still be
-    shown (`memory_history.eligible_messages`), never a deleted memory's suppressed source; the user's own Progress page
-    keeps the sidebar's line."""
+    shown (`memory_history.eligible_messages`), never a deleted memory's suppressed source, nor one that a call misheard; the user's own Progress page
+    has the sidebar's name."""
     cids = set().union(*(u.conversations for u in units))
     pids = set().union(*(u.projects for u in units))
     tids = set().union(*(u.scheduled for u in units))
     out: dict[tuple[str, object], str] = {}
     if cids and for_model:
+        from server.orchestrator.arslan import later_texts
+        from server.orchestrator.memory import not_taken_back
+        from server.services import pasted_images
         from server.services.memory_history import eligible_messages
         for cid in cids:
             content = (await db.scalars(eligible_messages(cid).with_only_columns(ArslanMessage.content)
-                                        .where(ArslanMessage.role == "user").order_by(ArslanMessage.id).limit(1))).first()
+                                        .where(ArslanMessage.role == "user", not_taken_back())
+                                        .order_by(ArslanMessage.id).limit(1))).first()
             if content is not None:
-                out[("conversation", cid)] = " ".join(content.split())[:TITLE_CHARS]
+                out[("conversation", cid)] = " ".join((await later_texts([content], await pasted_images.conversation_folders(cid)))[0].split())[:TITLE_CHARS]
     elif cids:
-        first = (select(func.min(ArslanMessage.id)).where(ArslanMessage.conversation_id.in_(list(cids)),
-                                                          ArslanMessage.role == "user")
-                 .group_by(ArslanMessage.conversation_id))
-        for cid, content in (await db.execute(select(ArslanMessage.conversation_id, ArslanMessage.content)
-                                              .where(ArslanMessage.id.in_(first)))).all():
-            out[("conversation", cid)] = " ".join((content or "").split())[:TITLE_CHARS]
+        from server.services import conversation_titles
+        for cid, (name, _) in (await conversation_titles.shown(db, cids)).items():
+            out[("conversation", cid)] = name[:TITLE_CHARS]
     if pids:
         for pid, name in (await db.execute(select(Project.id, Project.name).where(Project.id.in_(list(pids))))).all():
             out[("project", pid)] = name

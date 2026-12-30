@@ -12,20 +12,26 @@ table. Values the turn stored when it opened stay as stored."""
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, replace
 
+from arslan.companion.content_policy import contains_secret
+from arslan.execution_budget import OverTime, own_work
 from arslan.llm import trajectory
 
 from server.orchestrator import on_demand, parallel_reads, run_trace
 from server.orchestrator.command_gate import refuses_commands
 from server.orchestrator.model_step import _SENT_IS_FINAL
 from server.orchestrator.tool_loop import (  # tool_loop imports this module when a batch runs, not at its own import
-    FINISH_TOOLS, WRAP_UP_TOOLS, _claim_results, _link_check_note, _native_tool_schemas, _parse_arguments,
+    FINISH_TOOLS, WRAP_UP_TOOLS, _claim_results, _link_check_note, _parse_arguments,
     _can_change, _parse_clarify_args, _progress_note, _propose_plan_change, _record_tool_result, _run_tool,
-    _schema_problem, _tool_params, _tool_turn, _web_read_feedback)
+    _schema_problem, _start_call, _tool_params, _tool_turn, _unrun_args, _web_read_feedback, read_tools_again)
 from server.orchestrator.turn_state import StepMode, StepReply, TurnRequest, TurnState
 from server.orchestrator.turn_stream import _progress_updates, _shown
-from server.services import card_purpose, steering
+from server.registry import tool_time
+from server.services import steering, voice
+
+logger = logging.getLogger(__name__)
 
 # K9b: a call of the batch not started when the user sent a message (it is read right after these results).
 SKIPPED_FOR_MESSAGE = ("Not run: the user sent a message while you were working. It comes right after these "
@@ -96,10 +102,31 @@ def _read_steers(steers: list, convo: list[dict], pending: list) -> None:
         pending.append(steer)
 
 
+#: Stands for a tool's name that looks like a secret itself. No tool has it, so the call is refused.
+NAME_LEFT_OUT = "name_left_out"
 #: v0.1.66 step list (user, 2026-12-02): what Arslan says before a step is shown whole, never cut mid-sentence at 400.
 #: This bounds a runaway note only (a progress update, a step's text that never went out). #1128: a tool step's text
 #: that went out and was folded is not cut: it was reply text, and the steps are where it stays.
 NOTE_CAP = 4000
+
+
+def arguments_of(fn: dict) -> dict:
+    """A call's arguments as far as they can be read; {} for what cannot."""
+    raw = fn.get("arguments")
+    try:
+        args = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+async def fold(state: TurnState) -> str:
+    """This step's text that went out is working text (`_TurnText.fold_step`): what was shown of it."""
+    from server.orchestrator.turn_stream import _label_locale
+    from server.services import runtime_messages
+    shown = state.turn_text.step_text.strip()
+    locale = (_label_locale(shown) if shown else None) or await runtime_messages.selected_locale()
+    return state.turn_text.fold_step(runtime_messages.render("stream_working_notes", locale))
 
 
 async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: StepMode, reply: StepReply,
@@ -123,6 +150,9 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
         continuation=({"protocol": "gemini", "provider_content": provider_content}
                       if provider_content else getattr(resp, "continuation", None)),
         finish=getattr(resp, "finish_reason", None)))
+    # What the model types itself comes back in what its calls return: noted before any of them runs.
+    from server.services import net_policy
+    net_policy.note_used(conversation_id, "\n".join(str(call["arguments_raw"]) for call in calls))
     marks: list[tuple[int, str]] = []
     # K8b: Claude's progress updates, shown as notes before the calls they introduce; never part of the
     # answer, never spoken, not on the phone (the Bridge maps no `note`).
@@ -138,12 +168,10 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
     narration = agent_status.strip_echo((resp.content or "").strip())
     cap = NOTE_CAP
     if stream is not None and stream.released:
-        from server.orchestrator.turn_stream import _label_locale
-        from server.services import runtime_messages
-        shown = state.turn_text.step_text.strip()
-        locale = (_label_locale(shown) if shown else None) or await runtime_messages.selected_locale()
-        narration = state.turn_text.fold_step(runtime_messages.render("stream_working_notes", locale))
+        narration = await fold(state)
         cap = None      # #1128 review: whole, as main kept it in the reply (a 5,429-char answer kept only 4,000)
+    elif steerable and request.steer_key is None:
+        voice.before_work(conversation_id, narration)      # in a call it is spoken; what went out live already was
     if narration:
         emit({"type": "note", "text": narration[:cap]})
     # A reply cut by the output limit may carry incomplete arguments in
@@ -165,6 +193,8 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
         marks.append((len(convo), neutral_call["id"]))
         fn = call.get("function") or {}
         name = str(fn.get("name") or "")
+        if name not in state.wired_keys and contains_secret(name):
+            name = NAME_LEFT_OUT                # shown, stored and quoted in its refusal, like any call's name
         # K9b: the boundary after the previous call (or group of reads): a message sent meanwhile is
         # read before anything else runs. A call not started is not run, and still gets a result. The
         # message is taken after the batch, right as it is read (nothing can fall between the two).
@@ -197,7 +227,7 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
 async def _one_call(request: TurnRequest, state: TurnState, batch: StepBatch, index: int, name: str, fn: dict,
                     neutral_call: dict) -> Handled | Ends:
     """One call through its stages, in today's order. The first stage that answers the call is its last."""
-    verdict = _check_arguments(request, state, batch, name, fn, neutral_call)
+    verdict = await _check_arguments(request, state, batch, name, fn, neutral_call)
     if not isinstance(verdict, Call):
         return verdict
     host = _BEFORE_UNWRAP.get(verdict.name)          # by the name the model called
@@ -221,7 +251,7 @@ async def _one_call(request: TurnRequest, state: TurnState, batch: StepBatch, in
     verdict = _wrap_gate(request, state, batch, call)
     if not isinstance(verdict, Call):
         return verdict
-    verdict = _choice_card(request, state, call, assistant_content)
+    verdict = await _choice_card(request, state, call, assistant_content)
     if not isinstance(verdict, Call):
         return verdict
     verdict = _budget_gate(request, state, call, ran)
@@ -231,8 +261,8 @@ async def _one_call(request: TurnRequest, state: TurnState, batch: StepBatch, in
     return await _after_call(request, state, batch, call, result) or HANDLED
 
 
-def _check_arguments(request: TurnRequest, state: TurnState, batch: StepBatch, name: str, fn: dict,
-                     neutral_call: dict) -> Call | Handled:
+async def _check_arguments(request: TurnRequest, state: TurnState, batch: StepBatch, name: str, fn: dict,
+                           neutral_call: dict) -> Call | Handled:
     """The call's arguments, parsed when they came as text. Refused: every call of a reply cut off by the output
     limit, arguments that aren't a JSON object, and arguments that don't fit the tool's table (read at this call)."""
     emit, tool_trace, convo, policy, cut_off = request.emit, state.tool_trace, state.convo, state.policy, batch.cut_off
@@ -258,17 +288,27 @@ def _check_arguments(request: TurnRequest, state: TurnState, batch: StepBatch, n
     schema_problem = (_schema_problem(args, state.params_by_key.get(name)) if name in state.params_by_key
                       else None)
     if schema_problem:
-        result = _record_tool_result(name, args, {"ok": False, "external": False,
+        kept = await _unrun_args(name, args)
+        result = _record_tool_result(name, kept, {"ok": False, "external": False,
             "code": "invalid_arguments",
             "error": f"Invalid arguments for {name}: {schema_problem}. Nothing was executed; "
                      "send the call again with corrected arguments."},
-            emit, tool_trace, json.dumps({"tool": name, "args": args}, ensure_ascii=False), convo)
+            emit, tool_trace, json.dumps({"tool": name, "args": kept}, ensure_ascii=False), convo)
         policy.observe(name, args, result)
         return HANDLED
     return Call(name, args)
 
 
 # ---- host tools answered by the name the model called, before the on-demand unwrap ----
+
+async def _refused_at_start(request: TurnRequest, state: TurnState, call: Call) -> bool:
+    """A host tool's line, by the check every call's line has (`tool_loop._start_call`). True: refused, and answered."""
+    state.host_steps += 1
+    refused = await _start_call(call.name, call.args, request.emit, state.tool_trace, state.convo)
+    if refused is not None:
+        state.policy.observe(call.name, call.args, refused)         # the policy keeps only a hash of them
+    return refused is not None
+
 
 async def _escalate(request: TurnRequest, state: TurnState, call: Call) -> Call | Ends:
     """escalate ends the turn with the need it names, where the caller allows it."""
@@ -288,8 +328,8 @@ async def _find_tools(request: TurnRequest, state: TurnState, call: Call) -> Cal
         request.emit, state.tool_trace, state.convo, state.policy, state.resolve_callable)
     name, args = call.name, call.args
     if name == "find_tools" and "find_tools" in state.wired_keys:
-        state.host_steps += 1
-        emit({"type": "tool_call", "tool": name, "args_summary": card_purpose.args_summary(args)})
+        if await _refused_at_start(request, state, call):
+            return HANDLED
         unseen = [t for t in await resolve_callable() if t["key"] not in state.wired_keys]
         result = _record_tool_result(name, args, on_demand.find(str(args.get("query") or ""), unseen, _tool_params),
                                      emit, tool_trace, json.dumps({"tool": name, "args": args}, ensure_ascii=False),
@@ -321,8 +361,11 @@ async def _unwrap(request: TurnRequest, state: TurnState, call: Call) -> Call | 
             real, inner, refusal = on_demand.unwrap(wanted, reachable, state.wired_keys, _tool_params,
                                                     _schema_problem)
             if refusal is not None:
-                result = _record_tool_result(name, args, refusal, emit, tool_trace,
-                                             json.dumps({"tool": name, "args": args}, ensure_ascii=False), convo)
+                # A name this turn has no tool for: no rule says what its arguments hold, so only the name is kept.
+                asked = str(wanted.get("name") or "").strip()
+                kept = await _unrun_args(name, args if asked in reachable else {"name": asked})
+                result = _record_tool_result(name, kept, refusal, emit, tool_trace,
+                                             json.dumps({"tool": name, "args": kept}, ensure_ascii=False), convo)
                 policy.observe(name, args, result)
                 return HANDLED
             name, args, on_demand_call = real, inner, True
@@ -338,11 +381,10 @@ async def _plan_change(request: TurnRequest, state: TurnState, call: Call, assis
     emit, tool_trace, convo = request.emit, state.tool_trace, state.convo
     name, args, on_demand_call = call.name, call.args, call.on_demand_call
     if name == "propose_plan_change" and (name in state.wired_keys or on_demand_call):
-        state.host_steps += 1
         # 0.1.56 §7: bookkeeping like update_plan — the proposal waits for the
         # user on a card; nothing in the plan changes here.
-        emit({"type": "tool_call", "tool": name,
-              "args_summary": card_purpose.args_summary(args)})
+        if await _refused_at_start(request, state, call):
+            return HANDLED
         outcome = await _propose_plan_change(args, emit)
         _record_tool_result(name, args, outcome, emit, tool_trace, assistant_content, convo)
         return HANDLED
@@ -352,9 +394,8 @@ async def _plan_change(request: TurnRequest, state: TurnState, call: Call, assis
 async def _capability_card(request: TurnRequest, state: TurnState, call: Call,
                            assistant_content: str) -> Call | Handled:
     """The install, save-a-skill and memory import cards, asked in this window only."""
-    emit, allow_escalation, confirm_command, conversation_id = (
-        request.emit, request.allow_escalation, request.confirm_command, request.conversation_id)
-    tool_trace, convo, resolve_tools = state.tool_trace, state.convo, state.resolve_tools
+    emit, confirm_command, conversation_id = request.emit, request.confirm_command, request.conversation_id
+    tool_trace, convo, policy = state.tool_trace, state.convo, state.policy
     name, args, on_demand_call = call.name, call.args, call.on_demand_call
     if name in ("propose_capability", "create_skill", "import_memories") and (name in state.wired_keys
                                                                                or on_demand_call):
@@ -365,25 +406,33 @@ async def _capability_card(request: TurnRequest, state: TurnState, call: Call,
         # memory import card. A blocking ask in THIS window (confirm_command carries it); a job or a
         # turn nobody watches adds nothing. On success the tools are read again, so the new
         # capability (or read_skill's list) is there for the rest of this turn.
-        state.host_steps += 1
-        emit({"type": "tool_call", "tool": name,
-              "args_summary": card_purpose.args_summary(args)})
-        from server.services import background_jobs, capability_flow, memory_import, skill_forge
+        if await _refused_at_start(request, state, call):
+            return HANDLED
+        from server.services import background_jobs, background_tasks, capability_flow, memory_import, skill_forge
+        refused = background_tasks.beside(name, conversation_id)       # rule 3: an installation starts programs
+        if refused is not None:
+            policy.observe(name, args, _record_tool_result(name, args, refused, emit, tool_trace, assistant_content,
+                                                           convo))
+            return HANDLED
         ask = None if background_jobs.inside_job() else getattr(confirm_command, "ask_capability", None)
         if name == "create_skill":
             outcome = await skill_forge.propose(args, conversation_id=conversation_id, ask=ask)
         elif name == "import_memories":
             outcome = await memory_import.propose(args, conversation_id=conversation_id, ask=ask)
         else:
-            outcome = await capability_flow.propose(args, conversation_id=conversation_id, ask=ask,
-                                                    emit=emit)
+            # The one of the loop's own answers that works for long: under every tool's clock, which stands still
+            # while its card waits, and handed back well before that (`capability_flow.propose`)
+            try:
+                outcome = await own_work(lambda: capability_flow.propose(args, conversation_id=conversation_id, ask=ask,
+                                                                         emit=emit), tool_time.MOST_S)
+            except OverTime:
+                logger.error("propose_capability hung: cut after %d s of its own work", tool_time.MOST_S)
+                outcome = {"ok": False, "code": "time_limit", "error": "it took too long and was stopped; nothing was "
+                                                                       "added"}
         refresh = bool(outcome.pop("refresh", False))
         _record_tool_result(name, args, outcome, emit, tool_trace, assistant_content, convo)
         if refresh:
-            state.wired = await resolve_tools()
-            state.wired_keys = {t["key"] for t in state.wired}
-            state.schemas = _native_tool_schemas(state.wired, allow_escalation=allow_escalation)
-            state.params_by_key = {t["key"]: _tool_params(t) for t in state.wired}
+            await read_tools_again(request, state)
         return HANDLED
     return call
 
@@ -393,9 +442,8 @@ async def _update_plan(request: TurnRequest, state: TurnState, call: Call, assis
     emit, tool_trace, convo, plan = request.emit, state.tool_trace, state.convo, state.plan
     name, args = call.name, call.args
     if name == "update_plan" and "update_plan" in state.wired_keys:
-        state.host_steps += 1
-        emit({"type": "tool_call", "tool": name,
-              "args_summary": card_purpose.args_summary(args)})
+        if await _refused_at_start(request, state, call):
+            return HANDLED
         outcome = plan.update(args)
         _record_tool_result(name, args, outcome, emit, tool_trace, assistant_content, convo)
         if outcome.get("ok"):
@@ -425,7 +473,7 @@ def _stop_gate(request: TurnRequest, state: TurnState, batch: StepBatch, call: C
 
 
 def _wrap_gate(request: TurnRequest, state: TurnState, batch: StepBatch, call: Call) -> Call | Handled:
-    """Wrapping up: only the save tools and run_command run."""
+    """Wrapping up: only the save tools, run_command and process run."""
     emit, tool_trace, convo, offline_note = request.emit, state.tool_trace, state.convo, state.offline_note
     wrap_up, name = batch.wrap_up, call.name
     if wrap_up and name not in FINISH_TOOLS:
@@ -438,7 +486,8 @@ def _wrap_gate(request: TurnRequest, state: TurnState, batch: StepBatch, call: C
     return call
 
 
-def _choice_card(request: TurnRequest, state: TurnState, call: Call, assistant_content: str) -> Call | Handled | Ends:
+async def _choice_card(request: TurnRequest, state: TurnState, call: Call,
+                       assistant_content: str) -> Call | Handled | Ends:
     """PA-3 terminal tool: a VALID ask_user_choice call ends the turn — the
     caller emits the clarify_options card and waits for the user's click.
     Gated on the RESOLVED toolset so loops that don't wire it (spawns)
@@ -448,9 +497,11 @@ def _choice_card(request: TurnRequest, state: TurnState, call: Call, assistant_c
     name, args = call.name, call.args
     if name == "ask_user_choice" and "ask_user_choice" in state.wired_keys:
         clarify, err = _parse_clarify_args(args)
+        if request.steerable and request.steer_key is None and voice.on(request.conversation_id):   # the call began meanwhile
+            err = "The user is on a voice call and would not hear this card. Ask in one sentence, with the choices in it."
         if err is not None:
             result = _record_tool_result(
-                name, args, {"ok": False, "external": False, "error": err},
+                name, await _unrun_args(name, args), {"ok": False, "external": False, "error": err},
                 emit, tool_trace, assistant_content, convo)
             policy.observe(name, args, result)
             return HANDLED
@@ -485,6 +536,7 @@ async def _execute(request: TurnRequest, state: TurnState, batch: StepBatch, ind
     wrap_up, name, args = batch.wrap_up, call.name, call.args
     from server.services import terminal_exec
     offline = terminal_exec.OFFLINE.set(True) if wrap_up and name == "run_command" else None
+    usable = terminal_exec.PROCESS_USABLE.set("process" in state.wired_keys)
     try:
         turn = _tool_turn(request, state)
         if reads is not None and reads.launchable(index):
@@ -497,6 +549,7 @@ async def _execute(request: TurnRequest, state: TurnState, batch: StepBatch, ind
         else:
             result = await _run_tool(name, args, assistant_content, turn)
     finally:
+        terminal_exec.PROCESS_USABLE.reset(usable)
         if offline is not None:
             terminal_exec.OFFLINE.reset(offline)
     return result

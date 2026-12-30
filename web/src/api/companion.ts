@@ -54,10 +54,20 @@ export interface MemoryEntry extends Omit<MemoryWrite, "sensitivity" | "use_poli
   active_copies?: MemoryEntry[];
   /** The copies differ in use or in view. */
   copies_differ?: boolean;
+  /** v0.1.68: the upgrade put it back in use (0112) and nothing has changed it since. */
+  brought_back?: boolean;
   /** B1 provenance: `reference` names the conversation, message, run, task and tool it came from; `observed_at` is when. */
   sources: { id: string; revision_id: string; kind: string; author: string; reference: Record<string, unknown>; observed_at: string | null }[];
-  /** How it became active: user_form, explicit_user_request, auto_noticed, arslan_note (null while proposed). */
+  /** When the user said it, when that was on a call: the ear may have written down another voice in the room. */
+  from_call?: string | null;
+  /** How it became active: user_form, explicit_user_request, auto_noticed, arslan_note, arslan_about_you (null while proposed). */
   confirmation_kind?: string | null;
+  /** v0.1.69: whose words it holds: owner, arslan, kept (from a text the user pasted), read (written by Arslan
+   *  with others' text in view); null when not known. */
+  origin?: string | null;
+  /** v0.1.69: paused only because it goes against this note, which weighs more; the user never turned it off. `content`
+   *  is null once that one no longer says so. */
+  against?: { id: string; content: string | null } | null;
   /** 0.1.55 §13: turns this week whose context carried it (from the turn receipts). */
   uses_this_week?: number;
   last_used_at?: string | null;
@@ -81,7 +91,6 @@ export interface ProjectInput {
   kind: "general" | "software" | "research" | "design";
   summary: string;
   workspace_ref: string | null;
-  collection_ids: number[];
   app_binding: { app_id: string | null; bundle_id: string | null; connection_id?: string | null;
     version_id?: string | null; platform?: "IOS" | "MAC_OS" | "TV_OS" | "VISION_OS" | null } | null;
   /** 0.1.56: the level template, and what "done" means in one sentence. */
@@ -96,6 +105,8 @@ export interface Project extends ProjectInput {
   updated_at: string;
   stage?: "idea" | "active" | "done" | "dropped";
   paused?: boolean;
+  /** #1378: it held whole types before v0.1.69 and holds the materials they had then; its page says so once. */
+  materials_notice?: boolean;
 }
 export interface ConversationContext {
   conversation_id: string;
@@ -104,7 +115,6 @@ export interface ConversationContext {
   no_memory: boolean;
   no_learning: boolean;
   temporary: boolean;
-  cloud_memory_allowed: boolean;
   /** 0.1.52: read-only — normal memory is used in every conversation (Settings › Memory). */
   memory_by_default?: boolean;
 }
@@ -125,8 +135,8 @@ export interface MemoryRevision {
 const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
 // Every field the API writes must be carried: an edit that dropped template / finish_line
 // would clear them (the API stores what it is sent).
-const projectBody = ({ name, kind, summary, workspace_ref, collection_ids, app_binding, template, finish_line }: ProjectInput): ProjectInput =>
-  ({ name, kind, summary, workspace_ref, collection_ids, app_binding, template: template ?? null, finish_line: finish_line ?? null });
+const projectBody = ({ name, kind, summary, workspace_ref, app_binding, template, finish_line }: ProjectInput): ProjectInput =>
+  ({ name, kind, summary, workspace_ref, app_binding, template: template ?? null, finish_line: finish_line ?? null });
 export const companionApi = {
   projects: (includeArchived = false) => request<Project[]>(`/projects${includeArchived ? "?include_archived=true" : ""}`),
   createProject: (body: ProjectInput) => request<Project>("/projects", json("POST", projectBody(body))),
@@ -146,6 +156,14 @@ export const companionApi = {
   // I5: the row's copies all go, and the server refuses if that is no longer how many (the confirmation said it).
   deleteMemory: (entry: MemoryEntry) => request(`/memory/entries/${encodeURIComponent(entry.id)}?expected_version=${entry.version}&expected_copies=${entry.copies ?? 1}`,
     { method: "DELETE" }),
+  /** The notes the v0.1.68 upgrade put back in use, however old, until they are kept, deleted or changed. */
+  broughtBack: () => request<MemoryEntry[]>("/memory/entries?limit=500&brought_back=true"),
+  /** The entries always in view, however old. */
+  inView: () => request<MemoryEntry[]>("/memory/entries?limit=500&in_view=true"),
+  keepBroughtBack: () => request<{ kept: number }>("/memory/brought-back/keep", { method: "POST" }),
+  /** Several rows at once, each as `deleteMemory` takes one. `left`: the ids changed since the page showed them. */
+  deleteMemories: (entries: MemoryEntry[]) => request<{ deleted: string[]; left: string[] }>("/memory/entries/delete",
+    json("POST", { entries: entries.map(entry => ({ id: entry.id, expected_version: entry.version, expected_copies: entry.copies ?? 1 })) })),
   history: (entryId: string) => request<MemoryRevision[]>(`/memory/entries/${encodeURIComponent(entryId)}/history`),
   proposals: (offset = 0) => request<MemoryProposal[]>(`/memory/proposals?limit=100&offset=${offset}`),
   /** 0.1.52: facts noticed before memory took effect at once, waiting for the user's choice. */

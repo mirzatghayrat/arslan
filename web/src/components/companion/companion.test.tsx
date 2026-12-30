@@ -12,9 +12,9 @@ import { ProjectEditor } from "./ProjectsSection";
 vi.mock("./Materials", () => ({ default: () => <div>materials</div> }));
 
 const project: Project = { id: "p-1", name: "Local project", kind: "software", summary: "Build a local tool", workspace_ref: null,
-  app_binding: null, collection_ids: [], status: "active", version: 2, updated_at: "2026-09-14T00:00:00Z" };
+  app_binding: null, status: "active", version: 2, updated_at: "2026-09-14T00:00:00Z" };
 const context: ConversationContext = { conversation_id: "new", version: 0, project_id: null, no_memory: false,
-  no_learning: false, temporary: false, cloud_memory_allowed: false };
+  no_learning: false, temporary: false };
 
 beforeEach(() => { localStorage.clear(); vi.spyOn(companionApi, "projects").mockResolvedValue([project]); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -38,26 +38,26 @@ describe("memory controls", () => {
   it("loads older memories and preserves the loaded page when the request fails", async () => {
     const entry = { content: "First page", kind: "preference", status: "active", scope: { kind: "global", id: null },
       sensitivity: "normal", use_policy: "local_only", sources: [], updated_at: "2026-09-14T00:00:00Z" };
-    const memories = vi.spyOn(companionApi, "memories")
-      .mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ ...entry, id: String(i) }) as MemoryEntry))
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValueOnce([{ ...entry, id: "older", content: "Older memory" } as MemoryEntry]);
+    const stored = [...Array.from({ length: 100 }, (_, i) => ({ ...entry, id: String(i) }) as MemoryEntry),
+      { ...entry, id: "older", content: "Older memory" } as MemoryEntry];
+    const memories = vi.spyOn(companionApi, "memories").mockImplementation(async (offset = 0) => stored.slice(offset, offset + 100))
+      .mockResolvedValueOnce(stored.slice(0, 100)).mockRejectedValueOnce(new Error("offline"));
     vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
     render(<MemoryList />);
     // 0.1.55 §13: the list opens with the most recently used few; "All N" shows the rest.
     expect(await screen.findAllByText("First page")).toHaveLength(12);
     fireEvent.click(screen.getByText(/memoryPage\.showAll/));
-    fireEvent.click(await screen.findByText("companion.loadMore"));
     expect(await screen.findByRole("alert")).toHaveTextContent("brain.read_failed");
     expect(screen.getAllByText("First page")).toHaveLength(100);
     fireEvent.click(screen.getByText("companion.loadMore"));
     expect(await screen.findByText("Older memory")).toBeVisible();
-    expect(memories.mock.calls).toEqual([[], [100], [100]]);
+    expect(memories.mock.calls).toEqual([[], [99], [], [99], []]);                // asked again from the start
     expect(screen.queryByText("companion.loadMore")).not.toBeInTheDocument();
   });
   it("lists facts noticed earlier once; nothing changes until Use all (0.1.52)", async () => {
     vi.spyOn(companionApi, "memories").mockResolvedValue([]);
     vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
+    vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
     vi.spyOn(companionApi, "noticedEarlier").mockResolvedValueOnce({ count: 2 }).mockResolvedValue({ count: 0 });
     const accept = vi.spyOn(companionApi, "acceptNoticedEarlier").mockResolvedValue({ accepted: 2 });
     render(<MemoryList />);
@@ -81,6 +81,7 @@ describe("memory controls", () => {
     ] as unknown as MemoryEntry[]);
     vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
     vi.spyOn(companionApi, "projects").mockResolvedValue([]);
+    vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
     vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
     const edit = vi.spyOn(companionApi, "editMemory").mockResolvedValue({} as MemoryEntry);
     render(<MemoryList />);
@@ -115,6 +116,7 @@ describe("memory controls", () => {
     const entry = { id: "e1", content: "Prefers tables", kind: "preference", status: "proposed", version: 1,
       scope: { kind: "global", id: null }, sensitivity: "normal", use_policy: "local_only", sources: [], updated_at: "2026-09-14T00:00:00Z" };
     vi.spyOn(companionApi, "memories").mockResolvedValue([]);
+    vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
     vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
     vi.spyOn(companionApi, "proposals").mockResolvedValue([
       { id: 1, target_id: "e1", target_version: 1, candidate: null, entry, reason: "" },
@@ -179,7 +181,6 @@ describe("memory controls", () => {
 
 describe("project controls", () => {
   it("stores an explicit App version and shows the account-access gate", async () => {
-    vi.spyOn(api, "listCollections").mockResolvedValue([]);
     const save = vi.spyOn(companionApi, "editProject").mockResolvedValue(project);
     // 0.1.56: the editor opens from a project's Settings tab; it is the same component.
     render(<ProjectEditor project={{ ...project, template: "game", finish_line: "Shipped" }} onClose={() => {}} onSaved={() => {}} />);
@@ -194,15 +195,16 @@ describe("project controls", () => {
     // An edit keeps the project's type and finish line (the API stores what it is sent).
     expect(save.mock.calls[0][1]).toMatchObject({ template: "game", finish_line: "Shipped" });
   });
-  it("creates a project with user-chosen collection identifiers", async () => {
-    vi.spyOn(api, "listCollections").mockResolvedValue([{ id: 7, name: "Documents", chunks: 1, sources: 1, spawn_ids: [] }]);
+  it("#1378: the editor offers no types and sends none: a project's materials are put in one by one", async () => {
+    const lists = vi.spyOn(api, "listCollections");
     const create = vi.spyOn(companionApi, "createProject").mockResolvedValue(project);
     render(<ProjectEditor onClose={() => {}} onSaved={() => {}} />);
     fireEvent.change(screen.getByLabelText("companion.name"), { target: { value: "New project" } });
-    fireEvent.click(await screen.findByLabelText("Documents"));
+    expect(screen.queryByRole("checkbox")).toBeNull();
     fireEvent.click(screen.getByText("companion.save"));
     await waitFor(() => expect(create).toHaveBeenCalled());
-    expect(create.mock.calls[0][0]).toMatchObject({ name: "New project", collection_ids: [7], app_binding: null });
+    expect(create.mock.calls[0][0]).not.toHaveProperty("collection_ids");
+    expect(lists).not.toHaveBeenCalled();
   });
 });
 

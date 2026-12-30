@@ -87,7 +87,7 @@ async def test_the_checkpoint_says_whether_the_conversation_can_be_undone(client
     assert body["last_message_id"] == max((await _ids(client)))
     card = await _turn(client, "a choice card", reply=False)
     assert (await client.get(f"/api/v1/runs/{card}/checkpoint")).json() == {
-        "exists": False, "conversation": False, "reason": "none"}
+        "exists": False, "conversation": False, "reason": "none", "to_trash": []}
 
 
 async def test_undo_the_conversation_then_a_second_time_is_refused(client, ws):

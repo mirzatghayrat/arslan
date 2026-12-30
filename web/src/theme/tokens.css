@@ -5,12 +5,14 @@
    colours text with it), at least 4.5:1 on --background, --surface and --surface-raised. Where --primary already is,
    it is the same value; only text moves, never the buttons, borders or rings (web/src/__tests__/palette-text-contrast.test.ts). */
 
-/* CURRENT — light (default :root fallback also points here) */
+/* CURRENT — light (default :root fallback also points here). Its ground is neutral (v0.1.68, the user's decision of 2026-12-22):
+   white, grey and near-black with no hue, so the only colours on a page are the ones that mean something. The dark arm's
+   --danger and --info are lighter than before: its ground is, and they keep 4.5:1 on it (palette-text-contrast.test.ts). */
 :root,
 [data-palette="current"] {
-  --background: #FAFBFC; --surface: #FFFFFF; --surface-raised: #F5F7FA; --sidebar: #FAFBFC;
-  --foreground: #0F172A; --muted-foreground: #64748B; --subtle-foreground: #94A3B8;
-  --border: #E2E8F0; --border-strong: #CBD5E1; --ring: rgba(229,125,27,0.28);
+  --background: #FFFFFF; --surface: #FFFFFF; --surface-raised: #F7F7F7; --sidebar: #F7F7F7;
+  --foreground: #171717; --muted-foreground: #6B6B6B; --subtle-foreground: #8F8F8F;
+  --border: #E5E5E5; --border-strong: #CFCFCF; --ring: rgba(229,125,27,0.28);
   --primary: #D9741A; --primary-hover: #C2640C; --primary-foreground: #1F0F00; --primary-text: #AC5C15;
   --hub: #C2640C;
   --success: #059669; --danger: #DC2626; --warning: #B45309; --info: #2563EB; --unfinished: #A16207;
@@ -25,101 +27,15 @@
 /* CURRENT — dark */
 .dark,
 .dark[data-palette="current"] {
-  --background: #0A0C10; --surface: #121622; --surface-raised: #1A1C22; --sidebar: #0D0F15;
-  --foreground: #FFFFFF; --muted-foreground: #94A3B8; --subtle-foreground: #6B7280;
-  --border: #1E2330; --border-strong: #23293E; --ring: rgba(255,142,36,0.20);
+  --background: #161616; --surface: #1C1C1C; --surface-raised: #242424; --sidebar: #1C1C1C;
+  --foreground: #F5F5F5; --muted-foreground: #A3A3A3; --subtle-foreground: #7A7A7A;
+  --border: #2E2E2E; --border-strong: #4A4A4A; --ring: rgba(255,142,36,0.20);
   --primary: #D9741A; --primary-hover: #E8873A; --primary-foreground: #1F0F00; --primary-text: #D9741A;
   --hub: #FFC773;
-  --success: #10B981; --danger: #EF4444; --warning: #F59E0B; --info: #3B82F6; --unfinished: #EAB308;
+  --success: #10B981; --danger: #F25F5C; --warning: #F59E0B; --info: #6AA2F7; --unfinished: #EAB308;
   /* Second-brain hue palette — dark set (luminous, not neon, for contrast on charcoal). */
   --hue-1:#45E67A; --hue-2:#A8E84A; --hue-3:#E6E84A; --hue-4:#FBAE4E; --hue-5:#3FE8D2;
   --hue-6:#4FC2F5; --hue-7:#5B84FF; --hue-8:#9E6BFF; --hue-9:#D65BEF; --hue-10:#FF5FA6;
-}
-
-/* EMBER */
-[data-palette="ember"] {
-  --background:#FAFAF9; --surface:#FFFFFF; --surface-raised:#F5F5F4; --sidebar:#FAFAF9;
-  --foreground:#1C1917; --muted-foreground:#78716C; --subtle-foreground:#A8A29E;
-  --border:#E7E5E4; --border-strong:#D6D3D1; --ring:rgba(194,65,12,0.28);
-  --primary:#C2410C; --primary-hover:#9A3412; --primary-foreground:#FFF7ED; --primary-text:#C2410C;
-  --hub:#9A3412;
-  --success:#059669; --danger:#DC2626; --warning:#B45309; --info:#2563EB; --unfinished: #A16207;
-}
-.dark[data-palette="ember"] {
-  --background:#0C0A09; --surface:#1C1917; --surface-raised:#262220; --sidebar:#141110;
-  --foreground:#FAFAF9; --muted-foreground:#A8A29E; --subtle-foreground:#78716C;
-  --border:#292524; --border-strong:#353029; --ring:rgba(249,115,22,0.25);
-  --primary:#F97316; --primary-hover:#FB923C; --primary-foreground:#3A1404; --primary-text:#F97316;
-  --hub:#FDBA74;
-  --success:#10B981; --danger:#EF4444; --warning:#F59E0B; --info:#3B82F6; --unfinished: #EAB308;
-}
-/* TERMINAL */
-[data-palette="terminal"] {
-  --background:#F7FAF8; --surface:#FFFFFF; --surface-raised:#EEF4F0; --sidebar:#F7FAF8;
-  --foreground:#0A1F14; --muted-foreground:#5C7567; --subtle-foreground:#88A294;
-  --border:#DCEAE2; --border-strong:#C5DACD; --ring:rgba(21,128,61,0.28);
-  --primary:#15803D; --primary-hover:#166534; --primary-foreground:#F0FDF4; --primary-text:#157F3D;
-  --hub:#166534;
-  --success:#059669; --danger:#DC2626; --warning:#B45309; --info:#2563EB; --unfinished: #A16207;
-}
-.dark[data-palette="terminal"] {
-  --background:#0A0F0D; --surface:#14201B; --surface-raised:#1B2C24; --sidebar:#0E1714;
-  --foreground:#ECFDF5; --muted-foreground:#8CA99B; --subtle-foreground:#5C7567;
-  --border:#1E2A24; --border-strong:#24332B; --ring:rgba(34,197,94,0.25);
-  --primary:#22C55E; --primary-hover:#4ADE80; --primary-foreground:#05330F; --primary-text:#22C55E;
-  --hub:#86EFAC;
-  --success:#10B981; --danger:#EF4444; --warning:#F59E0B; --info:#3B82F6; --unfinished: #EAB308;
-}
-/* NEBULA */
-[data-palette="nebula"] {
-  --background:#FAF9FE; --surface:#FFFFFF; --surface-raised:#F3F1FB; --sidebar:#FAF9FE;
-  --foreground:#1A1430; --muted-foreground:#6B6486; --subtle-foreground:#9089A6;
-  --border:#E7E3F2; --border-strong:#D6CFEA; --ring:rgba(109,40,217,0.28);
-  --primary:#6D28D9; --primary-hover:#5B21B6; --primary-foreground:#F5F3FF; --primary-text:#6D28D9;
-  --hub:#5B21B6;
-  --success:#059669; --danger:#DC2626; --warning:#B45309; --info:#2563EB; --unfinished: #A16207;
-}
-.dark[data-palette="nebula"] {
-  --background:#0B0A12; --surface:#17131F; --surface-raised:#211B2E; --sidebar:#130F1C;
-  --foreground:#F5F3FF; --muted-foreground:#A39CB8; --subtle-foreground:#6B6486;
-  --border:#241F33; --border-strong:#2C2640; --ring:rgba(139,92,246,0.25);
-  --primary:#8B5CF6; --primary-hover:#A78BFA; --primary-foreground:#100A22; --primary-text:#966BF7;
-  --hub:#C4B5FD;
-  --success:#10B981; --danger:#EF4444; --warning:#F59E0B; --info:#3B82F6; --unfinished: #EAB308;
-}
-/* SLATE */
-[data-palette="slate"] {
-  --background:#F8FAFC; --surface:#FFFFFF; --surface-raised:#F1F5F9; --sidebar:#F8FAFC;
-  --foreground:#0F172A; --muted-foreground:#64748B; --subtle-foreground:#94A3B8;
-  --border:#E2E8F0; --border-strong:#CBD5E1; --ring:rgba(29,78,216,0.28);
-  --primary:#1D4ED8; --primary-hover:#1E40AF; --primary-foreground:#EFF6FF; --primary-text:#1D4ED8;
-  --hub:#1E40AF;
-  --success:#059669; --danger:#DC2626; --warning:#B45309; --info:#2563EB; --unfinished: #A16207;
-}
-.dark[data-palette="slate"] {
-  --background:#0B0D10; --surface:#161A20; --surface-raised:#1F242C; --sidebar:#12161C;
-  --foreground:#F8FAFC; --muted-foreground:#94A3B8; --subtle-foreground:#64748B;
-  --border:#20262E; --border-strong:#28303A; --ring:rgba(59,130,246,0.25);
-  --primary:#3B82F6; --primary-hover:#60A5FA; --primary-foreground:#071C33; --primary-text:#4589F6;
-  --hub:#93C5FD;
-  --success:#10B981; --danger:#EF4444; --warning:#F59E0B; --info:#3B82F6; --unfinished: #EAB308;
-}
-/* GLACIER */
-[data-palette="glacier"] {
-  --background:#F2FBFA; --surface:#FFFFFF; --surface-raised:#E8F5F3; --sidebar:#F2FBFA;
-  --foreground:#06201D; --muted-foreground:#5A7E79; --subtle-foreground:#86A5A0;
-  --border:#D6EAE7; --border-strong:#BFDDD9; --ring:rgba(14,116,144,0.28);
-  --primary:#0E7490; --primary-hover:#155E75; --primary-foreground:#ECFEFF; --primary-text:#0E7490;
-  --hub:#0C5A72;
-  --success:#059669; --danger:#DC2626; --warning:#B45309; --info:#2563EB; --unfinished: #A16207;
-}
-.dark[data-palette="glacier"] {
-  --background:#08110F; --surface:#102019; --surface-raised:#172C23; --sidebar:#0E1A17;
-  --foreground:#ECFEFF; --muted-foreground:#8FB3AD; --subtle-foreground:#5A7E79;
-  --border:#163A38; --border-strong:#1C4644; --ring:rgba(6,182,212,0.25);
-  --primary:#06B6D4; --primary-hover:#22D3EE; --primary-foreground:#04303A; --primary-text:#06B6D4;
-  --hub:#7DD3FC;
-  --success:#10B981; --danger:#EF4444; --warning:#F59E0B; --info:#3B82F6; --unfinished: #EAB308;
 }
 
 /* 0.1.55 surface kit — meanings, not decoration, so they do not change with the
@@ -130,7 +46,9 @@
   --ask: #B86400; --ask-soft: rgba(255, 149, 0, 0.12);
   --danger-strong: #D70015; --danger-soft: rgba(255, 59, 48, 0.10);
   --info-strong: #0064D2; --info-soft: rgba(0, 122, 255, 0.08);
+  --merged: #8250DF;      /* a merged pull request, beside --success (open) and --danger (closed) */
   --fill: rgba(118, 118, 128, 0.12); --fill-strong: rgba(118, 118, 128, 0.20);
+  --set-in: inset 0 1px 2px rgba(0, 0, 0, 0.09);
   --scrim: rgba(0, 0, 0, 0.25);
   --kit-shadow: 0 18px 50px rgba(0, 0, 0, 0.14);
   --mark-bg: #000000;
@@ -140,7 +58,9 @@
   --ask: #FF9F0A; --ask-soft: rgba(255, 159, 10, 0.14);
   --danger-strong: #FF453A; --danger-soft: rgba(255, 69, 58, 0.16);
   --info-strong: #409CFF; --info-soft: rgba(10, 132, 255, 0.14);
+  --merged: #A371F7;
   --fill: rgba(118, 118, 128, 0.24); --fill-strong: rgba(118, 118, 128, 0.34);
+  --set-in: inset 0 1px 2px rgba(0, 0, 0, 0.5);
   --scrim: rgba(0, 0, 0, 0.5);
   --kit-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
   --mark-bg: transparent;
@@ -154,14 +74,14 @@
 :root { --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; }
 .dark { --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; }
 
-/* FMT1 syntax colours for highlighted code: the iPhone mock's purple, orange and grey (green and red are ours: the mock
-   has no string or diff), so a code block reads the same on both. Light/dark only, not per palette (like the kit above).
-   The whole block is tinted with --fill, and each value holds 4.5:1 on that tint in every palette. */
+/* Syntax colours for highlighted code: purple for the language's own words, blue for what is called, green for text, orange
+   for numbers, grey for comments. Light/dark only, not per palette. The block has no fill of its own, and each value holds
+   4.5:1 on every palette's ground, and on it tinted with --fill. */
 :root {
-  --code-comment: #69696E; --code-keyword: #823CEE; --code-number: #AB4F00;
-  --code-string: #197847; --code-inserted: #197847; --code-deleted: #C62828;
+  --code-comment: #69696E; --code-keyword: #8A35C8; --code-function: #1F5FC4; --code-number: #A04C00;
+  --code-string: #0F7360; --code-inserted: #197847; --code-deleted: #C62828;
 }
 .dark {
-  --code-comment: #8E8E93; --code-keyword: #C49BFF; --code-number: #FFB15C;
-  --code-string: #7AD9A1; --code-inserted: #7AD9A1; --code-deleted: #FF8A80;
+  --code-comment: #98989D; --code-keyword: #C792F2; --code-function: #82B1F6; --code-number: #EEA562;
+  --code-string: #62C9AD; --code-inserted: #7AD9A1; --code-deleted: #FF8A80;
 }

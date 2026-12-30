@@ -79,6 +79,16 @@ def literal(path) -> str:
     return f"(literal {sbpl_string(str(path))})"
 
 
+def path_of(rule: str) -> tuple[str, bool] | None:
+    """The path of a `literal` or a `subpath` as written above, and whether the rule covers what is below it too; None
+    for any other rule."""
+    found = re.fullmatch(r'\((literal|subpath) "(.*)"\)', rule, re.DOTALL)
+    if found is None:
+        return None
+    text = re.sub(r"\\(x[0-9a-f]{2}|.)", lambda one: chr(int(one[1][1:], 16)) if len(one[1]) == 3 else one[1], found[2])
+    return text, found[1] == "subpath"
+
+
 def file_or_folder(path: Path) -> str:
     """`literal` for an existing file, `subpath` for a folder or a path that does not exist (yet)."""
     return literal(path) if path.is_file() else subpath(path)
@@ -330,6 +340,20 @@ SYSTEM_MACH_SERVICES = {
 }
 
 
+def mach_services(network: NetworkMode) -> list[str]:
+    """The filters of the system services a command may look up in this network mode (`SYSTEM_MACH_SERVICES`). The
+    outside floor with the network off uses the same list (`command_sandbox._network_off`)."""
+    return [f"(global-name {sbpl_string(name)})" for name, modes in SYSTEM_MACH_SERVICES.items() if network in modes]
+
+
+def written_devices(*, terminals: bool = True) -> list[str]:
+    """The devices a command may write: the null and zero devices, its terminal and its descriptors; `terminals` adds
+    the ptys. Shared with the outside floor with the network off (`command_sandbox._network_off`)."""
+    tty, ptmx, ttys = TTY_DEVICES
+    return [literal("/dev/null"), literal("/dev/zero"), tty, *([ptmx] if terminals else []), literal("/dev/stdout"),
+            literal("/dev/stderr"), subpath("/dev/fd"), *([ttys] if terminals else [])]
+
+
 def default_deny_profile(
     writable: Iterable[Path] = (),
     protected: Iterable[Path] = (),
@@ -422,19 +446,15 @@ def default_deny_profile(
     rules.allow_paths("file-write*", map(real, writable), file_or_folder)
 
     tty, ptmx, ttys = TTY_DEVICES
-    ptys = [ptmx] if terminals else []
-    devices = [literal("/dev/null"), literal("/dev/zero"), tty, *ptys, literal("/dev/stdout"),
-               literal("/dev/stderr"), subpath("/dev/fd"), *([ttys] if terminals else [])]
-    rules.allow("file-read* file-write-data", *devices)
+    rules.allow("file-read* file-write-data", *written_devices(terminals=terminals))
     if terminals:
         rules.allow("pseudo-tty")
     rules.allow("file-ioctl", *(TTY_DEVICES if terminals else (tty,)))
     if ipc_prefix is not None:
         rules.allow("ipc-posix-shm* ipc-posix-sem*",
                     f"(ipc-posix-name-prefix {sbpl_string(ipc_prefix)})")
-    for name, modes in SYSTEM_MACH_SERVICES.items():
-        if network in modes:
-            rules.allow("mach-lookup", f"(global-name {sbpl_string(name)})")
+    for service in mach_services(network):
+        rules.allow("mach-lookup", service)
     if network != NetworkMode.NONE:
         # v0.1.66 (the user's decision on #1104, 2026-12-04): every command, one Arslan can't read included, reaches
         # loopback minus `denied_ports`, so a script can test a local service. A local proxy this Mac doesn't announce

@@ -69,7 +69,7 @@ async def _row(client, conversation_id):
 
 async def _say(db_maker, conversation_id, text, role="user") -> int:
     async with db_maker() as db:
-        message = ArslanMessage(conversation_id=conversation_id, role=role, content=text,
+        message = ArslanMessage(conversation_id=conversation_id, role=role, content=text, came_in="typed",
                                 timestamp=datetime(2026, 10, 29, 8, 0, 0))
         db.add(message)
         await db.commit()
@@ -105,7 +105,7 @@ async def test_a_retry_leaves_what_the_user_set_since(client):
 # -- what the facts extractor reads -----------------------------------------------------------------------
 
 async def _recent(monkeypatch, conversation_id, latest) -> str:
-    """The user's recent messages as the facts extractor puts them before the model."""
+    """The user's messages as the facts extractor puts them before the model."""
     from server.services import turn_facts
     prompts = []
 
@@ -118,7 +118,7 @@ async def _recent(monkeypatch, conversation_id, latest) -> str:
         return Model()
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
     await turn_facts.extract(conversation_id, latest)
-    return prompts[0].split("User's latest message:")[0]
+    return prompts[0]
 
 
 @pytest.mark.parametrize("cid", [Q, "c-mac"], ids=["phone-made", "any-id"])
@@ -227,8 +227,7 @@ async def test_the_window_cannot_change_a_conversations_switches_while_something
                             lambda cid: [SimpleNamespace(phase="running")] if cid == "c-mac" else [])
     try:
         got = await client.put("/api/v1/conversations/c-mac/context", json={
-            "expected_version": 0, "no_memory": True, "no_learning": True, "temporary": False,
-            "cloud_memory_allowed": False})
+            "expected_version": 0, "no_memory": True, "no_learning": True, "temporary": False})
     finally:
         if lock.locked():
             lock.release()
@@ -244,8 +243,7 @@ async def test_the_window_cannot_switch_learning_on_for_a_quick_question(client,
     await client.post(f"/api/v1/phone/conversations/{Q}/quick")
     row = await _row(client, Q)
     got = await client.put(f"/api/v1/conversations/{Q}/context", json={
-        "expected_version": row.version, "no_memory": False, "no_learning": no_learning, "temporary": False,
-        "cloud_memory_allowed": False})
+        "expected_version": row.version, "no_memory": False, "no_learning": no_learning, "temporary": False})
     assert got.status_code == status, got.text
     if status == 409:
         assert got.json()["detail"]["code"] == "quick_question_learns_nothing"
@@ -266,8 +264,7 @@ async def test_the_window_cannot_switch_learning_on_for_a_phone_conversation_wit
             await db.commit()
         version = (await _row(client, Q)).version
     got = await client.put(f"/api/v1/conversations/{Q}/context", json={
-        "expected_version": version, "no_memory": False, "no_learning": False, "temporary": False,
-        "cloud_memory_allowed": False})
+        "expected_version": version, "no_memory": False, "no_learning": False, "temporary": False})
     assert got.status_code == 409 and got.json()["detail"]["code"] == "quick_question_learns_nothing"
     row = await _row(client, Q)
     if stored_row:
@@ -303,8 +300,7 @@ async def test_the_window_writes_a_conversations_switches_holding_its_lock(clien
     monkeypatch.setattr(background_jobs, "jobs_for", jobs_for)
     try:
         got = await client.put("/api/v1/conversations/c-mac/context", json={
-            "expected_version": 0, "no_memory": False, "no_learning": True, "temporary": False,
-            "cloud_memory_allowed": False})
+            "expected_version": 0, "no_memory": False, "no_learning": True, "temporary": False})
         await seen["turn"]
     finally:
         ws_arslan._turn_locks.pop("c-mac", None)
@@ -329,7 +325,7 @@ async def test_a_turned_quick_question_teaches_from_its_next_turn(execution_db, 
     monkeypatch.setattr(lessons, "detours", lambda trace: [{"failed": "a", "worked": "b"}])
 
     async def candidates(found, user_request, conversation_id):
-        return ["a practice"]
+        return [lessons.candidate("the report", "open the folder first", source="detour")]
     taken = []
 
     async def capture(made, **kwargs):

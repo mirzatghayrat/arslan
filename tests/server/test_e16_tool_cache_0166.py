@@ -68,7 +68,8 @@ async def test_e16_later_commands_run_beside_uvs_cache(ws):
 @seatbelt
 async def test_the_tool_folders_point_into_the_commands_cache_and_an_assignment_wins(ws):
     cache = run_temp.cache_area(ws)                   # #1190 (PR 2): the work folder's own area
-    shown = await _run('printf "%s\\n" "$UV_TOOL_DIR" "$UV_TOOL_BIN_DIR" "$PIPX_HOME" "$PIPX_BIN_DIR" "$PIPX_MAN_DIR"', ws)
+    shown = await _run('printf "%s\\n" "$UV_TOOL_DIR" "$UV_TOOL_BIN_DIR" "$PIPX_HOME" "$PIPX_BIN_DIR" "$PIPX_MAN_DIR" '
+                       '"$CLANG_MODULE_CACHE_PATH"', ws)
     assert shown["ok"], shown
     assert shown["stdout"].split() == [str(cache / name.lower()) for name in command_sandbox.TOOL_ENV]
     own = await _run('UV_TOOL_DIR=./tools printf "%s\\n" "$UV_TOOL_DIR"; UV_TOOL_DIR=./tools sh -c \'echo "$UV_TOOL_DIR"\'', ws)
@@ -78,7 +79,8 @@ async def test_the_tool_folders_point_into_the_commands_cache_and_an_assignment_
 def test_tool_environment_and_capability_servers_keep_their_own():
     assert command_sandbox.tool_environment(Path("/c")) == {
         "UV_TOOL_DIR": "/c/uv_tool_dir", "UV_TOOL_BIN_DIR": "/c/uv_tool_bin_dir", "PIPX_HOME": "/c/pipx_home",
-        "PIPX_BIN_DIR": "/c/pipx_bin_dir", "PIPX_MAN_DIR": "/c/pipx_man_dir"}
+        "PIPX_BIN_DIR": "/c/pipx_bin_dir", "PIPX_MAN_DIR": "/c/pipx_man_dir",
+        "CLANG_MODULE_CACHE_PATH": "/c/clang_module_cache_path"}
     # A capability server's own installed Python and home (capability_install, capability_sandbox) stay its own.
     assert not set(command_sandbox.TOOL_ENV) & set(command_sandbox.CACHE_ENV)
     assert "UV_PYTHON_INSTALL_DIR" not in command_sandbox.TOOL_ENV

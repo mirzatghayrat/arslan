@@ -49,6 +49,8 @@ describe("the strip: Full access with the sandbox off", () => {
     render(<Harness id="c1" />);
     await waitFor(() => expect(strip()).toBeTruthy());
     expect(strip()!.textContent).toBe("modes.sandboxOffBanner");
+    // The same colour as Full access has on the button, so the more serious state never looks the weaker.
+    expect(strip()!.className).toContain("border-danger/40");
   });
 
   it("says nothing with the sandbox on, or while the setting is not known", async () => {
@@ -68,8 +70,28 @@ describe("the strip: Full access with the sandbox off", () => {
     expect(strip()).toBeNull();
   });
 
+  it("says so too when the sandbox can't start on this Mac, without pointing at the switch, and it goes by itself", async () => {
+    setSandbox(true);
+    api.get.mockResolvedValue(state({ no_sandbox: true }));
+    render(<Harness id="c1" />);
+    await waitFor(() => expect(strip()?.textContent).toBe("modes.noSandboxBanner"));
+    api.get.mockResolvedValue(state({ no_sandbox: false }));
+    act(() => { useArslanStore.getState().handleFrame({ type: "permission_mode_changed", undo_off: false }); });
+    await waitFor(() => expect(strip()).toBeNull());
+  });
+
+  it.each([{ chosen: "ask_risky", mode: "ask_risky" }, { mode: "ask", fallback: "" }] as Partial<ModeState>[])(
+    "in Full access only: %o", async (over) => {
+      setSandbox(true);
+      api.get.mockResolvedValue(state({ no_sandbox: true, ...over }));
+      render(<Harness id="c1" />);
+      await waitFor(() => expect(api.get).toHaveBeenCalled());
+      await act(async () => {});
+      expect(strip()).toBeNull();
+    });
+
   it("says nothing while the terminal itself is switched off: no command runs then", async () => {
-    api.get.mockResolvedValue(state());
+    api.get.mockResolvedValue(state({ no_sandbox: true }));
     setSandbox(false);
     render(<Harness id="c1" />);
     await waitFor(() => expect(strip()).toBeTruthy());
@@ -120,7 +142,7 @@ describe("the strip: Full access with the sandbox off", () => {
 
 describe("Settings: the note under the sandbox switch", () => {
   const base = {
-    telemetry: false, onTelemetryChange: vi.fn(), orchestratorShellEnabled: true, onOrchestratorShellChange: vi.fn(),
+    orchestratorShellEnabled: true, onOrchestratorShellChange: vi.fn(),
     workspaceDir: "", onWorkspaceDirChange: vi.fn(), lanDiscoveryEnabled: false, onLanDiscoveryChange: vi.fn(),
     sshEnabled: false, onSshChange: vi.fn(), defaultReadEnabled: true, onDefaultReadChange: vi.fn(),
     voiceInputLocale: "", onVoiceInputLocaleChange: vi.fn(), voiceMode: "push_to_talk" as const,
@@ -131,14 +153,16 @@ describe("Settings: the note under the sandbox switch", () => {
     const { rerender } = render(<AdvancedSection {...base} terminalSandboxEnabled={true} />);
     expect(screen.queryByTestId("settings-terminal-sandbox-off-note")).toBeNull();
     rerender(<AdvancedSection {...base} terminalSandboxEnabled={false} />);
-    expect(screen.getByTestId("settings-terminal-sandbox-off-note").textContent).toBe("settings.terminalSandboxOffNote");
+    const note = screen.getByTestId("settings-terminal-sandbox-off-note");
+    expect(note.textContent).toBe("settings.terminalSandboxOffNote");
+    expect(note.classList.contains("text-danger")).toBe(true);   // the same state as the strip's notice, the same colour
   });
 });
 
 describe("locales", () => {
   const all = { en, zh, ja, de, fr, es } as Record<string, any>;
-  it.each(Object.keys(all))("%s has both new lines, translated", (l) => {
-    for (const [ns, key] of [["modes", "sandboxOffBanner"], ["settings", "terminalSandboxOffNote"]]) {
+  it.each(Object.keys(all))("%s has the new lines, translated", (l) => {
+    for (const [ns, key] of [["modes", "sandboxOffBanner"], ["modes", "noSandboxBanner"], ["settings", "terminalSandboxOffNote"]]) {
       const v = all[l][ns][key];
       expect(typeof v).toBe("string");
       if (l !== "en") expect(v).not.toBe(all.en[ns][key]);

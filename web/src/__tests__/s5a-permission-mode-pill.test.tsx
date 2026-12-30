@@ -110,7 +110,10 @@ describe("the pill", () => {
   it("a sub-session narrowed by its parent says so under the menu (Q4)", async () => {
     api.get.mockResolvedValue(state({ own: "full_access", chosen: "ask", mode: "ask" }));
     render(<Harness id="conv-1" />);
-    await waitFor(() => expect(pill().textContent).toContain("modes.ask"));
+    // Not the label: the default is "ask" here, so it reads the same before the server answers, and a menu opened
+    // before the narrowed answer closes when it comes.
+    await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
+    expect(pill().textContent).toBe("modes.ask");
     open();
     expect(screen.getByTestId("permission-mode-narrowed").textContent).toBe("modes.narrowed");
   });
@@ -141,22 +144,23 @@ describe("the pill", () => {
   });
 });
 
-// v0.1.67: "Ask every step" isn't a choice any more; the server keeps it.
-describe("Ask every step, chosen before v0.1.67", () => {
+// "Ask every step" isn't a choice; the server keeps it and it can still apply, so it is named, never listed.
+describe("Ask every step, the mode in force", () => {
   const asks = { chosen: "ask", mode: "ask" } as const;
 
   it.each([["this conversation's own", "ask"], ["the stored default", null]] as const)(
-    "%s: listed first while it applies, with no 'for now' and no banner", async (_, own) => {
+    "%s: named on the button and not listed, with no 'for now' and no banner", async (_, own) => {
       api.get.mockResolvedValue(state({ ...asks, own, ask_reason: "" }));
       render(<Harness id="conv-1" />);
       await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
       expect(pill().textContent).toBe("modes.ask");
       expect(screen.queryByTestId("mode-fallback")).toBeNull();
       open();
-      expect(rows().map(label)).toEqual(["modes.ask modes.current", "modes.plan", "modes.askRisky", "modes.fullAccess"]);
+      expect(rows().map(label)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
+      expect(rows().filter((r) => r.getAttribute("aria-checked") === "true")).toEqual([]);
     });
 
-  it("looking never changes it: opening, every arrow key, its own row, Escape and a settings change send nothing", async () => {
+  it("looking never changes it: opening, every arrow key, Escape and a settings change send nothing", async () => {
     api.get.mockResolvedValue(state({ ...asks, own: "ask" }));
     render(<Harness id="conv-1" />);
     await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
@@ -166,7 +170,6 @@ describe("Ask every step, chosen before v0.1.67", () => {
     }
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     open();
-    fireEvent.click(rows()[0]);
     act(() => useSettingsStore.setState({ settings: { default_permission_mode: "full_access" } as AppSettings }));
     await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(1));
     expect(api.set).not.toHaveBeenCalled();
@@ -174,13 +177,13 @@ describe("Ask every step, chosen before v0.1.67", () => {
     expect(pill().textContent).toBe("modes.ask");
   });
 
-  it("once left it is gone from the menu", async () => {
+  it("another mode is picked from the menu", async () => {
     api.get.mockResolvedValue(state({ ...asks, own: "ask" }));
     api.set.mockResolvedValue(state({ own: "ask_risky" }));
     render(<Harness id="conv-1" />);
     await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
     open();
-    fireEvent.click(rows()[2]);
+    fireEvent.click(rows()[1]);
     await waitFor(() => expect(pill().textContent).toBe("modes.askRisky"));
     expect(api.set).toHaveBeenCalledWith("conv-1", "ask_risky");
     open();
@@ -196,14 +199,13 @@ describe("Ask every step, chosen before v0.1.67", () => {
     render(<Harness id="conv-1" />);
     await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
     open();
-    fireEvent.click(rows()[2]);
+    fireEvent.click(rows()[1]);
     open();
     const before = rows();
-    expect(before).toHaveLength(4);
+    expect(before).toHaveLength(3);
     await act(async () => { saved.resolve(state({ own: "ask_risky" })); });
     expect(pill().textContent).toBe("modes.askRisky");
     expect(rows()).toEqual(before);
-    fireEvent.click(rows()[0]);
     expect(api.set).toHaveBeenCalledTimes(1);
   });
 
@@ -220,17 +222,17 @@ describe("Ask every step, chosen before v0.1.67", () => {
     expect(rows()).toEqual(before);
   });
 
-  it("a change that fails leaves it in force and listed", async () => {
+  it("a change that fails leaves it in force", async () => {
     api.get.mockResolvedValue(state({ ...asks, own: "ask" }));
     api.set.mockRejectedValue(new Error("offline"));
     render(<Harness id="conv-1" />);
     await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
     open();
-    fireEvent.click(rows()[2]);
+    fireEvent.click(rows()[1]);
     await screen.findByRole("alert");
     expect(pill().textContent).toBe("modes.ask");
     open();
-    expect(rows()).toHaveLength(4);
+    expect(rows()).toHaveLength(3);
   });
 
   it("Plan's Start names it when it was the mode before plan", async () => {
@@ -266,6 +268,40 @@ describe("Ask every step that nobody chose", () => {
     await waitFor(() => expect(pill().textContent).toBe("modes.askForNow"));
     expect(screen.getByTestId("mode-fallback").textContent).toContain("modes.reasonChainUnread");
     expect(pill().getAttribute("aria-haspopup")).toBeNull();
+  });
+});
+
+describe("the icons", () => {
+  // The first svg of an element, as its shape: lucide writes the icon's name into the class.
+  const shape = (el: Element) => /lucide-([a-z-]+)/.exec(el.querySelector("svg")!.getAttribute("class")!)![1];
+  const red = (el: Element) => el.querySelector("svg")!.classList.contains("text-danger");
+
+  it.each([
+    ["plan", "list", false], ["ask_risky", "shield-check", false],
+    ["full_access", "zap", true], ["ask", "hand", false],
+  ] as const)("%s has a shape of its own on the closed button", async (mode, icon, isRed) => {
+    api.get.mockResolvedValue(state({ own: mode, chosen: mode, mode }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(shape(pill())).toBe(icon));
+    expect(red(pill())).toBe(isRed);
+  });
+
+  it("the menu shows the same shapes, and only Full access is red", async () => {
+    api.get.mockResolvedValue(state());
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().textContent).toContain("modes.askRisky"));
+    open();
+    const lines = rows().map((r) => r.parentElement!);
+    expect(lines.map(shape)).toEqual(["list", "shield-check", "zap"]);
+    expect(lines.map(red)).toEqual([false, false, true]);
+  });
+
+  it("asking for now has the shape of what applies, not of the mode chosen", async () => {
+    api.get.mockResolvedValue(state({ chosen: "full_access", mode: "ask", fallback: "sandbox_off" }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().textContent).toContain("modes.askForNow"));
+    expect(shape(pill())).toBe("hand");
+    expect(red(pill())).toBe(false);
   });
 });
 

@@ -108,7 +108,7 @@ Errors: `pairing_invalid` (bad window), `pairing_expired`, `wrong_container`, `u
 
 Found on a real iPhone (TestFlight 1.0 (11)): every pairing gives the phone a new device id, and
 unpairing on the phone does not tell the Mac. The same phone scanning again became another row in
-Settings › iPhone (four "iPhone"s), the Mac kept writing to the old ids, and none of those records was
+Settings › Connections › Use on iPhone (four "iPhone"s), the Mac kept writing to the old ids, and none of those records was
 ever acknowledged: 1,602 stayed in the user's iCloud, and a freshly paired phone paged through them
 all looking for its `pair.accept` and timed out.
 
@@ -290,6 +290,10 @@ Settled here (open in the proposal):
   several apps (`decide_many`) joins their ids; several apps in one card arrive in `target` separated by ", ".
 - History ids are the Mac's stored message ids, and the final `chat.event` of a turn uses the same id,
   so the phone can merge the two. Arslan's replies list their run's files as `attachments`.
+- The `text` of a turn's reply ends with links to the web pages read for it that the user didn't give, at most 12,
+  under a line in the app's language. The Mac's window has them apart from the text, so its backend adds them for the
+  phone alone: to a stored reply as the history is read, to a live one in `stream_end`'s `links_text`, which the
+  Bridge puts after the reply it streamed. Both give the same `text`.
 - Files are a run's artifacts (immutable snapshots, so a reference never goes stale; id =
   the artifact's filename). When a turn ends, the Mac offers its files as `file.offer` without an
   asset; `file.get` answers with a new `file.offer` carrying the encrypted asset (§4.6), sent only
@@ -317,7 +321,10 @@ For "I'm out, the Mac is at home": glance, review fast, hand over a whole task.
   `terminal {command, exit, lines[]}` (the last ≤ 60 lines, colour codes removed); `diff {path, added,
   removed, new_file, lines[[op, old_no, new_no, text]]}` with `op` `" "`/`"-"`/`"+"`/`"fold"` (a fold's
   text is the number of unchanged lines hidden; two lines of context around each change; ≤ 160 rows;
-  line numbers are within the edited snippet); `file_id` for a new file (fetch with `file.get`).
+  line numbers are within the edited snippet; a fold with the text `…`: the rest isn't sent, and for a file with a name
+  like `.env` or `.npmrc`, or one of the user's credential files, that is every line, with the true `added` and
+  `removed`);
+  `file_id` for a new file (fetch with `file.get`).
   The Mac records this review data when each tool finishes, bounded (a few KB per step).
 - **`task.start`**: the Mac gives the task its own conversation (`task-…`), stores the goal as the
   phone's message, and runs a background job with the criteria as its acceptance checks; replies
@@ -647,7 +654,7 @@ the existing `confirm_*` / `cancel_*` frames. Its private keys live in its own K
 
 ### 6.1 Mac-side wiring (proposed; built in the next steps)
 
-- The Bridge has no window (LSUIElement). Pairing prompts and the Settings › iPhone page live in Arslan's
+- The Bridge has no window (LSUIElement). Pairing prompts and the Settings › Connections › Use on iPhone page live in Arslan's
   own window, so the user sees them where everything else is.
 - Control channel: the Bridge opens `/ws/bridge?token=…` (same origin, same token rules as `/ws/arslan`).
   The backend relays: "new pairing code" → QR shown in Settings; a pending `pair.request` → a card
@@ -659,8 +666,7 @@ the existing `confirm_*` / `cancel_*` frames. Its private keys live in its own K
   conversation the Bridge created on first use; it is retired and never linked.
 - The one backend change for messages: a `user_message` frame may carry `source: "phone"`; the message
   is stored and shown with "from iPhone". Since 2026-10-29 it also carries `sent_at`, the envelope's
-  `ts`: the Mac counts the user as present for that turn only when the phone sent it a few minutes ago
-  (INB2, `server/services/presence.py`). It is also sent at once, as a `message` frame with
+  `ts`: when the user said it, for a memory deleted since (`server/services/presence.py`). It is also sent at once, as a `message` frame with
   `source: "phone"`, to every Mac window open on that conversation (the Bridge ignores it).
 - Cards of a turn the phone started go to every socket on the conversation: the Bridge's (→
   `approval.request`) and each Mac window's. The first answer from either side decides; the backend

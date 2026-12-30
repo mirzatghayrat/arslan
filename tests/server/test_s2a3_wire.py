@@ -35,10 +35,10 @@ def unread(monkeypatch):
     """The reader does not understand the placeholder; anything else reads as it does on main."""
     real, real_prefix = shell_grammar.read, shell_grammar.read_prefix
 
-    def read(text, *, fold_partial=True, fold_guard=None):
+    def read(text, *, fold_partial=True, fold_guard=None, past_braces=False):
         if isinstance(text, str) and text.startswith(STAND_IN):
             return shell_grammar.Reading(understood=False, why=WHY)
-        return real(text, fold_partial=fold_partial, fold_guard=fold_guard)
+        return real(text, fold_partial=fold_partial, fold_guard=fold_guard, past_braces=past_braces)
 
     def read_prefix(text):
         """The policy's one pass since LOOP1 d2: refused the same way, with the commands it read before."""
@@ -242,6 +242,12 @@ async def test_the_gate_reads_the_working_folder_on_every_call(unread, monkeypat
         reads.append(1)
         return folder()
     monkeypatch.setattr(settings_service, "workspace_dir", workspace_dir)
+
+    async def not_full_access():
+        return False
+    # The mode's own check reads the folder once more. Without this line that depended on whether an earlier test on the same worker
+    # had made the suite's database: with none the mode can't be read.
+    monkeypatch.setattr(command_gate, "_full_access", not_full_access)
     for _ in range(2):
         asked: list = []
         ex, _result, _steps = await _gate(monkeypatch, {"command": STAND_IN}, _cards(asked, False), home=None)

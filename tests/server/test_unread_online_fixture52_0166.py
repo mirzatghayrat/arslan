@@ -69,7 +69,7 @@ def test_the_fixture_has_52_commands():
 
 
 @pytest.mark.parametrize(("verdict", "command"), ROWS, ids=[c[:40] for _, c in ROWS])
-async def test_the_reader_is_unchanged_and_only_unread_commands_go_online(monkeypatch, verdict, command):
+async def test_the_reader_is_unchanged_and_only_unread_commands_go_online(execution_db, monkeypatch, verdict, command):
     assert reader(command) == verdict
     before, after = await network(monkeypatch, command, before=True), await network(monkeypatch, command, before=False)
     if command in REFUSED:

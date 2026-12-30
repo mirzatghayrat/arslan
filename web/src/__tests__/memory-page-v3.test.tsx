@@ -6,7 +6,7 @@ import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-li
 // and load the page again after every change.
 vi.mock("react-i18next", () => {
   const t = (key: string, o?: Record<string, unknown>) => (o && "count" in o ? `${key}:${o.count}`
-    : o && "cap" in o ? `${key}:${o.used}/${o.cap}` : key);
+    : o && "cap" in o ? `${key}:${o.used}/${o.cap}` : o && "text" in o ? `${key}:${o.text}` : key);
   return { useTranslation: () => ({ t, i18n: { resolvedLanguage: "en" } }) };
 });
 vi.mock("../components/companion/Materials", () => ({
@@ -39,16 +39,26 @@ const stats = (over: Partial<MemoryStats> = {}): MemoryStats => ({
 
 beforeEach(() => {
   vi.spyOn(companionApi, "projects").mockResolvedValue([{ id: "p1", name: "Game", kind: "general", summary: "", workspace_ref: null,
-    collection_ids: [], app_binding: null, status: "active", version: 1, updated_at: "" }]);
+    app_binding: null, status: "active", version: 1, updated_at: "" }]);
   vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
+  vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
+  vi.spyOn(companionApi, "inView").mockRejectedValue(new Error("not asked here"));      // the card then reads the loaded rows
   vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
   vi.spyOn(companionApi, "memoryStats").mockResolvedValue(stats());
-  vi.spyOn(api, "embeddingStatus").mockResolvedValue({ embedded: 10, pending: 0, total: 10 } as never);
   vi.spyOn(lessonsApi, "list").mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("about you", () => {
+  it("says of a note that it comes from a call, and when", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "said", from_call: "2026-12-28T12:00:00Z" }),
+      entry({ id: "typed", from_call: null })]);
+    render(<MemoryList />);
+    expect(await screen.findByTestId("memory-said")).toHaveTextContent("memoryPage.fromCall");
+    expect(screen.getByTestId("memory-typed")).not.toHaveTextContent("memoryPage.fromCall");
+    for (const texts of Object.values(memoryPageMessages)) expect(texts.fromCall).toContain("{{date}}");
+  });
+
   it("orders by most recent use, then newest edit for the never-used", () => {
     const rows = [
       entry({ id: "never-old", updated_at: "2026-09-01T00:00:00Z" }),
@@ -59,11 +69,32 @@ describe("about you", () => {
     expect(rows.sort(byRecentUse).map(r => r.id)).toEqual(["used-latest", "used-earlier", "never-new", "never-old"]);
   });
 
+  it("says of a note out of effect for a heavier one what it goes against, never that it was paused, and turns it on", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([
+      entry({ id: "a", content: "In /opt" }),
+      entry({ id: "b", content: "In /usr/local", status: "paused", against: { id: "a", content: "In /opt" } }),
+      entry({ id: "c", content: "In /home", status: "paused", against: { id: "gone", content: null } }),
+      entry({ id: "d", content: "Old habit", status: "paused", against: null }),
+    ]);
+    const turned = vi.spyOn(companionApi, "setMemoryStatus").mockResolvedValue(entry({ id: "b" }));
+    render(<MemoryList />);
+    const b = await screen.findByTestId("memory-b");
+    expect(b).toHaveTextContent("companion.practicesNotInEffect");
+    expect(screen.getByTestId("memory-against-b")).toHaveTextContent("memoryPage.against:In /opt");
+    expect(screen.getByTestId("memory-against-c")).toHaveTextContent("memoryPage.againstGone");
+    for (const id of ["b", "c"]) expect(screen.getByTestId(`memory-${id}`)).not.toHaveTextContent("memoryPage.paused");
+    expect(screen.getByTestId("memory-d")).toHaveTextContent("memoryPage.paused");
+    expect(screen.queryByTestId("memory-against-d")).toBeNull();
+    expect(within(screen.getByTestId("memory-d")).queryByText("companion.practiceTurnOn")).toBeNull();
+    fireEvent.click(within(b).getByText("companion.practiceTurnOn"));
+    await waitFor(() => expect(turned.mock.calls.map(([of, status]) => [of.id, status])).toEqual([["b", "active"]]));
+  });
+
   it("shows how often each was used this week, and the paused ones after the active", async () => {
     vi.spyOn(companionApi, "memories").mockResolvedValue([
       entry({ id: "a", content: "Answers first", uses_this_week: 9, last_used_at: "2026-10-08T00:00:00Z" }),
       entry({ id: "b", content: "Friday review", confirmation_kind: "auto_noticed", use_policy: "local_only" }),
-      entry({ id: "c", content: "Old habit", status: "paused" }),
+      entry({ id: "c", content: "Old habit", status: "paused", confirmation_kind: "arslan_note", origin: "read" }),
     ]);
     render(<MemoryList />);
     expect(await screen.findByTestId("memory-uses-a")).toHaveTextContent("memoryPage.usedTimes:9");
@@ -72,9 +103,27 @@ describe("about you", () => {
     expect(b).toHaveTextContent("memoryPage.origin_auto_noticed");
     expect(b).toHaveTextContent("memoryPage.localOnly");
     expect(screen.getByTestId("memory-c")).toHaveTextContent("memoryPage.paused");
+    expect(screen.getByTestId("memory-c")).toHaveTextContent("memoryPage.origin_read");
+    expect(screen.getByTestId("memory-c")).not.toHaveTextContent("memoryPage.origin_arslan_note");
     const order = [...screen.getByTestId("memory-about").querySelectorAll("[data-testid='memory-a'],[data-testid='memory-b'],[data-testid='memory-c']")]
       .map(el => el.getAttribute("data-testid"));
     expect(order).toEqual(["memory-a", "memory-b", "memory-c"]);
+  });
+
+  it("says of a note from a pasted text where it is from, also once it is kept in view, and names Arslan's about the user", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([
+      entry({ id: "a", content: "The gate code changes", confirmation_kind: "arslan_note", origin: "kept" }),
+      entry({ id: "b", content: "The bins go out", confirmation_kind: "user_form", origin: "kept" }),
+      entry({ id: "c", content: "Likes tea", confirmation_kind: "arslan_about_you", origin: "arslan" }),
+    ]);
+    render(<MemoryList />);
+    for (const id of ["a", "b"]) expect(await screen.findByTestId(`memory-${id}`)).toHaveTextContent("memoryPage.origin_kept");
+    expect(screen.getByTestId("memory-b")).not.toHaveTextContent("memoryPage.origin_user_form");
+    expect(screen.getByTestId("memory-c")).toHaveTextContent("memoryPage.origin_arslan_about_you");
+    for (const texts of Object.values(memoryPageMessages)) {
+      expect(texts.origin_kept).toBeTruthy();
+      expect(texts.origin_arslan_about_you).toBe(texts.origin_arslan_note);
+    }
   });
 
   it("filters by scope", async () => {
@@ -276,6 +325,72 @@ describe("what is always in view", () => {
   });
 });
 
+describe("what is always in view, whatever its age", () => {
+  // The server's store, newest first: the page reads it 100 rows at a time, and the card asks for those in view.
+  let stored: MemoryEntry[];
+  const card = (key: string) => within(screen.getByTestId(`in-view-${key}`));
+  const lines = (key: string) => card(key).queryAllByRole("listitem").map(line => line.textContent);
+  const idle = () => waitFor(() => expect(screen.getAllByText("companion.edit")[0]).toBeEnabled());
+  beforeEach(() => {
+    stored = Array.from({ length: 119 }, (_, i) => entry({ id: `n${i}`, content: `Note ${i}` }));
+    stored[3] = entry({ id: "new", content: "Short replies", core: "about_you", in_view: "about_you" });
+    stored.push(entry({ id: "old", content: "The build machine is upstairs", kind: "experience", core: "notes", in_view: "notes" }));
+    vi.spyOn(companionApi, "memories").mockImplementation(async (offset = 0) => stored.slice(offset, offset + 100));
+    vi.spyOn(companionApi, "inView").mockImplementation(async () => stored.filter(row => row.in_view && row.status === "active"));
+    const put = (id: string, over: Partial<MemoryEntry>) => { stored = stored.map(row => row.id === id ? { ...row, ...over } : row); return {} as never; };
+    vi.spyOn(companionApi, "editMemory").mockImplementation(async (row, write) => put(row.id, { core: write.core, in_view: write.core }));
+    vi.spyOn(companionApi, "setMemoryStatus").mockImplementation(async (row, status) => put(row.id, { status }));
+    vi.spyOn(companionApi, "deleteMemory").mockImplementation(async row => { stored = stored.filter(one => one.id !== row.id); });
+  });
+
+  it("lists one older than the first hundred, and takes it out of view there; the list has it too", async () => {
+    render(<MemoryList />);
+    await screen.findByText("The build machine is upstairs");
+    expect([lines("about_you"), lines("notes")]).toEqual([["Short replies"], ["The build machine is upstairs"]]);
+    expect(screen.getByText(/memoryPage.showAll:120 /)).toBeInTheDocument();
+    await idle();
+    fireEvent.click(card("notes").getByLabelText("companion.takeOutOfView"));
+    await waitFor(() => expect(lines("notes")).toEqual([]));
+    expect(screen.getByTestId("in-view-notes")).toHaveTextContent("memoryPage.inViewEmpty");
+    expect(lines("about_you")).toEqual(["Short replies"]);
+  });
+
+  it("lists it once, though the list has it too, and no longer once it is paused or deleted", async () => {
+    render(<><MemoryList /><ConfirmHost /></>);
+    await screen.findByText("The build machine is upstairs");
+    await idle();
+    fireEvent.click(screen.getByText(/memoryPage.showAll:120 /));
+    await screen.findByTestId("memory-old");                                  // now in both
+    expect(lines("notes")).toEqual(["The build machine is upstairs"]);
+    await idle();
+    fireEvent.click(within(screen.getByTestId("memory-new")).getByText("companion.pause"));
+    await waitFor(() => expect(lines("about_you")).toEqual([]));
+    expect(lines("notes")).toEqual(["The build machine is upstairs"]);
+    await idle();
+    const old = await screen.findByTestId("memory-old");
+    await idle();
+    fireEvent.click(within(old).getByText("companion.remove"));
+    fireEvent.click(await screen.findByTestId("confirm-action"));
+    await waitFor(() => expect(lines("notes")).toEqual([]));
+  });
+
+  it("takes every copy of a row out of view, as the list does", async () => {
+    const copies = [entry({ id: "k1", version: 2, core: "about_you" }), entry({ id: "k2", version: 5, core: "about_you" })];
+    stored = [entry({ ...copies[0], copies: 2, in_view: "about_you", in_view_copies: copies })];
+    render(<MemoryList />);
+    await waitFor(() => expect(lines("about_you")).toHaveLength(1));
+    await idle();
+    fireEvent.click(card("about_you").getByLabelText("companion.takeOutOfView"));
+    await waitFor(() => expect(vi.mocked(companionApi.editMemory).mock.calls.map(([row]) => row.id)).toEqual(["k1", "k2"]));
+  });
+
+  it("reads the loaded rows when the server can't say", async () => {
+    vi.mocked(companionApi.inView).mockRejectedValue(new Error("offline"));
+    render(<MemoryList />);
+    await waitFor(() => expect(lines("about_you")).toEqual(["Short replies"]));
+  });
+});
+
 describe("the rail", () => {
   it("shows this week, and who can use memory follows the remember-me setting", async () => {
     vi.spyOn(companionApi, "memories").mockResolvedValue([]);
@@ -286,7 +401,6 @@ describe("the rail", () => {
     expect(week).toHaveTextContent("memoryPage.weekConversations:9");
     expect(week).toHaveTextContent("memoryPage.weekEdits:2");
     expect(screen.getByTestId("memory-who")).toHaveTextContent("memoryPage.whoCloudOff");
-    expect(await screen.findByTestId("memory-index-line")).toHaveTextContent("memoryPage.indexOk");
   });
 
   it("says whether sensitive entries are used", async () => {

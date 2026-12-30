@@ -80,7 +80,8 @@ async def test_main_lifespan_calls_backfill(monkeypatch, tmp_path):
 
     assert callbacks == [runner.assert_supported_schema, runner.prepare_upgrade_backup, Base.metadata.create_all, runner.apply_pending,
                          crypto_boot.resolve_and_adopt_salt,
-                         crypto_boot.migrate_legacy_ciphertext, memory_activation.activate_sync]
+                         crypto_boot.migrate_legacy_ciphertext, memory_activation.activate_sync,
+                         storage_boot._deletes_take_the_words]
     assert runner.MIGRATIONS[0][0] == "0006", (
         "the _0006 provider_configs backfill must stay first in the runner registry "
         "so it still runs at boot"

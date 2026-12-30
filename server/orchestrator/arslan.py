@@ -3,16 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 
 from server.orchestrator import llm_errors
-from server.services import folder_rules, ocr_fallback, pasted_images, phone_ids
+from server.services import folder_rules, ocr_fallback, pasted_images, phone_ids, steering, voice
 from server.db import session as db_session
 from server.orchestrator import (
     command_gate,
@@ -44,7 +45,7 @@ from server.orchestrator.tool_caller import ToolCaller
 from server.ws import protocol
 from arslan.llm import usage_sink
 from arslan.execution_budget import governed
-from arslan.llm import request_policy
+from arslan.llm import request_policy, trajectory
 from arslan.llm.cached_system import build_cached_system
 from server.services.task_context import scoped_turn
 from server.services.task_repository import TaskError
@@ -97,8 +98,9 @@ def reply_language(text: str | None, ui_locale: str | None = None) -> str:
                                "the language of the user's latest message")
 
 
-def language_line(text: str | None, ui_locale: str | None = None) -> str:
-    lang = reply_language(text, ui_locale)
+def language_line(text: str | None, ui_locale: str | None = None, call: str | None = None) -> str:
+    """`call`: the language of the call the turn is spoken in, which holds whatever this message is written in."""
+    lang = call or reply_language(text, ui_locale)
     # L11-1 (the user's memory-plan item 15, D5): a file and a message to someone else have their own rule.
     return (f"\n\nReply language for this turn: {lang}. Write everything meant for the user in it — "
             "the reply, a background job's goal and its checks, titles and notes — whatever language the "
@@ -115,37 +117,32 @@ async def _ui_locale() -> str | None:
         return None
 
 
-async def _turn_language_line(text: str | None) -> str:
-    return language_line(text, await _ui_locale())
+async def _turn_language_line(text: str | None, conversation_id: str | None = None) -> str:
+    return language_line(text, await _ui_locale(), voice.language(conversation_id))
 
 
 def _now_line() -> str:
-    """Current server date + UTC HOUR injected into Arslan's prompt so date/'now' questions
-    need no search. HOUR-level, not minute-level (prompt-cache reorder, spec 2026-07-13):
-    the minute is a per-request cache poison — it changed every turn and, when it sat
-    mid-prompt, cache-missed the whole dynamic tail after it.
+    """The date and time in the turn's reference block, so "what time is it" and "in three minutes" need no search:
+    the UTC hour, then this Mac's own time to the minute, as the turn started.
 
-    Why hour and not date-only: the line RETAINS the "convert to the user's timezone (e.g.
-    Beijing = UTC+8)" guidance, and that conversion is impossible from a bare date near the
-    day boundary — at UTC 2026-07-12 23:30, Beijing (+8) is already 07-13, but a date-only
-    line ("07-12") gives the model no way to know that. Date-level was a real correctness
-    regression for boundary timezone questions (caught in L1 adversarial review; pinned by
-    test_now_line_boundary_tz). The UTC hour is sufficient to get every user's LOCAL date
-    right near midnight while still changing only once an hour (not once a request), and the
-    line lives at the END of the volatile suffix — so its granularity is irrelevant to the
-    Anthropic cache_control breakpoint (that's on the stable prefix, entirely upstream) and
-    costs DeepSeek/OpenAI only the trailing ~30 tokens, re-cached once per hour.
+    The minute costs no prompt cache. `_turn_context` calls this once per turn, never per model call, and the block
+    sits at the start of the turn's own request (K3): what comes before it (tools, system, earlier turns) is the same
+    bytes whatever the time, and what comes after it is new in every turn anyway. A later turn sends an earlier one's
+    request as it was stored (turn_replay.py), its time included, or as text without the block; neither is built again.
 
-    Known limit (accepted per the L1 decision): hour precision is exact for whole-hour zones.
-    Half-hour / 45-min zones (India +5:30, Nepal +5:45, Newfoundland -3:30) can be a day off
-    within the ~30-45 min around their local midnight — a rare edge traded for cache stability;
-    minute precision would fix it but re-poison the trailing cache every request."""
+    The UTC hour alone was given at first (a bare date is wrong for a user near midnight), then this Mac's time from the
+    same floored hour: asked at 23:28, the model said it was 23:00. Another place's time is worked out from the user's
+    own time and its offset, which has the minutes and is right for half-hour zones too."""
     now = datetime.utcnow()
+    here = now.replace(tzinfo=timezone.utc).astimezone()
+    offset = here.strftime("%z")
     return (
-        f"\n\nCurrent date & time (server clock, UTC): {now:%Y-%m-%d %H}:00 ({now:%A}), to the hour. "
-        "Use this directly for 'today' / 'now' / the current date; the UTC hour is enough to convert "
-        "to the user's timezone when asked (e.g. Beijing = UTC+8) and get their LOCAL date right even "
-        "near midnight. Do NOT search the web for the current date/time."
+        f"\n\nCurrent date & time (server clock, UTC): {now:%Y-%m-%d %H}:00 ({now:%A}), the hour only. "
+        "This Mac's clock when this turn started, to the minute, the user's own time: "
+        f"{here:%Y-%m-%d %H:%M} ({here:%A}), UTC{offset[:3]}:{offset[3:5]}. "
+        "Use the user's own time for 'today' / 'now' / the current date and in what you say to them; for a place in "
+        "another timezone convert from the user's own time and its UTC offset. Do NOT search the web for the current "
+        "date/time."
     )
 
 
@@ -172,8 +169,7 @@ def _turn_context(*, addendum: str = "", facts: str, summary: str, kb_block: str
     """This turn's reference block (server/orchestrator/turn_context.py: built once per turn, never
     saved), in the order the system prompt carried it before K3: a resumed
     task's notes → facts → summary → knowledge → the MCP status line → (K5) the environment snapshot →
-    (K10-1) the folder's rules → the reply language → the time (floored to the UTC hour, still enough for timezone
-    conversion)."""
+    (K10-1) the folder's rules → the reply language → the time (`_now_line`)."""
     body = (f"\n\n{addendum}" if addendum else "") + (f"\n\n{facts}" if facts else "")
     if summary:
         body += f"\n\nConversation summary so far:\n{summary}"
@@ -259,6 +255,14 @@ def build_user_blocks(
 #: How `persisted_user_text` starts each picture's line, after the message: this, the file's name, then "]" or, for a
 #: saved picture, where it was saved (`pasted_images.reference`).
 PICTURE_LINE = pasted_images.PICTURE_LINE
+#: How the Bridge starts the line it puts after a message for each file from the iPhone (ConversationLinks.attach):
+#: this, the file's name, " → " and where it was saved.
+PHONE_FILE_LINE = "Attached from iPhone: "
+#: What a later turn is given for such a line (`later_texts`): this, then where the files are, when that is known.
+PHONE_FILES_NOTE = "[Files from the user's iPhone came with this message."
+#: The whole of a phone file's line, also one whose name has a line break (`later_texts`).
+_FILE_LINE = re.compile(rf"^{re.escape(PHONE_FILE_LINE)}(?:.*?(?:\n(?!%s).*?)*? → )?.*" % "|".join(
+    map(re.escape, (PHONE_FILE_LINE, PICTURE_LINE, pasted_images.PICTURE_NOTE))), re.M)
 
 
 def persisted_user_text(user_message: str, images: list[dict] | None, saved: list[dict | None] | None = None) -> str:
@@ -278,11 +282,58 @@ def persisted_user_text(user_message: str, images: list[dict] | None, saved: lis
 
 def typed_text(stored: str) -> str:
     """NET-a (Codex round 1, F3): what the user typed of a stored user message, without the file names
-    `persisted_user_text` put after it. A file's name is not the user's words. Cut at the first line that starts as a
-    picture's does, so nothing of a name stays, whatever it holds (a newline too); a line the user typed so goes with
-    it."""
-    text = str(stored or "")
-    return "" if text.startswith(PICTURE_LINE) else text.partition(f"\n{PICTURE_LINE}")[0]
+    `persisted_user_text` and the Bridge put after it (`split_files`, as in the message's own turn). A file's name is
+    not the user's words."""
+    return split_files(str(stored or ""))[0]
+
+
+def split_files(text: str) -> tuple[str, str]:
+    """What the user said in a message, and the rest: from the first line that starts as a phone file's or a picture's
+    does, that line and everything after it, so nothing of a name counts as his words, whatever it holds (a newline too).
+    What he typed or pasted below such a line goes with it. The host's note in a phone file's line's place too."""
+    at = min((i for mark in (PHONE_FILE_LINE, PICTURE_LINE, PHONE_FILES_NOTE)
+              if (i := f"\n{text}".find(f"\n{mark}")) >= 0), default=-1)
+    return (text, "") if at < 0 else (text[:at].removesuffix("\n").removesuffix("\n"), text[at:])
+
+
+async def later_texts(stored: list[str], folders: list | None = None) -> list[str]:
+    """The user's stored messages as a model gets them after their own turn (the history, a summary, a side chat's start, a
+    title): each phone file's line is one fixed sentence instead, said once a message, so a file's name never stands
+    there as his words. One with no " → " is a name with a line break, from an older Bridge: it goes on up to the next
+    line that has it, if no other file's or picture's stands before. Only for what a model is given: never stored, shown
+    or compared.
+    `folders`: where the conversation's pictures are; each picture's line is a sentence too (`pasted_images.without_names`).
+    None, the history: its pictures are found by their lines, which `_history_pictures` then replaces."""
+    if folders is not None:
+        stored = [pasted_images.without_names(text, folders) for text in stored]
+    if not any(f"\n{PHONE_FILE_LINE}" in f"\n{text}" for text in stored):
+        return stored
+    from server.services import settings_service
+    async with db_session.AsyncSessionLocal() as db:
+        work_folder = await settings_service.workspace_dir(db)
+    given = []
+    for text in stored:
+        lines: list[str] = []
+        for line in _FILE_LINE.sub(lambda found: _files_note(found[0], work_folder), text).split("\n"):
+            if not line.startswith(PHONE_FILES_NOTE) or line not in lines:
+                lines.append(line)
+        given.append("\n".join(lines))
+    return given
+
+
+def _files_note(line: str, work_folder) -> str:
+    """The sentence for a phone file's line. It names the folder only when the line's path is one name in this work folder's
+    Inbox/iPhone/<date>/ (`api/phone.save_inbox_file`), and from the folder and the date as read, not from the line."""
+    inbox = f"{work_folder}/Inbox/iPhone"
+    name, _, saved = line.partition(f" → {inbox}/")
+    day, _, file = saved.partition("/")
+    try:
+        parsed = date.fromisoformat(day).isoformat()
+    except ValueError:
+        parsed = None
+    if work_folder is None or parsed != day or not file or "/" in name + file:
+        return f"{PHONE_FILES_NOTE}]"
+    return f"{PHONE_FILES_NOTE} They are in the folder {inbox}/{parsed}. List it when you need them.]"
 
 
 @governed
@@ -297,27 +348,49 @@ async def handle_user_message(
     confirm_command=None, confirm_workspace_write=None, confirm_schedule=None,
     source: str | None = None,
     from_side_chat: str | None = None,
+    said_at: datetime | None = None,
+    came_in: tuple[str | None, str | None] = (None, None),
+    whole: str | None = None,
+    attached: list[dict] | None = None,
+    his: voice.Sentence | None = None,
 ) -> None:
     """Process one user turn end-to-end, emitting event dicts for the transport layer.
-    `source` is "phone" for a message the Arslan Bridge forwarded from a paired iPhone.
+    `source` is "phone" for a message the Arslan Bridge forwarded from a paired iPhone. `whole`: the message as it
+    came, when it has a line about a file: what is stored and shown. `user_message` is then only what stands before that
+    line; the line and everything after it are in `attached_context` (`split_files`).
     `from_side_chat`: the window's "Bring back to main" (SIDE-2) quoted that side chat's reply. When it carries outside
     content (`side_chats.brought_back`), the message is stored as `side_chats.BACK_SOURCE`, so the hosts it names are
     never the user's (`net_policy._named`), and framed (`untrusted.brought_back`), so every later turn reading it
     starts marked, as for a sub-session's brief; its own answer starts marked, recording them as outside content's,
-    and no fact or lesson is noticed from it (as from an attachment, which never reaches `turn_facts`)."""
-    from server.services import side_chats
+    and no fact or lesson is noticed from it (as from an attachment, which never reaches `turn_facts`).
+    One that carries none and names a site that chat only knows from a tool's result is stored so too, and marks nothing
+    (`side_chats.brings_a_site`). Any other message that is only the quote, so that says nothing of how it came in, is
+    stored as pasted.
+    `said_at`: when the user sent it (`memory.add_message`). `came_in`: how (`ws/protocol.came_in`); not known when it
+    is stored as `side_chats.BACK_SOURCE`, whose text isn't the user's. `attached`: the message's files
+    (`ws/protocol.attached`), kept beside it for the window; the turn isn't told them. `his`: the sentence of a call that it is."""
+    from server.services import conversation_titles, side_chats, whose_words
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
+    brought = "\n".join(user_message[start:end] for start, end in whose_words.widened(
+        user_message, whose_words.pastes(user_message, *came_in))) or user_message        # not what he typed under it
+    quoted = back or bool(from_side_chat) and await side_chats.brings_a_site(conversation_id, from_side_chat, brought)
+    came_in = (None, None) if quoted else ("pasted", None) if from_side_chat and came_in[0] is None else came_in
+    if images and came_in[0] in ("pasted", "mixed") and came_in[1] is None:
+        # the pictures' lines, added below, aren't part of what he pasted
+        came_in = (came_in[0], json.dumps([[0, len(whole or user_message)]]))
     # 1. persist the user turn. D4: its pictures are saved with the conversation first, and the model's copy names
     #    where (`persisted_user_text`); the window's copy names the files only. Never base64 in the Text column.
     saved = await asyncio.to_thread(pasted_images.save, conversation_id, images) if images else []
-    stored_text = persisted_user_text(user_message, images)
-    context_text = persisted_user_text(user_message, images, saved)
+    stored_text = persisted_user_text(whole or user_message, images)
+    context_text = persisted_user_text(whole or user_message, images, saved)
     framed = untrusted.brought_back(context_text) if back else None
     try:
-        source_message_id = await memory.add_message(conversation_id, "user", framed or context_text,
-                                                     **({"display_content": stored_text}
-                                                        if framed or context_text != stored_text else {}),
-                                                     source=side_chats.BACK_SOURCE if back else source)
+        storing = memory.add_message(conversation_id, "user", framed or context_text,
+                                     **({"display_content": stored_text}
+                                        if framed or context_text != stored_text else {}),
+                                     source=side_chats.BACK_SOURCE if quoted else source,
+                                     said_at=said_at, came_in=came_in, attached=attached)
+        source_message_id = await (voice.stored(his, storing) if his is not None else storing)
     except BaseException:
         # Never stored (the conversation was deleted meanwhile): nothing names them. A cancel can also arrive after the
         # row was committed; then the message names them and they stay.
@@ -331,25 +404,9 @@ async def handle_user_message(
         # labelled "from iPhone". Raw emit, never journaled: it is in the history now.
         emit(protocol.message(source_message_id, stored_text, "user") | {"source": "phone"})
     from server.services.task_context import source_message
-    source_message(source_message_id)
-    if not images and await _goal_command(conversation_id, user_message, emit, source=source):
-        return
-    from server.services import personal_context, task_context
-    active_context = personal_context.current()
-    if active_context is not None and task_context.precise_text_request(user_message):
-        from dataclasses import replace
-        with personal_context.bind(replace(active_context, no_memory=True)), untrusted.carried(back, text=user_message):
-            await _handle_answer(conversation_id, user_message, emit, attached_context=attached_context,
-                                 images=images, confirm_command=confirm_command,
-                                 confirm_workspace_write=confirm_workspace_write, confirm_schedule=confirm_schedule,
-                                 source=source, steerable=True)
-        return
-
-    # 0.1.48: one Arslan, one loop. Every message goes straight to the agent and its
-    # tools; nothing decides beforehand what kind of message it is. The pre-turn router
-    # this replaces was the expert-era dispatcher: an extra model call per message that
-    # could answer in the agent's place. "Add today's to-dos to Reminders" came back as
-    # a canned "no preset for that connector" and never reached a tool.
+    # the places are those of the message as it came; `user_message` is its beginning where it has a line about a file
+    own = whose_words.part(whole or user_message, *came_in, source)[:len(user_message)]
+    source_message(source_message_id, "" if back else own)
     reply = {"id": None, "run": None}    # K2b: the reply this turn ended with, as its stream_end said
 
     def watch(event: dict) -> None:
@@ -357,12 +414,37 @@ async def handle_user_message(
             reply["id"] = event["message_id"]
         if reply["run"] is None and type(event.get("run_id")) is int:
             reply["run"] = event["run_id"]   # v0.1.64: the turn's run, which host_run puts on each of its events
+            if his is not None:
+                voice.began(his, event["run_id"])
         emit(event)
-    with untrusted.carried(back, text=user_message):
+    # a goal's note is only part of the text, so the places don't go along ("mixed" is then all not his)
+    if not images and await _goal_command(conversation_id, user_message, watch, source=source, came_in=came_in[0]):
+        conversation_titles.name_later(conversation_id)
+        return
+    from server.services import personal_context, task_context
+    active_context = personal_context.current()
+    if active_context is not None and task_context.precise_text_request(user_message):
+        from dataclasses import replace
+        with personal_context.bind(replace(active_context, no_memory=True)), \
+                untrusted.carried(back, text=user_message, by=untrusted.FOLLOWED):
+            await _handle_answer(conversation_id, user_message, watch, attached_context=attached_context,
+                                 images=images, confirm_command=confirm_command,
+                                 confirm_workspace_write=confirm_workspace_write, confirm_schedule=confirm_schedule,
+                                 source=source, steerable=True, asked=whole)
+        conversation_titles.name_later(conversation_id)
+        return
+
+    # 0.1.48: one Arslan, one loop. Every message goes straight to the agent and its
+    # tools; nothing decides beforehand what kind of message it is. The pre-turn router
+    # this replaces was the expert-era dispatcher: an extra model call per message that
+    # could answer in the agent's place. "Add today's to-dos to Reminders" came back as
+    # a canned "no preset for that connector" and never reached a tool.
+    with untrusted.carried(back, text=user_message, by=untrusted.FOLLOWED):
         await _handle_answer(conversation_id, user_message, watch, attached_context=attached_context,
                              images=images, confirm_command=confirm_command,
                              confirm_workspace_write=confirm_workspace_write, confirm_schedule=confirm_schedule,
-                             source=source, steerable=True)
+                             source=source, steerable=True, asked=whole)
+    conversation_titles.name_later(conversation_id)
     # Durable facts, noticed after the answer (the router used to do this before it), and
     # compaction: both after the turn, outside its lock (K2b). The budget is the turn's, noted on
     # the turn's run as before.
@@ -371,7 +453,8 @@ async def handle_user_message(
                       run_id=reply["run"], notice=not back)
 
 
-async def _goal_command(conversation_id: str, user_message: str, emit: EventSink, *, source: str | None) -> bool:
+async def _goal_command(conversation_id: str, user_message: str, emit: EventSink, *, source: str | None,
+                        came_in: str | None) -> bool:
     """L7-3: `/goal`, parsed here and nowhere else (never in `_handle_answer`, so a scheduled prompt or a resumed
     instruction stays plain text), before any model call, and only with the `goal_mode` setting on (the one place
     it is read). The reply is one host line, as the turn's run. False: not a `/goal` command, the turn goes on."""
@@ -386,7 +469,7 @@ async def _goal_command(conversation_id: str, user_message: str, emit: EventSink
 
     async def body(run_emit):
         # L7-5h: the window shows "drafting the checks" with a Cancel (the run's own stop) while the draft is asked.
-        line = await goal_command.handle(conversation_id, rest, source=source,
+        line = await goal_command.handle(conversation_id, rest, source=source, came_in=came_in,
                                          drafting=lambda: run_emit({"type": "goal_drafting"}))
         run_emit({"type": "stream_chunk", "content": line})
         run_emit({"type": "stream_end", "message_id": await memory.add_message(conversation_id, "arslan", line)})
@@ -410,8 +493,9 @@ def _after_turn_later(conversation_id: str, user_message: str, emit: EventSink, 
     Its own task, detached from the finished turn (`task_service.detached_context`: no turn
     checkpoint, its own budget; the model calls keep their ledger scopes `memory_facts` and
     `memory`), referenced until done. One conversation's jobs run in turn, so a job sees what the
-    one before it saved. A job still pending when the process exits is lost: only that turn's
-    facts, and the next compaction covers its history (K2 card, accepted risk). Deleting the
+    one before it saved. A job still pending when the process exits is lost: the next turn's job reads
+    its message (`turn_facts`; a practice already handed to `lessons.capture` goes with the process), and the next
+    compaction covers its history (K2 card). Deleting the
     conversation does not stop a pending job's facts either: memories outlive a conversation by
     design; its summary is not written back (memory.maybe_compact). What it judges belongs to the turn's run
     (`run_id`, v0.1.64: judgments.run_id); the turn's run is over by then, so the id is bound for the job."""
@@ -423,7 +507,7 @@ def _after_turn_later(conversation_id: str, user_message: str, emit: EventSink, 
     with judgment.of_run(run_id):        # the job's context is copied from here
         job = loop.create_task(
             _after_turn(conversation_id, user_message, emit, turn_context, budget=budget, reply_id=reply_id,
-                        after=previous, notice=notice),
+                        after=previous, notice=notice, run_id=run_id),
             context=task_service.detached_context())
     _AFTER_TURN.add(job)
     _after_turn_tail[conversation_id] = job
@@ -436,9 +520,11 @@ def _after_turn_later(conversation_id: str, user_message: str, emit: EventSink, 
 
 
 async def _after_turn(conversation_id: str, user_message: str, emit: EventSink, turn_context,
-                      *, budget: int, reply_id: int | None, after: asyncio.Task | None, notice: bool = True) -> None:
+                      *, budget: int, reply_id: int | None, after: asyncio.Task | None, notice: bool = True,
+                      run_id: int | None = None) -> None:
     """`notice`: facts and lessons are looked for in this turn's message (SIDE-2: never in a bring-back carrying
-    outside content). Compaction runs either way."""
+    outside content). What a call misheard is in no reading (`memory.unsaid`), and nothing is saved when he takes
+    something back while it is read. Compaction runs either way."""
     if after is not None:
         await asyncio.wait([after])
     try:
@@ -453,14 +539,19 @@ async def _after_turn(conversation_id: str, user_message: str, emit: EventSink, 
                 look = notice and (context is None or not (context.temporary or context.no_memory
                                                            or context.no_learning))
             from server.services import personal_context, turn_facts
+            unsaid = memory.times_unsaid(conversation_id)
 
             async def recheck():                # right before anything is saved: the model call takes seconds
                 again = await _job_context(conversation_id, user_message, turn_context)
-                return None if again is None or again.temporary or again.no_memory or again.no_learning else again
+                return None if (again is None or again.temporary or again.no_memory or again.no_learning
+                                or memory.times_unsaid(conversation_id) != unsaid) else again
             if look:
                 with personal_context.bind(context) if context is not None else contextlib.nullcontext():
                     await turn_facts.capture(conversation_id, user_message, _quiet(emit, reply_id),
                                              recheck=recheck if turn_context is not None else None)
+            elif context is not None and (context.no_memory or context.no_learning):
+                with personal_context.bind(context):
+                    await turn_facts.pass_over(conversation_id)
             await memory.maybe_compact(conversation_id, budget=budget)
     except Exception as exc:  # noqa: BLE001 — a post-turn job never surfaces anywhere
         logger.warning("post-turn job failed for %s: %s", conversation_id, type(exc).__name__)
@@ -483,7 +574,6 @@ async def _job_context(conversation_id: str, user_message: str, turn):
         no_memory=turn.no_memory or now.no_memory, no_learning=turn.no_learning or now.no_learning,
         temporary=turn.temporary or now.temporary,
         model_is_local=turn.model_is_local and now.model_is_local,
-        cloud_memory_allowed=turn.cloud_memory_allowed and now.cloud_memory_allowed,
         cloud_memory_default=turn.cloud_memory_default and now.cloud_memory_default,
         allow_sensitive=turn.allow_sensitive and now.allow_sensitive,
         auto_activate_noticed=turn.auto_activate_noticed and now.auto_activate_noticed,
@@ -645,9 +735,8 @@ async def _picture_model(conversation_id: str) -> str:
 def _history_pictures(history: list[dict], budget: int, folders: list, *,
                       as_text: bool = False) -> tuple[list[dict], list[tuple], str | None]:
     """D4: the history with the newest `budget` pictures saved from earlier turns (`pasted_images.references`, in this
-    conversation's `folders`) back in their user messages as image blocks, after the message's text, which keeps naming
-    each one; older pictures stay their line. Every line names where its picture is now (a restore may have moved the
-    data folder). `as_text` (this model refused pictures here): the text read off each before, when there is some,
+    conversation's `folders`) back in their user messages as image blocks, after the message's text. Every picture's
+    line, sent again or not, is a sentence with where the picture is now (`pasted_images.without_names`). `as_text` (this model refused pictures here): the text read off each before, when there is some,
     instead of the picture. A message brought in from outside (a sub-session's brief, a side chat's reply) is left as
     it is.
 
@@ -662,19 +751,19 @@ def _history_pictures(history: list[dict], budget: int, folders: list, *,
                 or content.startswith(untrusted.USER_FRAMES):
             continue
         refs = pasted_images.references(content, folders)
-        for ref in refs:
-            content = content.replace(ref["line"], ref["now"])
-        out[index] = {**message, "content": content} if refs else message
+        content = pasted_images.without_names(content, folders)
+        message = out[index] = {**message, "content": content}
         refs = refs[-left:] if left > 0 else []
         if not refs:
             continue
         left -= len(refs)
         read = [(ref, pasted_images.cached_ocr(ref["path"])) for ref in refs]
-        texts = [f"{ocr_fallback.ocr_source(ref['name'])}\n{text}" for ref, text in read if text and text.strip()]
+        texts = [f"{ocr_fallback.ocr_source('image')}\n{text}" for _, text in read if text and text.strip()]
         earlier = "\n\n".join(filter(None, (earlier, *texts)))
         if as_text:
             if texts:
-                out[index] = {**message, "content": content + "\n\n" + "\n\n".join(texts)}
+                out[index] = {**message, "content": content + "\n\n" + "\n\n".join(texts),
+                              trajectory.PICTURES_READ: len(texts)}
             continue
         blocks = [(ref, pasted_images.block(ref)) for ref in refs]
         blocks = [(ref, b) for ref, b in blocks if b is not None]
@@ -689,7 +778,7 @@ async def _history_read_locally(history: list[dict], sent: list[tuple]) -> tuple
     with the text read off its pictures (read once: `_read_images_locally`). Returns it and all that was read."""
     out, read = list(history), []
     for index, refs in sent:
-        images = [{"name": ref["name"], "saved_path": ref["path"],
+        images = [{"saved_path": ref["path"],
                    "data": "" if pasted_images.cached_ocr(ref["path"]) is not None
                    else (pasted_images.block(ref) or {}).get("data", "")} for ref in refs]
         text = await _read_images_locally(images)
@@ -707,10 +796,12 @@ async def _handle_answer(
     conversation_id: str, user_message: str, emit: EventSink, *, extra_system: str = "",
     attached_context: str | None = None, images: list[dict] | None = None,
     confirm_command=None, confirm_workspace_write=None, confirm_schedule=None,
-    source: str | None = None, steerable: bool = False,
+    source: str | None = None, steerable: bool = False, asked: str | None = None,
 ) -> str | None:
     """`steerable` (K9b): this turn holds the conversation's turn lock with its steering box open (a socket's
-    chat turn or a resumed task), so it reads what the user sends meanwhile; a scheduled run never does."""
+    chat turn or a resumed task), so it reads what the user sends meanwhile; a scheduled run never does.
+    `asked`: what the run's record, which the user sees, says was asked, when that isn't `user_message`: that is Arslan's
+    own text, or only the words of a message with a line about a file (`handle_user_message`, `whole`)."""
     from server.services import host_run
 
     async def body(run_emit):
@@ -720,7 +811,7 @@ async def _handle_answer(
             confirm_command=confirm_command, confirm_workspace_write=confirm_workspace_write,
             confirm_schedule=confirm_schedule, source=source, steerable=steerable)
 
-    return await host_run.execute(conversation_id, user_message, emit, body,
+    return await host_run.execute(conversation_id, user_message if asked is None else asked, emit, body,
                                   has_images=bool(images))
 
 
@@ -862,11 +953,12 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
     if goal_spec is not None and not steer_key:
         raise ValueError("goal_job_needs_steer_key")    # never the conversation's box
     ctx = await memory.assemble_working_context(conversation_id, budget=await memory.turn_budget(conversation_id))
-    from server.services import personal_context
-    traced = False
+    from server.services import net_policy, personal_context
+    traced, noted, others = False, "", False
     if personal_context.current() is not None:
         personal = await personal_context.assemble(goal)
-        facts = personal.text
+        facts, noted, others = personal.text, personal.outside, personal.others
+        net_policy.note_sites(conversation_id, personal.named)
         await personal_context.record(personal)
         traced = await _notes_from_off_the_list(personal)
     else:
@@ -879,11 +971,13 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
         kb_block = _knowledge.knowledge_block(_kb)
     except Exception as exc:  # noqa: BLE001 — retrieval is never fatal
         logger.warning("background kb retrieve failed (non-fatal): %s", exc)
-    asked = next((m.get("content") for m in reversed(ctx["history"]) if m.get("role") == "user"), None)
+    asked = next((m.get("content") for m in reversed(ctx["history"]) if m.get("role") == "user"
+                  and m.get("content") != memory.UNSAID), None)
+    history = _history_pictures(ctx["history"], 0, await pasted_images.conversation_folders(conversation_id))[0]
     system = _build_answer_system(route=BACKGROUND_SYSTEM)
     rules, rule_files = await folder_rules.for_turn(conversation_id)
     context = _turn_context(facts=facts, summary=ctx["summary"], kb_block=kb_block,
-                            language=await _turn_language_line(asked if isinstance(asked, str) else goal),
+                            language=await _turn_language_line(typed_text(asked) if isinstance(asked, str) else goal),
                             mcp_line=await _mcp_status_line(),
                             environment=await env_snapshot.for_turn(conversation_id), rules=rules)
     run_trace.record_prompt(system_prompt=f"{system}\n\n{context}", injected_kb=kb_block or None)
@@ -894,10 +988,15 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
     # K10-1 (D3): a folder's rules are outside content, so a job that read them starts as having read some.
     # NET-a (Codex round 1 F5): so is a marked rolling summary, whose sites the job's turn records too.
     summary = untrusted.outside_summary(ctx["summary"])
-    with request_policy.prompt_cache(long=False), untrusted.off_list_in(bool(kb_block) or bool(card) or traced), \
-            untrusted.carried(rule_files > 0 or bool(summary), text="\n".join(filter(None, (rules, summary)))):
+    # #1378: so are the project's materials (a page, a PDF), as when `recall` returns them.
+    # `noted` in the text is no copy of `net_policy.note_sites` above: that leaves out a site a call had typed before,
+    # and one that a note which marks the turn names counts whoever typed it.
+    with request_policy.prompt_cache(long=False), untrusted.off_list_in(
+            bool(kb_block) or bool(card) or others, notes=traced), \
+            untrusted.carried(rule_files > 0 or bool(summary or noted or kb_block),
+                              text="\n".join(filter(None, (rules, summary, noted, kb_block)))):
         result = await tool_loop.run_native(
-            system=system, user_content=_with_turn_context(context, goal), history=ctx["history"], emit=emit,
+            system=system, user_content=_with_turn_context(context, goal), history=history, emit=emit,
             on_chunk=pieces.append, resolve_tools=_sub_session_tools if sub_session else _background_tools,
             resolve_callable=_sub_session_tools if sub_session else _background_callable, allow_escalation=False,
             confirm_command=confirmations.command, confirm_workspace_write=confirmations.workspace_write,
@@ -930,7 +1029,7 @@ async def _handle_answer_body(
     compact = await _answer_clarify(conversation_id, emit, result)
     if compact is not None:
         return compact
-    return await _answer_reply(conversation_id, user_message, emit, result, attached_context)
+    return await _answer_reply(conversation_id, emit, result)
 
 
 @dataclass(frozen=True, slots=True)
@@ -945,12 +1044,13 @@ class _AnswerContext:
     traced: bool
     rule_files: int
     rules: str = ""         # NET-a: the folder's rules as the turn reads them, whose sites a turn records as outside
-    # D4: the pictures of earlier turns sent again (`_history_pictures`), and the history as stored, for a retry
+    # D4: the pictures of earlier turns sent again (`_history_pictures`)
     resent: tuple = ()
-    stored_history: tuple = ()
     picture_model: str = ""     # D4: the model this turn's pictures go to, a refusal remembered by (`_picture_model`)
     earlier_text: str | None = None     # D4: a picture of an earlier turn went in (outside content), and its text
     receipt: dict | None = None     # T1b: turn_replay.turn_receipt
+    noted: str = ""         # v0.1.69: the notes in view that mark the turn (`personal_context._others`)
+    others: bool = False    # and whether one in view counts as a text of others
 
 
 #: The dispatch sent an error frame instead of a reply: the turn ends with nothing stored.
@@ -963,12 +1063,13 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
     # K2: history by the turn model's context window (context_window), not a fixed 3000.
     ctx = await memory.assemble_working_context(
         conversation_id, budget=await memory.turn_budget(conversation_id, has_images=bool(images)))
-    from server.services import personal_context
+    from server.services import net_policy, personal_context
     traced = False
     personal = None
     if personal_context.current() is not None:
         personal = await personal_context.assemble(user_message)
         facts = personal.text
+        net_policy.note_sites(conversation_id, personal.named)
         await personal_context.record(personal)
         traced = await _notes_from_off_the_list(personal)
     else:
@@ -989,7 +1090,7 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
     system = _build_answer_system()
     rules, rule_files = await folder_rules.for_turn(conversation_id)
     context = _turn_context(addendum=extra_system.strip(), facts=facts, summary=ctx["summary"], kb_block=kb_block,
-                            language=await _turn_language_line(user_message), mcp_line=await _mcp_status_line(),
+                            language=await _turn_language_line(user_message, conversation_id), mcp_line=await _mcp_status_line(),
                             environment=await env_snapshot.for_turn(conversation_id), rules=rules)
     run_trace.record_prompt(system_prompt=f"{system}\n\n{context}", injected_kb=kb_block or None)
 
@@ -1013,9 +1114,9 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
         personal=personal, card=card, rules=rules, chunks=chunks if kb_block else (),
         summary_ref=ctx.get("summary_ref"))
     return _AnswerContext(ctx=ctx, system=system, context=context, llm_user=llm_user, kb_block=kb_block, card=card,
-                          traced=traced, rule_files=rule_files, rules=rules, resent=tuple(resent),
-                          stored_history=tuple(stored), picture_model=picture_model, earlier_text=earlier,
-                          receipt=receipt)
+                          traced=traced, noted=personal.outside if personal else "",
+                          others=bool(personal and personal.others), rule_files=rule_files, rules=rules, resent=tuple(resent),
+                          picture_model=picture_model, earlier_text=earlier, receipt=receipt)
 
 
 async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventSink, turn: _AnswerContext, *,
@@ -1038,13 +1139,20 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         # NET-a (Codex round 1 F5): a marked rolling summary is outside content too; the turn records the sites it
         # names, and those of the text OCR read off a refused picture (`ocr_text`, the retry below).
         # SIDE-1 (card, rule 3): every turn of a side chat that started marked starts marked.
+        # v0.1.69: so is one with a note in view that Arslan wrote in a marked turn with others' text in view.
         # D4: so is a turn carrying a picture of an earlier turn, sent again or as the text read off it.
+        # #1378: so are the project's materials (a page, a PDF), as when `recall` returns them.
+        # Of these, a summary and a side chat's start are words written after reading, not such content itself; so is a note,
+        # but the next turn may not have it in view, and this one's reply can say what it says.
         summary = untrusted.outside_summary(ctx["summary"])
+        given = bool(attached_context or images or kb_block or turn.noted) or rule_files > 0 or turn.earlier_text is not None
+        # `turn.noted` in the text: as in `background_body`, for a site a call had typed before.
         with request_policy.prompt_cache(long=True), untrusted.carried(
-                bool(attached_context or images or summary) or rule_files > 0 or turn.earlier_text is not None
-                or (side and outside_at_start is not False),
-                text="\n".join(filter(None, (attached_context, turn.rules, summary, ocr_text, turn.earlier_text)))), \
-                untrusted.off_list_in(bool(kb_block) or bool(card) or traced):
+                given or bool(summary) or (side and outside_at_start is not False),
+                text="\n".join(filter(None, (attached_context, turn.rules, summary, kb_block, turn.noted, ocr_text,
+                                             turn.earlier_text))),
+                by=untrusted.TOOK_IN if given else untrusted.FOLLOWED), \
+                untrusted.off_list_in(bool(kb_block) or bool(card) or turn.others, notes=traced):
             return await _run_answer(user_content, history)
 
     try:
@@ -1085,7 +1193,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             # A narrowed turn that isn't quick (its kind was unreadable) gets no phone note: attach_file isn't a quick tool.
             turn_notes=[*([SIDE_NOTE] if side else [quick_note(reply_language(user_message, await _ui_locale()))]
                           if quick else
-                          [PHONE_NOTE, *filter(None, [turn_context_facts.phone_steps()])]
+                          [PHONE_NOTE, turn_context_facts.PHONE_STEPS]
                           if source == "phone" and not narrow else []),
                         *([SCHEDULED_NOTE] if command_gate.fire_runs_commands(conversation_id) else
                           [UNATTENDED_NOTE] if command_gate._nobody_to_ask(confirm_command) else []),
@@ -1127,7 +1235,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             recovered = await _read_images_locally(images)
         if refused and turn.resent:
             # Pictures of earlier turns were sent again: this turn goes again with their text.
-            history, earlier = await _history_read_locally(list(turn.stored_history), list(turn.resent))
+            history, earlier = await _history_read_locally(turn.ctx["history"][:-1], list(turn.resent))
         else:
             history, earlier = None, ""
         if recovered or (refused and turn.resent and not images):
@@ -1144,16 +1252,42 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             except TaskError:
                 raise
             except Exception as retry_exc:  # noqa: BLE001 — report the retry honestly
-                emit(await llm_errors.error_frame(retry_exc))
+                emit(await llm_errors.error_frame(retry_exc) | {"answers": steering.answers()})
                 return _NO_REPLY
         else:
             # Order is the point: vision_errors is the NARROWEST reading (it only
             # fires on image-specific refusals), llm_errors covers the
             # billing/auth/rate family, and the raw text is what survives when
             # neither recognises the fault — never an invented diagnosis.
-            emit(await llm_errors.error_frame(exc, had_images=pictures))
+            emit(await llm_errors.error_frame(exc, had_images=pictures) | {"answers": steering.answers()})
             return _NO_REPLY
     return result
+
+
+async def _store_end(conversation_id: str, result: dict, text: str, *, shown: str | None = None,
+                     asks: bool = False) -> int:
+    """The message a chat turn ends with: stored here only, from what the loop returned, so no ending forgets that the
+    turn read outside content; one that only followed such a turn doesn't say so (`untrusted.FOLLOWED`). K2: the block
+    with it and the turn's tools rides after the text in `content` (the model's history); display_content keeps what the
+    user saw (`shown`, or `text`). None for an empty reply: readers fall back to `content` when display_content is empty,
+    and would show it. A turn that ends on a question (`asks`) keeps that line alone, and no run."""
+    marked, columns = result.get("external_seen") is True, {}
+    read = marked and result.get("read_outside") is not False
+    if asks:
+        block = turn_tools.MARK_ALONE if read else ""
+    else:
+        from server.services import execution_context
+        block = turn_tools.block(result.get("tool_trace"), outside=read) if text else ""
+        # from the first: a stop right after this commit leaves the row tied
+        columns["run_id"] = execution_context.current_run_id()
+        if block:   # T1: what the calls returned, which the next turns' history replays while it fits (turn_tools.results)
+            columns["tool_results"] = turn_tools.results(result.get("tool_trace"), outside=marked, read=read)
+        if text and result.get("native_turn"):      # T1b: the same turn as the model saw it (turn_replay)
+            columns["native_turn"] = result["native_turn"]
+    if block:
+        text, shown = f"{text}\n\n{block}", shown or text
+    return await memory.add_message(conversation_id, "arslan", text, **({"display_content": shown} if shown else {}),
+                                    **columns)
 
 
 async def _answer_clarify(conversation_id: str, emit: EventSink, result: dict) -> str | None:
@@ -1169,8 +1303,8 @@ async def _answer_clarify(conversation_id: str, emit: EventSink, result: dict) -
         compact = clarify["question"] + "\n" + "\n".join(
             f"- {o['label']}" for o in clarify["options"])
         shown = result.get("final")     # K8a: text that went out before the choice card: kept, in its bubble
-        msg_id = await memory.add_message(conversation_id, "arslan", f"{shown}\n\n{compact}" if shown else compact,
-                                          **({"display_content": shown} if shown else {}))
+        msg_id = await _store_end(conversation_id, result, f"{shown}\n\n{compact}" if shown else compact, shown=shown,
+                                  asks=True)
         emit({"type": "stream_end", "message_id": msg_id if shown else None,
               "usage": _usage_frame(usage_sink.detail())})
         emit(protocol.clarify_options(clarify["question"], clarify["options"]))
@@ -1178,11 +1312,24 @@ async def _answer_clarify(conversation_id: str, emit: EventSink, result: dict) -
     return None
 
 
-async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink, result: dict,
-                        attached_context: str | None) -> str:
-    """The reply, with the promise check's correction and the sources' footer when they apply, stored with the turn's
-    tool summary, and the stream closed with the turn's usage. `attached_context` is read for the footer only: it
-    never goes to the model from here, so no images go with it."""
+async def _phone_links(reply: str) -> dict[int, str]:
+    """The links to the turn's pages, for the phone alone: the Bridge puts them under the reply it streamed. None beside
+    a list in the reply's own text, as in the phone's history. They are never worth the reply: without them it goes on."""
+    from arslan.companion.source_links import has_footer
+    from server.services import execution_context, opened_pages
+    try:
+        if not reply or has_footer(reply) or not (pages := opened_pages.live()):
+            return {}
+        async with db_session.AsyncSessionLocal() as db:
+            return await opened_pages.links(db, {execution_context.current_run_id(): pages})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("the links under a reply could not be written (the reply goes without): %s", type(exc).__name__)
+        return {}
+
+
+async def _answer_reply(conversation_id: str, emit: EventSink, result: dict) -> str:
+    """The reply, with the promise check's correction when it applies, stored with the turn's tool summary, and the
+    stream closed with the turn's usage and the links the phone shows under the reply."""
     full = result.get("final") or ""
     # HX-1 A2 空头支票拦截: PROMISE_RE on a turn that called no tool (a turn that really searched may
     # honestly narrate in-progress work, HX acceptance #1). 0.1.63 K5: the spawn tier is gone (nothing set
@@ -1213,40 +1360,19 @@ async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink
                     f"{'重合成更正' if outcome['corrected'] else '模板更正'}")
     except Exception as exc:  # noqa: BLE001 — interception is never fatal
         logger.warning("promise interception failed (fail-open, answer kept): %s", exc)
-    from arslan.companion.source_links import source_link_footer
-    from server.services.task_context import precise_text_request
-    footer = ""
-    if not precise_text_request(user_message):
-        footer = source_link_footer(user_message + "\n" + (attached_context or ""), result.get("tool_trace") or [],
-                                    language=await ocr_fallback.current_ui_language())
-    if full and footer:
-        full += footer
-        emit({"type": "stream_chunk", "content": footer})
+    links = await _phone_links(full)
     # T1b: the turn's native messages replay only the reply the model wrote; a reply the host added to here (the
-    # promise correction, the source footer) goes as text, so the next turns see what the user saw.
+    # promise correction) goes as text, so the next turns see what the user saw.
     if full != (result.get("final") or ""):
         result["native_turn"] = None
-    # K2: the turn's tool summary rides after the reply in `content` (the model's history);
-    # display_content keeps the reply alone. No block for an empty reply: readers fall back to
-    # `content` when display_content is empty, and would show it.
-    tools_block = turn_tools.block(result.get("tool_trace"), outside=result.get("external_seen") is True) if full else ""
-    if tools_block:
-        # T1: and what the calls returned, which the next turns' history replays while it fits (turn_tools.results).
-        msg_id = await memory.add_message(
-            conversation_id, "arslan", f"{full}\n\n{tools_block}", display_content=full,
-            tool_results=turn_tools.results(result.get("tool_trace"), outside=result.get("external_seen") is True),
-            native_turn=result.get("native_turn"))     # T1b: the same turn as the model saw it (turn_replay)
-    else:
-        native = result.get("native_turn") if full else None
-        msg_id = await memory.add_message(conversation_id, "arslan", full,
-                                          **({"native_turn": native} if native else {}))
+    msg_id = await _store_end(conversation_id, result, full)
     # S3-M3 Task 5 seam choice: the answer turn's usage rides the stream_end the body
     # ALREADY emits (one frame shape for dispatch + answer, no extra answer_usage frame).
     # _handle_answer_body runs inside the host Run's usage_sink.collecting()
     # wrapper, so the collecting contextvars are still open here and detail()/total()
     # read exactly what the Run will persist on exit (no duplicate ledger entry).
-    emit({"type": "stream_end", "message_id": msg_id,
-          "usage": _usage_frame(usage_sink.detail())})
+    emit({"type": "stream_end", "message_id": msg_id, "usage": _usage_frame(usage_sink.detail()),
+          **{"links_text": text for text in links.values() if text}})
     return full
 
 
@@ -1330,11 +1456,12 @@ async def _skill_index(limit: int = 80) -> str:
 # too, as Claude Code keeps its core tools loaded and searches only for MCP and deferred ones. find_tools found a tool in
 # 15 of its 45 real calls; run 914 spent a find_tools hop to reach a tool it knew by name. find_tools stays for MCP and
 # rare tools (schedules, charts, the browser, Mac automation, SSH, sub-sessions).
+# move_to_trash (spec 8.9): resident, or a delete would go by `rm`, which is always at hand.
 RESIDENT = frozenset({
     "web_search", "web_extract", "read_file", "list_dir", "search_files", "write_file", "edit_file",
     "run_command", "update_plan", "ask_user_choice", "start_background_work", "background_status",
     "stop_background_work", "recall", "remember", "read_skill", "list_my_capabilities", "my_status", "whats_new",
-    "attach_file", "process"})
+    "attach_file", "process", "move_to_trash"})
 
 
 def _resident(key: str) -> bool:

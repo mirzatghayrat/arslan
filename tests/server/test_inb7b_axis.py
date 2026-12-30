@@ -1,28 +1,16 @@
-"""INB7-b (v0.1.64): Progress's one time axis (board F). A run's bar says when it ran, for how long and how it ended, amber
-while it waits for your answer; a picked run's steps sit on the axis at the time each one started, for the replay."""
+"""INB7-b (v0.1.64): a run's steps say when each one started, the run says when it ran and how it ended, and where a turn
+came from is read from its own message."""
 from __future__ import annotations
 
 from datetime import datetime
 
+from server.api.runs import run_origins
 from server.db.models import ArslanMessage, Run, RunStep
-from server.services import approvals
 
 
 def _run(conversation_id: str, status: str, **kw) -> Run:
     return Run(**{"conversation_id": conversation_id, "spawn_name": "Arslan", "user_message": "x", "status": status, "kind": "host",
                   "task_tokens": 0, **kw})
-
-
-async def test_a_running_run_waits_on_you_only_while_its_conversation_has_an_open_card(client, monkeypatch):
-    # A card with no conversation (a scheduled run's, say) marks nothing.
-    monkeypatch.setattr(approvals, "all_pending", lambda: [{"call_id": "c1", "conversation_id": "asking"}, {"call_id": "c2"}])
-    async with client.db_maker() as db:
-        db.add_all([_run("asking", "recording"), _run("asking", "recorded"), _run("quiet", "recording"),
-                    _run("asking", "failed")])
-        await db.commit()
-    rows = sorted((await client.get("/api/v1/runs?limit=10")).json(), key=lambda row: row["id"])
-    assert [(row["status"], row["waiting"]) for row in rows] == [
-        ("recording", True), ("recorded", False), ("recording", False), ("failed", False)]
 
 
 async def test_each_step_says_when_it_started_and_the_run_says_when_it_ran(client):
@@ -50,18 +38,8 @@ async def test_each_step_says_when_it_started_and_the_run_says_when_it_ran(clien
     assert (still["started_at"], still["ended_at"], still["entries"]) == ("2026-11-01T09:05:00Z", None, [])
 
 
-async def test_a_run_the_boot_sweep_interrupted_says_when_it_ended(client):
-    # run_reaper.mark_interrupted_runs sets ended_at and no total: the bar must end there, not run on to now.
-    async with client.db_maker() as db:
-        db.add_all([_run("c", "interrupted", ended_at=datetime(2026, 11, 1, 3, 30)), _run("c", "recording")])
-        await db.commit()
-    rows = sorted((await client.get("/api/v1/runs?limit=10")).json(), key=lambda row: row["id"])
-    assert [(row["status"], row["total_ms"], row["ended_at"]) for row in rows] == [
-        ("interrupted", None, "2026-11-01T03:30:00"), ("recording", None, None)]
-
-
 async def test_where_a_turn_came_from_is_still_its_own_message_when_many_turns_are_asked_about_at_once(client):
-    """The axis asks for up to 200 runs every 30 seconds, so the phone lookup reads each conversation once, not once per run
+    """Progress asks about many runs at once, so the phone lookup reads each conversation once, not once per run
     (⓪Plan's review of PR 622, 8). Same answers as before: the turn's own message, skipping one read mid-turn (K9b tags it)."""
     async with client.db_maker() as db:
         runs = [_run(conv, "recorded", user_message=f"{conv}{i}") for conv, i in (("p", 1), ("p", 2), ("p", 3), ("q", 1))]
@@ -80,7 +58,9 @@ async def test_where_a_turn_came_from_is_still_its_own_message_when_many_turns_a
             ArslanMessage(conversation_id="q", role="arslan", content="d", run_id=q1),
         ])
         await db.commit()
-    origin = {row["user_message"]: row["origin"] for row in (await client.get("/api/v1/runs?limit=10")).json()}
+    async with client.db_maker() as db:
+        found = await run_origins(db, [await db.get(Run, run_id) for run_id in (p1, p2, p3, q1)])
+    origin = dict(zip(("p1", "p2", "p3", "q1"), (found[run_id] for run_id in (p1, p2, p3, q1))))
     assert origin == {"p1": "phone", "p2": "chat", "p3": "phone", "q1": "chat"}
 
 

@@ -93,8 +93,16 @@ REGISTRY: dict[str, DecisionPoint] = {p.name: p for p in (
     # memory.same's budget and daily cap, so MEM1's total cost stays bounded as before.
     DecisionPoint("memory.contradicts",
                   "Do the candidate and the existing entry contradict each other about the user, so that both cannot "
-                  "be true at the same time?",
+                  "be true at the same time? If existing is a list, one of its entries is enough: add its place in the "
+                  "list, from 1, as \"n\".",
                   ("candidate", "existing"), "active", 0.8, after_turn=True,
+                  budget="judgment.memory_same", daily_cap=MEMORY_SAME_DAILY_CAP, redact=True),
+    # v0.1.69: about a note that a reading names, where it shares no word with what the user said (memory_merge.names_another).
+    # With their words: "tea instead" changes the note on coffee, though both could be true.
+    DecisionPoint("memory.changes",
+                  "The candidate was written down from what the user said. Do the user's words change, correct or end what "
+                  "the existing entry says, so that the candidate takes its place?",
+                  ("said", "candidate", "existing"), "active", 0.8, after_turn=True,
                   budget="judgment.memory_same", daily_cap=MEMORY_SAME_DAILY_CAP, redact=True),
     DecisionPoint("memory.conflict",
                   "Does the candidate advise the opposite of the existing entry for the same situation?",
@@ -142,6 +150,7 @@ class Verdict:
     answer: bool
     probability: float
     judgment_id: int
+    which: int = 1              # of a list of existing entries: the one the answer is about, from 1
 
     def yes(self, threshold: float) -> bool:
         return self.answer and self.probability >= threshold
@@ -179,6 +188,12 @@ def parse(content: str | None) -> tuple[bool, float] | None:
     return answer, min(1.0, max(0.0, p))
 
 
+def _which(content: str | None) -> int:
+    from server.orchestrator.json_protocol import parse_json_object
+    n = (parse_json_object(content or "") or {}).get("n")
+    return n if type(n) is int else 1
+
+
 async def _adapter():
     from server.services.llm_factory import build_adapter, build_slot_adapter
     slotted = await build_slot_adapter("router_config_id")
@@ -208,9 +223,10 @@ def of_run(run_id: int | None):
         _bound_run.reset(token)
 
 
-def _run_for(explicit) -> int | None:
-    """The run a judgment belongs to: the caller's own id (a job's), else the one `of_run` bound, else the run being
-    executed. Only ints count; none of them is the model's."""
+def run_for(explicit=None) -> int | None:
+    """The run a judgment belongs to, or another helper call's `usage_ledger` row (the progress page adds those to the
+    run's own cost): the caller's own id (a job's), else the one `of_run` bound, else the run being executed. None where
+    no run is certain. Only ints count; none of them is the model's."""
     from server.services import execution_context
     for run_id in (explicit, _bound_run.get(), execution_context.current_run_id()):
         if type(run_id) is int:
@@ -221,17 +237,19 @@ def _run_for(explicit) -> int | None:
 async def judge(point_name: str, state: dict, *, ref: str | None = None,
                 conversation_id: str | None = None, run_id: int | None = None) -> Verdict | None:
     """Ask, record, answer. None = no answer (off, cap, timeout, error): the caller falls back. A point marked
-    `redact` is recorded as digests of its fields (and `ref`), never the fields. The row names its run (`_run_for`)."""
+    `redact` is recorded as digests of its fields (and `ref`), never the fields. The row names its run (`run_for`)."""
     point = REGISTRY.get(point_name)
     if point is None or point.mode == "off":
         return None
-    run = _run_for(run_id)
+    run = run_for(run_id)
     small = minimal_state(point, state)
     kept = {key: "sha256:" + hashlib.sha256(str(value).encode()).hexdigest()[:16]
             for key, value in small.items()} if point.redact else small
     digest = state_hash(point.name, kept)
     from server.db.models import Judgment
+    from server.services import run_redact
     verdict = probability = model = error = None
+    which = 1
     started = time.monotonic()
     try:
         async with db_session.AsyncSessionLocal() as db:
@@ -248,7 +266,7 @@ async def judge(point_name: str, state: dict, *, ref: str | None = None,
             # A short structured judgment: thinking off where the endpoint allows it
             # (official DeepSeek), temperature 0, bounded output — as research review.
             with critique_request():
-                async with usage_ledger.scope(point.budget, conversation_id):
+                async with usage_ledger.scope(point.budget, conversation_id, run_id=run):
                     response = await within(
                         adapter.chat(system=build_cached_system(_SYSTEM, ""), user=user),
                         timeout=AFTER_TURN_TIMEOUT_S)
@@ -257,6 +275,7 @@ async def judge(point_name: str, state: dict, *, ref: str | None = None,
                 error = "unparsable"
             else:
                 verdict, probability = parsed
+                which = _which(response.content)
     except TimeoutError:
         error = "timeout"
     except Exception as exc:  # noqa: BLE001 — judging is never allowed to fail the caller
@@ -269,6 +288,9 @@ async def judge(point_name: str, state: dict, *, ref: str | None = None,
                            error=error, ref=(ref or None) and str(ref)[:80], conversation_id=conversation_id,
                            run_id=run)
             db.add(row)
+            await db.flush()                    # with the write lock: an erase of its run is over, or will find this row
+            if run_redact.was_erased(run):
+                row.state, row.state_hash = {}, ""
             await db.commit()
             judgment_id = row.id
     except Exception as exc:  # noqa: BLE001
@@ -282,7 +304,7 @@ async def judge(point_name: str, state: dict, *, ref: str | None = None,
             logger.info("judgments not pruned: %s", type(exc).__name__)
     if verdict is None or probability is None:
         return None
-    return Verdict(verdict, probability, judgment_id)
+    return Verdict(verdict, probability, judgment_id, which)
 
 
 # Points removed since: their old rows stay in the table until KEEP_DAYS prunes them, but Activity

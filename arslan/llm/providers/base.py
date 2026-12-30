@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from typing import Any
 
+from arslan.llm import trajectory
 from arslan.models import LLMResponse
 
 
@@ -37,6 +38,10 @@ class BaseLLMProvider(ABC):
         key = hashlib.sha256((self.api_key or "").encode()).hexdigest()
         raw = f"{(self.base_url or '').rstrip('/')}\n{self.model}\n{key}"
         return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+    def least_effort(self) -> str | None:
+        """The least this model can be asked to think, for a turn that is spoken on a call; None: it is asked nothing."""
+        return None
 
     def named_tool(self, tools: list[dict[str, Any]] | None, error_text: str) -> str | None:
         """0.1.62 F3: the name of the tool a refusal of this provider's request points at, read
@@ -87,7 +92,7 @@ class BaseLLMProvider(ABC):
         its image on the streaming path only."""
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
         if history:
-            messages.extend(history)
+            messages.extend(trajectory.public(m) for m in history)
         messages.append({"role": "user", "content": user})
         return messages
 

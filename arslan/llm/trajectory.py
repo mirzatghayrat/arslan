@@ -43,6 +43,8 @@ LEGACY_COMPLETED = "Native tool invocation completed: "
 # 0.1.63 K3: marks this turn's request among the messages, so a provider can tell the history before
 # it (Claude puts a cache breakpoint on the history's last block).
 TURN_REQUEST = "_turn_request"
+# How many pictures of a message went as the text this Mac read off them instead (for the turn's receipt).
+PICTURES_READ = "_pictures_read"
 
 
 class TrajectoryError(ValueError):
@@ -140,6 +142,10 @@ def image_count(messages: list[dict]) -> int:
     return sum(len(m.get("_images") or ()) + _content_images(m) for m in messages)
 
 
+def pictures_read(messages: list[dict]) -> int:
+    return sum(m.get(PICTURES_READ) or 0 for m in messages)
+
+
 def _without_image_data(message: dict) -> dict:
     """For measuring (`to_legacy(images=False)`): each picture in the content as a short stub, never its base64, which
     would count a pasted screenshot as a megabyte of text and push the rest of the history out."""
@@ -210,7 +216,7 @@ def shrink_group(group: list[dict], max_chars: int, size_of) -> list[dict]:
     out = list(group)
     for index in range(1, len(out)):
         out[index] = {key: value for key, value in out[index].items()
-                      if key not in ("_legacy_raw", "_legacy_suffix", "_images", "_image_label")}
+                      if key not in ("_legacy_raw", "_legacy_suffix", "_images", "_image_label", PICTURES_READ)}
         out[index]["content"] = OMITTED_RESULT
         if size_of(out) <= max_chars:
             break

@@ -15,7 +15,7 @@ import "../i18n";
 type Props = React.ComponentProps<typeof AdvancedSection>;
 function props(over: Partial<Props> = {}): Props {
   return {
-    telemetry: false, onTelemetryChange: vi.fn(),
+    
     orchestratorShellEnabled: false, onOrchestratorShellChange: vi.fn(),
     defaultPermissionMode: "ask", onDefaultPermissionModeChange: vi.fn(),
     workspaceDir: "", onWorkspaceDirChange: vi.fn(),
@@ -39,7 +39,7 @@ describe("default-read setting", () => {
 
   test("its description names the three folders it covers", () => {
     render(<AdvancedSection {...props()} />);
-    const desc = screen.getByText(/Desktop/);
+    const desc = screen.getByText(/Desktop.*Documents/, { selector: "p, span, div" });
     expect(desc).toHaveTextContent(/Documents/);
     expect(desc).toHaveTextContent(/Downloads/);
   });

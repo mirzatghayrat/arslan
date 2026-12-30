@@ -54,12 +54,12 @@ def test_available_starts_the_real_commands_profile(monkeypatch, tmp_path):
     def run(argv, **kw):
         calls.append(argv)
         started.append(Path(argv[2]).read_text())
-        return SimpleNamespace(returncode=0)
+        return SimpleNamespace(wait=lambda timeout: 0, kill=lambda: None)
 
-    monkeypatch.setattr(command_sandbox.subprocess, "run", run)
+    monkeypatch.setattr(command_sandbox.subprocess, "Popen", run)
     command_sandbox._reset_for_tests()
     try:
-        assert command_sandbox.available() is True
+        assert command_sandbox._starts() is True
     finally:
         command_sandbox._reset_for_tests()
     assert len(calls) == 1 and calls[0][:2] == [str(exe), "-f"] and calls[0][3:] == ["/usr/bin/true"]
@@ -140,6 +140,11 @@ def _base_for(home, network, **kw):
         closed=command_sandbox.app_data(), network=network, terminals=False, own_cache=_own_cache(home / "ws"), **kw)
 
 
+#: v0.1.69: the tools that don't say their service is closed don't start (`command_sandbox.SILENT_TOOLS`).
+SILENT_TOOLS_CLOSED = ('(deny process-exec (literal "/usr/bin/mdfind") (literal "/usr/bin/mdls") '
+                       '(literal "/usr/bin/mdimport") (literal "/usr/bin/lsappinfo") (literal "/usr/bin/say"))')
+
+
 def _shared_caches_read_only(ws: Path | None = None) -> str:
     """SBX-5 §1c: the rule 3a's preset always adds after the base, then HR-1's run-later denies, the launchd gap's, and
     the Trash closed last (#1162)."""
@@ -149,7 +154,27 @@ def _shared_caches_read_only(ws: Path | None = None) -> str:
     return ("(deny file-write* " + " ".join(f'(subpath "{p}")' for p in command_sandbox.shared_caches()) + ")\n"
             + RUN_LATER_TEXT + home_text() + startup_text()
             + '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))\n' + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
-            + trash_closed(_own_cache(ws) if ws is not None else None))
+            + SILENT_TOOLS_CLOSED + "\n"
+            + (sign_ins_closed(ws) if ws is not None else "") + temporary_items_closed() + trash_closed(_own_cache(ws) if ws is not None else None))
+
+
+def sign_ins_closed(ws: Path) -> str:
+    """v0.1.69: the files that hold nothing but a sign-in, by name at any depth of the work folder: not read, moved or
+    given another name; after every allow (`folder_signins.CLOSED_NAMES`)."""
+    names = ("[.][Pp][Yy][Pp][Ii][Rr][Cc]", "[.][Nn][Ee][Tt][Rr][Cc]", "[.][Gg][Ii][Tt]-[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll][Ss]")
+    return "(deny file-read-data file-link file-write-unlink " + " ".join(
+        f'(require-all (regex #"^.*/{name}$") (subpath "{os.path.realpath(ws)}"))' for name in names) + ")\n"
+
+
+def temporary_items_closed() -> str:
+    """v0.1.68: the per-user temp folder's `TemporaryItems` out of sight, after every allow (`_temporary_items`); no rule
+    on Linux, where macOS's `confstr` name (65537) is unknown."""
+    try:
+        folder = os.confstr(65537)
+    except (OSError, ValueError):
+        folder = None
+    return (f'(deny file-read* file-read-metadata (literal "{os.path.realpath(folder)}/TemporaryItems"))\n'
+            if folder else "")
 
 
 def trash_closed(own_cache: Path | None = None) -> str:
@@ -204,9 +229,12 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text, startup_text
     later = (RUN_LATER_TEXT + (home_text() + startup_text()).replace(os.path.realpath(home), "<H>")).splitlines()
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
-    assert text.endswith(trash_closed(_own_cache(desk / "ws")))     # #1162: the Trash, last; then what is checked below
-    shown = shown[:-len(trash_closed(_own_cache(desk / "ws")).splitlines())]       # #1188, #1190: the temp roots before it
-    tail = shown[len(shown) - 7 - len(later):]
+    # #1162: the Trash, last; #1188, #1190: the temp roots before it; v0.1.68: `TemporaryItems` before them
+    # v0.1.69: the files that hold nothing but a sign-in before those, so after the reopen
+    last = sign_ins_closed(desk / "ws") + temporary_items_closed() + trash_closed(_own_cache(desk / "ws"))
+    assert text.endswith(last)                              # then what is checked below
+    shown = shown[:-len(last.splitlines())]
+    tail = shown[len(shown) - 8 - len(later):]
     assert tail[0] == '(allow file-read* file-write* file-map-executable (subpath "<H>/Desktop/ws"))'
     assert tail[1] == '(allow file-read* file-map-executable (subpath "<H>/Desktop/proj"))'
     assert tail[2].startswith("(deny file-read* file-write* file-map-executable ") and '"<H>/.ssh"' in tail[2]
@@ -215,8 +243,35 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     assert tail[4:4 + len(later)] == later                                 # HR-1: after the reopen, before the copies
     assert tail[4 + len(later)] == '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))'          # v0.1.67: swiftc and xcrun
     assert tail[5 + len(later)] == '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))'     # v0.1.66: the launchd gap
+    assert tail[6 + len(later)] == SILENT_TOOLS_CLOSED
     assert tail[-1] == '(allow file-read* (literal "<H>/Library/Application Support/Arslan/out.txt"))'
-    assert shown[len(shown) - 8 - len(later)].startswith("(deny network-outbound ")   # the base's protected sockets
+    assert shown[len(shown) - 9 - len(later)].startswith("(deny network-outbound ")   # the base's protected sockets
+
+
+def test_temporary_items_deny_stays_after_the_open_once_and_allowed_allows(home, monkeypatch):
+    """v0.1.68: the `TemporaryItems` deny is after every allow (last match wins), so neither an `open_once`
+    reopen nor an allowed root can leave it open. Each opening adds a read allow; the deny still follows it.
+    (The two mutations that moved or dropped the rule under these kwargs had no test before.)"""
+    items = temporary_items_closed().strip()
+    if not items:
+        pytest.skip("no per-user temp folder name on this platform")
+    work = home / "ws"
+    messages = home / "Library/Messages"
+    messages.mkdir(parents=True)
+    proj = home / "proj"
+    proj.mkdir()
+    stand_in = home / "stand-in-system"
+    stand_in.mkdir()
+    monkeypatch.setattr(command_sandbox, "SYSTEM_FOLDERS", (stand_in,))     # keep proj out of the system list (S4b-0)
+    cases = {"open_once": dict(open_once=messages, mark=str(messages)),
+             "allowed": dict(allowed=[proj], mark=str(command_sandbox._real(proj)))}
+    for name, case in cases.items():
+        mark = case.pop("mark")
+        lines = command_sandbox.commands_profile(work, offline=True, **case).splitlines()
+        assert lines.count(items) == 1, name
+        opening = [i for i, line in enumerate(lines) if line.startswith("(allow") and mark in line]
+        assert opening, name                                   # the kwarg really added an allow for that folder
+        assert lines.index(items) > max(opening), name         # and the TemporaryItems deny comes after it
 
 
 # ── checks moved from the pre-SBX-3 text (v0.1.64, when `command_sandbox.profile` went) ──

@@ -19,9 +19,10 @@ It reads:
   - bash or sh -c or -lc with its script written out, read again as a command;
   - Python -m MODULE, and find without -exec and its relatives. Every word that decides this is written out.
 
-Everything else is not understood: other quoting forms, backquotes, arithmetic, brace expansion, ${…} with operators,
-process substitution, function definitions, [[ … ]], other builtins, a program named by an expansion or a pattern,
-any / in a program word, a shell or interpreter running a file, any wrapper option, xargs, awk and other launchers.
+Everything else is not understood: other quoting forms, backquotes, arithmetic, brace expansion (bash 3.2 does it in the
+quotes in a "$( … )" too: `_braces_expand`), ${…} with operators, process substitution, function definitions, [[ … ]],
+other builtins, a program named by an expansion or a pattern, any / in a program word (`commands_by_name` reads one plain
+form of it), a shell or interpreter running a file, any wrapper option, xargs, awk and other launchers.
 
 `commands` lists, when understood, every simple command in the text, on every branch whether or not a condition skips
 it, and each wrapper's command after the wrapper. It goes by name, and in any case, because the default macOS disk
@@ -67,6 +68,11 @@ _BRACED_PARAMETER = re.compile(r"\{(?:" + _PARAMETER_TEXT + r")\}")
 _BODY_RUNS = re.compile(r"`|\$[(\[]|\$\{(?!(?:" + _PARAMETER_TEXT + r")\})|\\$")
 # No `=` and no leading `-`, so a wrapper's option or `sudo A=1` is not a program. A tilde is only `~/`: `~-` is $OLDPWD.
 _PROGRAM = re.compile(r"\[|~/[A-Za-z0-9_.+/~@:,-]*|[A-Za-z0-9_./@:][A-Za-z0-9_.+/~@:,-]*")
+# `commands_by_name`: where the system and Homebrew keep programs, as they are written, in this case.
+_PROGRAM_FOLDERS = frozenset({"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin"})
+# What bash 3.2 expands between two braces with no comma: two whole numbers or two letters.
+_SEQUENCE = re.compile(r"\{(?:\s*[-+]?[0-9]+\s*\.\.\s*[-+]?[0-9]+\s*|[^\W\d_]\.\.[^\W\d_])\}")
+_BLANKS = (" ", "\t", "\n", "")
 _DURATION = re.compile(r"[0-9.]+[smhd]?")
 
 _THEN = frozenset({"then"})
@@ -127,6 +133,7 @@ class Reading:
     commands: tuple[tuple[str, ...], ...] = ()
     folders: tuple[tuple[str, ...], ...] = ()                   # one per command; "" is the work folder
     writes: tuple[tuple[str, tuple[str, ...]], ...] = ()        # (file, its folders) for each redirection that writes
+    fixed: tuple[bool, ...] = ()        # one per command: the shell passes each of its words on as `commands` has it
 
     # Ordered effect observations; None is a write or an assignment of unknown effect.
     effects: tuple[tuple[str, ...] | None, ...] = ()
@@ -136,10 +143,13 @@ class Reading:
 
 class _Out:
     __slots__ = ("commands", "folders", "writes", "fold_partial", "fold_guard", "effects", "effect_scopes", "backgrounds",
-                 "track_folders", "folders_known", "owners", "carriers", "named_unreadable")
+                 "track_folders", "folders_known", "owners", "carriers", "named_unreadable", "fixed", "programs", "by_name",
+                 "braces_expand")
 
-    def __init__(self, fold_partial: bool = True, fold_guard=None, *, track_folders=False):
+    def __init__(self, fold_partial: bool = True, fold_guard=None, *, track_folders=False, programs=False, by_name=False):
+        self.by_name = by_name                                          # `commands_by_name`
         self.track_folders = track_folders
+        self.programs: list[int] | None = [] if programs else None      # `programs`: the indexes in `commands`
         self.folders_known = True
         self.fold_partial = fold_partial
         self.fold_guard = fold_guard
@@ -147,6 +157,8 @@ class _Out:
         self.effect_scopes = []
         self.backgrounds = []
         self.commands: list[tuple[str, ...]] = []
+        self.fixed: list[bool] = []
+        self.braces_expand = False           # `_braces_expand`, of a word that isn't a setting before a command
         self.named_unreadable = ""
         self.folders: list[tuple[str, ...]] = []
         self.writes: list[tuple[str, tuple[str, ...]]] = []
@@ -159,14 +171,16 @@ class PrefixReading:
     """Commands parsed before a refusal, for additive policy checks only.
 
     This is never evidence that the whole input is understood. In particular,
-    nothing after the first grammar refusal is scanned or treated as a command.
+    nothing after the first grammar refusal is scanned or treated as a command
+    (`_braces_expand` refuses the text at its end, so there every command is kept).
     An unreadable operation can still retain later argv for the forbid floor;
     named_unreadable records why named ask rules cannot describe the whole input.
 
     For the card's steps (card_purpose, LOOP1 d2b), read only when not `refused`: `writes` is each file a redirection
     writes, with the index in `commands` of the simple command it is on (-1: on a compound command, or with no
     command), and `carriers` the indexes of entries that only start the entries after them (a wrapper read through to
-    its command, or bash -c with its script). Neither changes what is read or refused.
+    its command, or bash -c with its script). Neither changes what is read or refused. A text refused for
+    `_braces_expand` keeps its `carriers` too, for `terminal_policy.run_later_targets`.
     """
     commands: tuple[tuple[str, ...], ...] = ()
     refused: bool = False
@@ -185,14 +199,16 @@ class _NotUnderstood(Exception):
 
 
 class _Word:
-    __slots__ = ("chars", "assigns", "expanded", "globbed", "quoted")
+    __slots__ = ("chars", "assigns", "expanded", "globbed", "tilde", "quoted", "braces_expand")
 
     def __init__(self):
         self.chars: list[str] = []
         self.assigns: str | None = None  # NAME of a word that starts NAME=, unquoted
         self.expanded = False            # holds $NAME, ${NAME}, a special parameter or $( … )
         self.globbed = False             # holds an unquoted * ? or [
+        self.tilde = False               # holds an unquoted ~
         self.quoted = False              # any part was quoted or escaped
+        self.braces_expand = False       # bash 3.2 expands braces in a "$( … )" of it
 
     @property
     def text(self) -> str:
@@ -211,8 +227,9 @@ class _Word:
 
 class _Reader:
     def __init__(self, text: str, depth: int, out: _Out, in_substitution: bool = False,
-                 here: frozenset[str] = frozenset({""})):
+                 here: frozenset[str] = frozenset({""}), closed: dict[int, int] | None = None):
         self.s = text
+        self.closed = {} if closed is None else closed      # where each $( … ) read so far starts and ends
         self.i = 0
         self.depth = depth
         self._check_depth()
@@ -222,6 +239,7 @@ class _Reader:
         self.here = here                     # the folders the next command may run in
         self.failed: frozenset[str] = frozenset()   # where it is instead if a change of folder since failed
         self.loops = 0
+        self.moves = 0                       # changes of folder in this shell, not in a subshell of it
         self.heredocs: list[tuple[str, bool, bool]] = []    # (delimiter, quoted, strip tabs) waiting for a newline
         self.peeked = None
 
@@ -258,9 +276,12 @@ class _Reader:
             self.peeked = self._token()
         return self.peeked
 
-    def take(self):
+    def take(self, setting: bool = False):
+        """`setting`: it is one before a command, the one place where bash leaves a word's braces alone for sure."""
         token = self.peek()
         self.peeked = None
+        if token[0] == "word" and token[1].braces_expand and not setting:
+            self.out.braces_expand = True
         return token
 
     def _skip_newlines(self) -> None:
@@ -349,11 +370,56 @@ class _Reader:
                     self._no_hash_here()             # `\ #` reads as a comment to bash 3.2's scan
                 elif c in "*?[":
                     w.globbed = True
+                elif c == "~":
+                    if (self.i == start or s[self.i - 1] in "=:") and s[self.i + 1:self.i + 2] in tuple("+-0123456789"):
+                        raise _NotUnderstood("it uses ~+, ~- or ~ and a number, the shell's own folders")
+                    w.tilde = True
                 w.chars.append(c)
                 self.i += 1
         if w.chars == ["["]:
             w.globbed = False                        # the test builtin's name
+        w.braces_expand = w.braces_expand and self._braces_expand(start)
         return w
+
+    def _braces_expand(self, start: int) -> bool:
+        """Whether bash 3.2 expands braces in the word from `start`, which has a "$( … )". It does that before it looks at
+        what a quoted $( … ) holds: a quote in there ends the outer one to it, so in `"$(echo "{a,b}")"` the braces stand
+        in no quotes and the whole word runs twice. As bash's own scan of the word's text (braces.c)."""
+        s, i, end, quote = self.s, start, self.i, ""
+        first = s.find("{", start, end)
+        if first < 0:
+            return False
+        comma = s.find(",", first, end)
+        # For each level of braces still open, innermost last: -1 no brace there that counts, 0 one, 1 one and a comma or two
+        # dots after it. Two dots do when any comma stands before the closing brace, also one in quotes or in a $( … ).
+        opened = [-1]
+        while i < end:
+            c = s[i]
+            if quote != "'" and (c == "\\" or s.startswith("${", i)):
+                i += 2
+                continue
+            if quote:
+                quote = "" if c == quote else quote
+            elif c in "\"'`":
+                quote = c
+            elif s.startswith("$(", i):
+                if i not in self.closed:             # text to the shell that runs it, but not to this scan: unsure
+                    return True
+                i = self.closed[i]
+                continue
+            elif c == "{":
+                if _SEQUENCE.match(s, i, end):
+                    return True
+                opened.append(-1 if s[i - 1] in _BLANKS and s[i + 1:i + 2] in (*_BLANKS, "}") else 0)
+            elif (c == "," or s.startswith("..", i)) and opened[-1] >= 0:
+                opened[-1] = 1
+            elif c == "}":
+                if opened[-1] == 1 and 0 <= comma < i:
+                    return True
+                if len(opened) > 1:                  # the brace itself still waits for its comma
+                    opened[-2:] = [max(opened[-2:])]
+            i += 1
+        return False
 
     def _double_quoted(self, w: _Word) -> None:
         s, n = self.s, len(self.s)
@@ -377,6 +443,7 @@ class _Reader:
                     w.chars.append("\\")
                     self.i += 1
             elif c == "$":
+                w.braces_expand = w.braces_expand or s.startswith("$(", self.i)      # `_word` looks closer
                 self._dollar(w)
             elif c == "`":
                 raise _NotUnderstood("it uses backquotes")
@@ -389,14 +456,18 @@ class _Reader:
         nxt = s[i + 1:i + 2]
         if nxt in ("'", '"'):
             raise _NotUnderstood("it uses $'…' or $\"…\" quoting")
+        if not nxt.isascii():
+            raise _NotUnderstood("it has a $ before a character that isn't ASCII")
+        if nxt == "$" and s[i + 2:i + 3] in ("{", "(", "[", "'"):
+            raise _NotUnderstood("it has $$ before a bracket or a quote")
         if nxt == "[" or s.startswith("((", i + 1):
             raise _NotUnderstood("it uses shell arithmetic")
         if nxt == "(":
-            inner = _Reader(s, self.depth + 1, self.out, in_substitution=True, here=self.here)
+            inner = _Reader(s, self.depth + 1, self.out, in_substitution=True, here=self.here, closed=self.closed)
             inner.i = i + 2
             inner.list_until(closing=True, may_be_empty=True)
             inner.take()
-            end = inner.i
+            end = self.closed[i] = inner.i
         elif nxt == "{":
             m = _BRACED_PARAMETER.match(s, i + 1)
             if not m:
@@ -457,13 +528,13 @@ class _Reader:
             if not separated:
                 raise _NotUnderstood("its syntax is not one Arslan reads")
             effect_start = self.peek_effect_start
-            before = (self.here, self.failed)
+            before = (self.here, self.failed, self.moves)
             self._and_or()
             empty = separated = False
             if self.peek() in (("op", ";"), ("op", "&")):
                 if self.take() == ("op", "&"):
                     self.out.backgrounds.append((effect_start, len(self.out.effects)))
-                    self.here, self.failed = before      # a backgrounded list runs in a subshell
+                    self.here, self.failed, self.moves = before      # a backgrounded list runs in a subshell
                 separated = True
 
     def _settle(self) -> None:
@@ -486,17 +557,17 @@ class _Reader:
         negated = self._at("!")
         if negated:
             self.take()
-        before = (self.here, self.failed)
+        before = (self.here, self.failed, self.moves)
         self._command()
         segments = [(start, len(self.out.effects))]
         while self.peek() == ("op", "|"):
-            self.here, self.failed = before      # each segment runs in a subshell of its own
+            self.here, self.failed, self.moves = before      # each segment runs in a subshell of its own
             self.take()
             self._skip_newlines()
             start = self.peek_effect_start
             self._command()
             segments.append((start, len(self.out.effects)))
-            self.here, self.failed = before
+            self.here, self.failed, self.moves = before
         for start, end in segments:
             if end < segments[-1][1]:
                 self.out.effect_scopes.append((start, end, end, segments[-1][1]))
@@ -535,10 +606,10 @@ class _Reader:
         self.take()
         if self.s.startswith("(", self.i):
             raise _NotUnderstood("it uses shell arithmetic")
-        before = (self.here, self.failed)
+        before = (self.here, self.failed, self.moves)
         self.list_until(closing=True)
         self.take()
-        self.here, self.failed = before
+        self.here, self.failed, self.moves = before
 
     def _group(self) -> None:
         self.take()
@@ -580,19 +651,24 @@ class _Reader:
         if not self._at("do"):
             raise _NotUnderstood("its for loop is not one Arslan reads")
         self.take()
-        self.loops += 1
-        self.list_until(_DONE)
-        self.loops -= 1
-        self.take()
+        self._rounds(_DONE)
 
     def _loop(self) -> None:
         self.take()
-        self.loops += 1                          # a change of folder in a loop moves again each time round
-        self.list_until(_DO)
-        self.take()
-        self.list_until(_DONE)
+        self._rounds(_DO, _DONE)
+
+    def _rounds(self, *parts: frozenset[str]) -> None:
+        """What a loop runs, round after round. A change of folder in it moves again each time round, and from the second
+        round on what stands before it runs there too: everything in the loop may be anywhere."""
+        entries, writes, moves = len(self.out.folders), len(self.out.writes), self.moves
+        self.loops += 1
+        for stops in parts:
+            self.list_until(stops)
+            self.take()
         self.loops -= 1
-        self.take()
+        if self.moves != moves:
+            self.out.folders[entries:] = [()] * (len(self.out.folders) - entries)
+            self.out.writes[writes:] = [(target, ()) for target, _ in self.out.writes[writes:]]
 
     def _case(self) -> None:
         if self.in_substitution:
@@ -645,9 +721,11 @@ class _Reader:
                 raise _NotUnderstood("its redirection goes to an expansion or a pattern")
             if "/dev/tcp/" in word.text or "/dev/udp/" in word.text:
                 raise _NotUnderstood("its redirection opens a network socket")
-            if op in ("<&", ">&") and word.text.startswith("-") and word.text != "-":
+            if op in ("<&", ">&") and word.text.startswith("-") and (word.text != "-" or word.quoted):
                 raise _NotUnderstood("its redirection has text after the -, which bash reads as a program")
-            if op != "<" and not (op in ("<&", ">&") and (word.text.isdigit() or word.text == "-")):
+            if op == ">&" and word.quoted and not re.fullmatch(r"\d+|[A-Za-z_./][\w./ +,:@%=-]*", word.text, re.A):
+                raise _NotUnderstood("its redirection to a quoted name after >& is expanded twice by bash")
+            if op != "<" and not (op in ("<&", ">&") and re.fullmatch("-|[0-9]+", word.text)):
                 self.out.writes.append((word.text, tuple(sorted(self.here)) if self.out.folders_known else ()))
                 self.out.owners.append(-1)           # a simple command's own: `_simple` says which
                 self.out.effects.append(None)
@@ -664,9 +742,11 @@ class _Reader:
                 continue
             if token[0] != "word":
                 break
-            word = self.take()[1]
-            if not words and word.assigns is not None:
+            setting = not words and token[1].assigns is not None
+            word = self.take(setting)[1]
+            if setting:
                 _check_assigned(word.assigns)
+                self._no_setting()
                 self.out.effects.append(None)
             else:
                 words.append(word)
@@ -683,20 +763,29 @@ class _Reader:
         """A simple command: the program it starts, read through the wrappers to the one that runs."""
         layers = 0
         while True:
+            if self.out.by_name:
+                _by_its_name(words[0])
             name = words[0].literal
             if name is None:
                 raise _NotUnderstood("the program it runs comes from a variable, a substitution or a pattern")
-            if "/" in name:
+            if "/" in name and self.out.programs is None:
                 raise _NotUnderstood("its program word contains a path")
             if not _PROGRAM.fullmatch(name):
                 raise _NotUnderstood("its program name, or a wrapper's option, is not one Arslan reads")
             if len(self.commands) >= MAX_COMMANDS:
                 raise _NotUnderstood("it has more commands than Arslan reads before running", capped=True)
             self.commands.append(tuple(w.text for w in words))
+            self.out.fixed.append(all(w.literal is not None and not w.tilde for w in words))
             self.out.effects.append(tuple(w.text for w in words))
             self.out.folders.append(tuple(sorted(self.here)) if self.out.folders_known else ())
             base = name.lower()
             args = words[1:]
+            if base in ("export", "read") and args or base == "env" and args and "=" in args[0].text:
+                self._no_setting()
+            if self.out.programs is not None and ("/" in name or base in ("npx", "bunx")):
+                self._named(base.rsplit("/", 1)[-1], args)
+                return
+            self.moves += base in _FOLDER_CHANGES          # counted when the folder is already unknown too: see _rounds
             if self.out.track_folders and self.out.folders_known and base in _FOLDER_CHANGES:
                 self._change_folder(base, args, layers)
             if base in _OTHER_BUILTINS:
@@ -710,7 +799,7 @@ class _Reader:
                 raise _NotUnderstood(f"`{base}` takes a program of its own, which Arslan does not read")
             wrapped = _after_wrapper(base, args)
             if wrapped is None:
-                self._program(base, args)
+                (self._program if self.out.programs is None else self._named)(base, args)
                 return
             if not wrapped:
                 return
@@ -744,6 +833,24 @@ class _Reader:
             self.out.folders_known = False
             return
         self.failed, self.here = self.failed | self.here, moved
+
+    def _no_setting(self) -> None:
+        """For `programs`: any variable may name a program that one of them starts (`CC=./x make`), so none is set."""
+        if self.out.programs is not None:
+            raise _NotUnderstood("it sets a variable, which may change what a program runs")
+
+    def _named(self, base: str, args: list[_Word]) -> None:
+        """For `programs`: a program that isn't read through to another one. A wrapper by its path may be any program;
+        inline code, and code a shell or interpreter reads from its input, has no name."""
+        if base in _LAUNCHERS or base in _PLAIN_WRAPPERS or base in ("env", "timeout", "gtimeout"):
+            raise _NotUnderstood(f"`{base}` takes a program of its own, which Arslan does not read")
+        module = base.startswith(_PYTHONS) and args and args[0].text == "-m"
+        if _INTERPRETER.fullmatch(base):
+            if not _names_something(args[1:] if module else args) or args[0].text == "eval":
+                raise _NotUnderstood(f"it runs a {base} script that is not a file")
+        else:
+            self._program(base, args)
+        self.out.programs.append(len(self.commands) - 1)
 
     def _program(self, base: str, args: list[_Word]) -> None:
         # Prefix mode keeps later argv visible to the independent forbid floor.
@@ -881,6 +988,14 @@ def _check_builtin(base: str, args: list[_Word]) -> None:
                 k += 1
 
 
+def _by_its_name(program: _Word) -> None:
+    """For `commands_by_name`: a program written out plainly by its path in one of _PROGRAM_FOLDERS, as its name alone.
+    Never one of SAFE_BUILTINS: `/usr/bin/cd` is a program of its own, which moves nothing."""
+    folder, _, name = program.text.rpartition("/")
+    if not program.quoted and folder in _PROGRAM_FOLDERS and name.lower() not in SAFE_BUILTINS:
+        program.chars = list(name)
+
+
 def _after_wrapper(base: str, args: list[_Word]) -> list[_Word] | None:
     """The words of the command a wrapper starts, [] when it starts none, or None when `base` is not a wrapper."""
     if base in _PLAIN_WRAPPERS:
@@ -908,7 +1023,7 @@ def _unseen(c: str) -> bool:
     return c not in " \t\n" and unicodedata.category(c)[0] in "CZ"
 
 
-def _read_commands(text: str, out: _Out) -> PrefixReading:
+def _read_commands(text: str, out: _Out, past_braces: bool = False) -> PrefixReading:
     """Read once into shared observations, retaining commands on refusal only for additive rules."""
     if not isinstance(text, str):
         return PrefixReading(refused=True, why="it is not text")
@@ -925,6 +1040,9 @@ def _read_commands(text: str, out: _Out) -> PrefixReading:
         return PrefixReading(commands=tuple(out.commands), refused=True,
                              why="it nests commands deeper than Arslan reads", capped=True,
                              named_unreadable=out.named_unreadable)
+    if out.braces_expand and not past_braces:    # only now, so the rules still see every command of the text
+        return PrefixReading(commands=tuple(out.commands), refused=True, why="it uses brace expansion",
+                             carriers=frozenset(out.carriers), named_unreadable=out.named_unreadable)
     return PrefixReading(commands=tuple(out.commands), writes=tuple(zip((f for f, _ in out.writes), out.owners)),
                          carriers=frozenset(out.carriers), named_unreadable=out.named_unreadable)
 
@@ -939,9 +1057,36 @@ def read_prefix(text: str) -> PrefixReading:
     return _read_prefix(text)
 
 
+def programs(text: str) -> tuple[Reading, tuple[int, ...]]:
+    """v0.1.69: the text read by the same rules, for the names of the programs it starts, and their indexes in
+    `commands`. Not among them: SAFE_BUILTINS, and a wrapper read through to what it starts. Read here only, since
+    what they run is not in the text: a program by its path, an interpreter's script file, and npx or bunx, as
+    programs of their own. No verdict on what they do: only the git settings permission asks this (`git_config_lift`)."""
+    out = _Out(track_folders=True, programs=True)
+    prefix = _read_commands(text, out)
+    if prefix.refused:
+        return Reading(understood=False, why=prefix.why, capped=prefix.capped), ()
+    return Reading(understood=True, commands=tuple(out.commands), folders=tuple(out.folders), writes=tuple(out.writes),
+                   fixed=tuple(out.fixed)), tuple(out.programs)
+
+
+def commands_by_name(text: str) -> tuple[tuple[str, ...], ...]:
+    """v0.1.69: `commands` as `read` gives them, with a program in one of _PROGRAM_FOLDERS by its name too
+    (`/usr/bin/curl` as `curl`); () where the text isn't understood. For the question about a site before the run alone
+    (`net_policy._connects_to`), where one name too many costs a question. Never for a verdict, a rule, a permission or
+    what a click opens: to those a line with a path stays unread, since the path says which file runs and its name only
+    what that file is called."""
+    out = _Out(track_folders=True, by_name=True)
+    return () if _read_commands(text, out).refused else tuple(out.commands)
+
+
 def read(text: str, *, fold_partial: bool = True,
-         fold_guard: Callable[[str, int], bool] | None = None) -> Reading:
+         fold_guard: Callable[[str, int], bool] | None = None, past_braces: bool = False) -> Reading:
     """Read commands and folders; a refusal never exposes partial observations.
+
+    past_braces: a text refused only for `_braces_expand` is read as if its braces stood as written. For what may only
+    add a rule or a name to the refusal (`terminal_policy._after_moves`, `run_later_targets`), never for what allows or
+    opens something: the words those braces make aren't known.
 
     With fold_partial=False, retain work-relative partial cancellations as written.
     Policy can supply fold_guard(prefix, effect_position) on a second reading to select
@@ -949,10 +1094,10 @@ def read(text: str, *, fold_partial: bool = True,
     optional policy callback; the default reader remains filesystem-free.
     """
     out = _Out(fold_partial, fold_guard, track_folders=True)
-    prefix = _read_commands(text, out)
+    prefix = _read_commands(text, out, past_braces)
     if prefix.refused:
         return Reading(understood=False, why=prefix.why, capped=prefix.capped)
     # A background part can still be running when any later part of this text starts.
     out.effect_scopes.extend((start, end, end, len(out.effects)) for start, end in out.backgrounds)
     return Reading(understood=True, commands=tuple(out.commands), folders=tuple(out.folders), writes=tuple(out.writes),
-                   effects=tuple(out.effects), effect_scopes=tuple(out.effect_scopes))
+                   fixed=tuple(out.fixed), effects=tuple(out.effects), effect_scopes=tuple(out.effect_scopes))

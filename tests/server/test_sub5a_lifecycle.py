@@ -173,9 +173,9 @@ def _by_goal() -> dict:
 
 async def test_a_restart_interrupts_a_running_and_a_queued_sub_session_and_tells_the_commander_once(
         runs, restart, monkeypatch):  # noqa: F811
-    """Row 1. The outline runs; the cover is queued behind it and has no task row yet. After the restart the outline's
-    task is closed as interrupted (and its own conversation says so), both record `interrupted`, and the commander
-    gets one line for both. Nothing runs again."""
+    """Row 1. The outline runs; the cover is queued behind it. After the restart the task of each is closed as interrupted
+    and its own conversation says so, the cover's that it had not begun; both record `interrupted`, and the commander gets
+    one line for both. Nothing runs again."""
     monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 1)
     _sink(ROOT)
     model = _Model({OUTLINE: _steps(final="outline ready"), COVER: _steps(final="cover ready")},
@@ -186,11 +186,13 @@ async def test_a_restart_interrupts_a_running_and_a_queued_sub_session_and_tells
     await _wait(lambda: model.requests[OUTLINE])
     outline, cover = _by_goal()[OUTLINE].conversation_id, _by_goal()[COVER].conversation_id
     assert _by_goal()[COVER].phase == "queued"
+    await _wait(lambda: not background_jobs._line.locked())
     db = await restart()
     assert await _states(db, [outline, cover]) == {outline: "interrupted", cover: "interrupted"}
-    assert (await _tasks(db)) == {outline: ("cancelled", "process_interrupted")}
+    assert (await _tasks(db)) == dict.fromkeys((outline, cover), ("cancelled", "process_interrupted"))
     assert await _said(db, ROOT) == [(_line(2), None)]
-    assert [outcome for _, outcome in await _said(db, outline)] == ["interrupted"]
+    assert await _said(db, outline) == [(runtime_messages.render("job_interrupted", "en", goal=OUTLINE), "interrupted")]
+    assert await _said(db, cover) == [(runtime_messages.render("job_not_begun", "en", goal=COVER), "interrupted")]
     await _nothing_runs_again(model)
 
 
@@ -288,6 +290,27 @@ async def test_a_restart_during_the_summary_turn_closes_it_as_any_job_and_adds_n
     note = runtime_messages.render("job_interrupted", "en", goal="Sum up what the sub-sessions reported")
     assert await _said(db, ROOT) == [(note, "interrupted")]
     assert (await _tasks(db))[ROOT] == ("cancelled", "process_interrupted")
+    await _nothing_runs_again(model)
+
+
+async def test_a_restart_while_the_summary_turn_waits_for_its_slot_tells_that_turn_only(runs, restart, monkeypatch):  # noqa: F811
+    """Row 4, one step earlier: the sub-session is done, another job took the only slot, and the summary turn waits."""
+    monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 1)
+    _sink(ROOT)
+    model = _Model({OUTLINE: _steps(final="outline ready"), OTHER_BRIEF: ()}, summary=_steps(final="summed up"))
+    model.hold = {side: asyncio.Event() for side in (OUTLINE, OTHER_BRIEF)}
+    monkeypatch.setattr("server.orchestrator.tool_loop._get_adapter", lambda: model)
+    await _start(OUTLINE)
+    await _wait(lambda: model.requests[OUTLINE])
+    [child] = _children()
+    await background_jobs.start(OTHER, OTHER_BRIEF, [], outside_seen=False)
+    model.hold[OUTLINE].set()
+    await _wait(lambda: model.requests[OTHER_BRIEF] and _summaries() and not background_jobs._line.locked())
+    assert _summaries()[0].phase == "queued"
+    db = await restart()
+    assert await _states(db, [child.conversation_id]) == {child.conversation_id: None}
+    note = runtime_messages.render("job_not_begun", "en", goal="Sum up what the sub-sessions reported")
+    assert await _said(db, ROOT) == [(note, "interrupted")]
     await _nothing_runs_again(model)
 
 
@@ -555,16 +578,15 @@ async def test_an_ordinary_conversations_context_row_goes_with_it(runs, client):
 
 
 async def test_kept_sub_sessions_become_chats_no_looser_than_they_were(runs, client):  # noqa: F811
-    """The commander allowed cloud memory and sensitive data when its sub-session started, then turned memory off and
-    took cloud memory and sensitive data back. The kept sub-session's own row still says what it started with; what
-    it read was stricter, and that is what it keeps. Its own sub-session stays under it."""
-    child, grandchild = await _family(runs, cloud_memory_allowed=True, allow_sensitive=True)
+    """The commander turned memory off after its sub-session started. The kept sub-session's own row still says what it
+    started with; what it read was stricter, and that is what it keeps. Its own sub-session stays under it."""
+    child, grandchild = await _family(runs)
     async with runs() as db:
         root = await db.get(ConversationContext, ROOT)
-        root.no_memory, root.cloud_memory_allowed, root.allow_sensitive = True, False, False
+        root.no_memory = True
         await db.commit()
         own = await db.get(ConversationContext, child)
-        assert (own.no_memory, own.allow_sensitive, own.cloud_memory_allowed) == (False, True, True)
+        assert own.no_memory is False
         before = await sub_sessions.effective_settings(db, own)
         grand_before = await sub_sessions.effective_settings(db, await db.get(ConversationContext, grandchild))
     got = await client.delete(f"/api/v1/conversations/{ROOT}?sub_sessions=keep")
@@ -572,8 +594,7 @@ async def test_kept_sub_sessions_become_chats_no_looser_than_they_were(runs, cli
     async with runs() as db:
         row = await db.get(ConversationContext, child)
         assert (row.kind, row.parent_id, row.sub_state, row.version) == ("chat", None, None, 2)
-        assert (row.no_memory, row.no_learning, row.temporary, row.cloud_memory_allowed, row.allow_sensitive) == (
-            True, True, False, False, False)
+        assert (row.no_memory, row.no_learning, row.temporary) == (True, True, False)
         assert await sub_sessions.effective_settings(db, row) == before
         grand = await db.get(ConversationContext, grandchild)
         assert (grand.kind, grand.parent_id) == ("sub", child)
@@ -827,8 +848,7 @@ async def test_a_deleted_sub_sessions_job_that_outlives_the_wait_is_refused_its_
 # instead: kind "deleted", the strictest values, nothing else.
 
 TOMBSTONE = {"kind": "deleted", "project_id": None, "parent_id": None, "no_memory": True, "no_learning": True,
-             "temporary": False, "cloud_memory_allowed": False, "allow_sensitive": False, "pinned": False,
-             "sub_state": None, "learns_after_message_id": None}
+             "temporary": False, "pinned": False, "sub_state": None, "learns_after_message_id": None}
 
 
 async def _row(db, cid) -> dict | None:
@@ -909,7 +929,7 @@ async def test_after_a_restart_the_phone_and_the_settings_cannot_bring_a_deleted
 async def test_every_conversation_of_a_deleted_tree_is_left_a_tombstone_outside_any_tree(runs, client):  # noqa: F811
     """And a sub-session whose parent is a tombstone (none should be: it would have been deleted or kept with it) reads
     its chain as broken, so it fails closed."""
-    child, grandchild = await _family(runs, cloud_memory_allowed=True, allow_sensitive=True)
+    child, grandchild = await _family(runs)
     assert (await client.delete(f"/api/v1/conversations/{ROOT}?sub_sessions=delete")).status_code == 200
     for cid in (ROOT, child, grandchild):
         assert await _row(runs, cid) == TOMBSTONE
@@ -917,11 +937,10 @@ async def test_every_conversation_of_a_deleted_tree_is_left_a_tombstone_outside_
     assert await _refused(sub_sessions.refuse_deleted(child)) == "conversation_deleted"
     async with runs() as db:
         assert await sub_sessions.tree(db, ROOT) == [ROOT] and await sub_sessions.children(db, child) == []
-        db.add(ConversationContext(id="sub-stray", kind="sub", parent_id=ROOT, no_learning=True,
-                                   cloud_memory_allowed=True, allow_sensitive=True))
+        db.add(ConversationContext(id="sub-stray", kind="sub", parent_id=ROOT, no_learning=True))
         await db.commit()
         stray = await sub_sessions.effective_settings(db, await db.get(ConversationContext, "sub-stray"))
-    assert (stray.no_memory, stray.cloud_memory_allowed, stray.allow_sensitive) == (True, False, False)
+    assert (stray.no_memory, stray.project_id) == (True, None)
 
 
 # -- what writes into a deleted conversation is told so ---------------------------------------------------------------
@@ -931,7 +950,7 @@ def _scheduled_turns(monkeypatch) -> list[str]:
     from server.orchestrator import arslan as arslan_mod
     ran = []
 
-    async def answer(conversation_id, prompt, emit):
+    async def answer(conversation_id, prompt, emit, asked=None):
         ran.append(conversation_id)
     monkeypatch.setattr(arslan_mod, "_handle_answer", answer)
     return ran

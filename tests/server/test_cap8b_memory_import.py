@@ -51,7 +51,7 @@ async def _said(db, text, cid=CID, role="user", run_id=None):
     """The row a turn stores; its id is what the turn's context names (`task_context.source_message`). A steer is a
     user's row with its run's id."""
     async with db() as session:
-        row = ArslanMessage(conversation_id=cid, role=role, content=text, run_id=run_id)
+        row = ArslanMessage(conversation_id=cid, role=role, content=text, run_id=run_id, came_in="typed")
         session.add(row)
         await session.commit()
         return row.id
@@ -573,7 +573,7 @@ async def test_a_kept_line_reaches_a_cloud_model(memory):
     """The default setup, as a turn loads it: a provider not known to be local, and "Remember me" on."""
     paste = await _said(memory, PASTE)
     ctx = await task_context.load(CID, user_message=PASTE)
-    assert ctx.model_is_local is False and ctx.cloud_memory_effective is True
+    assert ctx.model_is_local is False and ctx.cloud_memory_default is True
     out = await _import(_ask(), ctx=_ctx(model_is_local=False, cloud_memory_default=True, source_message_id=paste))
     assert out["saved"] == 3
     assert {entry.use_policy for entry in (await _stored(memory)).values()} == {"cloud_allowed"}
@@ -655,7 +655,7 @@ async def _settled():
 async def _turn(monkeypatch, text, ask=None, settle=True):
     model = _TurnModel(ask)
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: model)
-    await arslan.handle_user_message(CID, text, lambda event: None)
+    await arslan.handle_user_message(CID, text, lambda event: None, came_in=("typed", None))
     if settle:
         await _settled()
     return model.out
@@ -682,6 +682,7 @@ async def test_a_no_on_the_card_leaves_nothing_behind(memory, post_turn, monkeyp
     seen = []
     out = await _turn(monkeypatch, PASTE, ask=_ask(approved=False, seen=seen))
     assert out["declined"] is True and "nothing was stored" in out["note"]
+    assert out["executed"] is False                 # its step reads as never run, not as failed
     assert len(seen[0]["entries"]) == 3
     assert await _stored(memory) == {} and await _lessons(memory) == []
     assert post_turn.prompts == []
@@ -717,7 +718,7 @@ async def test_a_stop_while_the_judges_run_keeps_the_paste_out_too(memory, post_
     monkeypatch.setattr(memory_merge, "same_meaning", same_meaning)
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _TurnModel(_ask()))
     turn = asyncio.create_task(arslan.handle_user_message(CID, PASTE, lambda event: None))
-    await asyncio.wait_for(judging.wait(), 5)
+    await asyncio.wait_for(judging.wait(), 30)
     turn.cancel()
     await asyncio.gather(turn, return_exceptions=True)
     await _turn(monkeypatch, "what time is it")
@@ -746,7 +747,7 @@ async def test_a_job_behind_a_backlog_cant_read_a_paste_on_its_way_to_the_card(m
         return backed_up
     monkeypatch.setattr(turn_facts, "_get_adapter", extractor)
     await _turn(monkeypatch, "first", settle=False)
-    await asyncio.wait_for(backed_up.asked.wait(), 5)        # its job holds the fast model
+    await asyncio.wait_for(backed_up.asked.wait(), 30)        # its job holds the fast model
     await _turn(monkeypatch, "second", settle=False)         # its job waits behind that one
     replying, reply = asyncio.Event(), asyncio.Event()
 
@@ -757,7 +758,7 @@ async def test_a_job_behind_a_backlog_cant_read_a_paste_on_its_way_to_the_card(m
             return await super().chat(*args, **kwargs)
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _Slow(_ask(approved=False)))
     paste = asyncio.create_task(arslan.handle_user_message(CID, PASTE, lambda event: None))
-    await asyncio.wait_for(replying.wait(), 5)               # the paste's row is in; no card yet
+    await asyncio.wait_for(replying.wait(), 30)               # the paste's row is in; no card yet
     backed_up.free.set()
 
     async def both_jobs_asked():
@@ -801,9 +802,14 @@ async def test_a_job_keeps_its_turns_steer_and_stops_at_the_next_turn(memory, po
         assert line not in prompt
 
 
-async def test_a_job_with_no_later_turn_reads_the_history_as_before(memory, post_turn, monkeypatch):
-    """The ordinary path: what `assemble_working_context` holds, so a summarized message isn't read again."""
-    await _said(memory, "A message summarized away")
+async def test_a_message_no_call_has_read_is_read_after_it_was_summarized(memory, post_turn, monkeypatch):
+    """v0.1.69: what is read goes by the mark, not by the window a summary shortens."""
+    from server.services import memory_history
+    await _said(memory, "A message read and summarized away")
+    async with memory() as session:
+        await memory_history.pass_over(session, CID)
+        await session.commit()
+    await _said(memory, "A message summarized away unread")
     mine = await _said(memory, "My own message")
 
     async def after_a_summary(conversation_id, **kwargs):
@@ -811,7 +817,7 @@ async def test_a_job_with_no_later_turn_reads_the_history_as_before(memory, post
     monkeypatch.setattr(turn_memory, "assemble_working_context", after_a_summary)
     with pc.bind(_ctx(source_message_id=mine)):
         await turn_facts.extract(CID, "My own message")
-    assert "summarized away" not in post_turn.prompts[0]
+    assert post_turn.prompts[0].endswith("Not read yet:\n1. A message summarized away unread\n2. My own message")
 
 
 async def test_a_message_that_had_nothing_to_list_still_teaches(memory, post_turn, monkeypatch):

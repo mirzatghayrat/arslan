@@ -17,7 +17,7 @@ WEB = (
                          # v0.1.66 (7): the same for every model, so the cached prefix doesn't vary by model.
                          "num_results": {"type": "integer", "minimum": 1, "maximum": 10}},
           "required": ["query"]},
-         traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
+         traits=Traits(effect="read", parallel=True, outside="fetched", saves=False)),
     Tool("web_extract",
          "Fetch a URL and return its main text (SSRF-guarded). Extracting the most authoritative "
          "page beats many snippet searches. If what you gathered is incomplete, answer only the "
@@ -29,7 +29,7 @@ WEB = (
                                        "default": 12_000,
                                        "description": "Maximum extracted characters. Request a larger bounded read only when needed; check source.truncated."}},
           "required": ["url"]},
-         traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
+         traits=Traits(effect="read", parallel=True, outside="fetched", saves=False)),
     Tool("render_chart",
          "Render a line/bar/pie chart from structured data; the user sees the chart.",
          {"type": "object",
@@ -37,5 +37,5 @@ WEB = (
                          "x": {"type": "array"},
                          "series": {"type": "array"},
                          "title": {"type": "string"}}},
-         traits=Traits(effect="read", parallel=False, outside=False, saves=False)),
+         traits=Traits(effect="read", parallel=False, outside="brought", saves=False)),
 )

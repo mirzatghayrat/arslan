@@ -20,6 +20,7 @@ from arslan.llm.providers.openai_provider import OpenAIProvider
 from server.orchestrator import model_call as mc
 from server.orchestrator import tool_loop, turn_replay, untrusted
 from server.services import net_policy
+from tests.server.conftest import computing
 from tests.server.test_mcp_executor import _a_yes_to_every_card, maker  # noqa: F401
 from tests.server.test_screenshot_ocr_tier2 import Adapter, REFUSAL, faked  # noqa: F401
 
@@ -384,9 +385,9 @@ async def test_a_turn_holding_one_is_not_stored_for_native_replay(call, monkeypa
                             recovery=None, final_reply=tj.assistant("done"), recalled_lessons=())
     request = SimpleNamespace(turn_receipt={})
     monkeypatch.setattr(turn_replay, "_provider_target", lambda a: ("openai", "e"))
-    assert await turn_replay.capture(request, state, outside=True, known_local=False) is None
+    assert await turn_replay.capture(request, state, outside=True, took_in=True, known_local=False) is None
     data = convo[-1].pop("_images")[0]["data"]
-    stored = await turn_replay.capture(request, state, outside=True, known_local=False)      # the same turn without it
+    stored = await turn_replay.capture(request, state, outside=True, took_in=True, known_local=False)      # the same turn without it
     assert stored and "1 picture passed on" in stored and data not in stored
 
 
@@ -525,13 +526,12 @@ async def test_only_an_mcp_result_gets_that_line():
 
 
 def test_hostile_text_is_matched_cheaply():
-    import time
 
     from server.mcp import pictures
-    start = time.monotonic()
-    for text_ in ("[screenshot " * 500, "saved " * 1000, "[" * 6000, "[image](" * 750, "saved .png" + "g" * 6000):
-        pictures.says_saved(text_)
-    assert time.monotonic() - start < 2
+    with computing() as took:
+        for text_ in ("[screenshot " * 500, "saved " * 1000, "[" * 6000, "[image](" * 750, "saved .png" + "g" * 6000):
+            pictures.says_saved(text_)
+    assert took.seconds < 2
 
 
 # ── #1393: a picture shrunk until it can't be read says so ───────────────────────────────────────────────────────────

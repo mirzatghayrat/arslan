@@ -7,6 +7,7 @@ import pytest
 
 from server.services import approvals, permissions, run_registry
 from server.services import terminal_policy as tp
+from tests.server.conftest import computing
 from tests.server.test_background_jobs import CID, _declining
 from tests.server.test_run_command_confirm_flow import (_collect_until, _enable_shell,
                                                         _stub_run_command_executor, _stub_tool_loop_adapter,
@@ -145,14 +146,12 @@ def _our_patterns_take(texts) -> float:
     tested for, and it is quadratic in lines itself (0.9 s for 600 lines of exec here). Nor is time
     the thread waits for a core: wall time caught a longer run descheduled more often on a loaded
     runner."""
-    import time
     ours = [p for k, p, _w in tp._ASK_C if k in tp.ONCE_ONLY_RULES]
-    with _hard_limit(5.0):
-        started = time.thread_time()
+    with computing() as took, _hard_limit(5.0):
         for text in texts:
             for pattern in ours:
                 pattern.search(text)
-        return time.thread_time() - started
+    return took.seconds
 
 
 def _growth(make, n):

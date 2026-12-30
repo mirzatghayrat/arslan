@@ -44,7 +44,7 @@ BUILT_IN_TOOLS = frozenset("""
     desktop_access desktop_apps desktop_batch desktop_click desktop_look desktop_menu
     desktop_open desktop_press desktop_scroll desktop_select desktop_takeover desktop_type
     edit_file enroll_node find_capability list_dir list_my_capabilities list_my_tasks list_nodes
-    mac_applescript mac_list_shortcuts mac_run_shortcut memory_note my_status process progress_report read_file
+    mac_applescript mac_list_shortcuts mac_run_shortcut memory_note move_to_trash my_status process progress_report read_file
     read_skill recall
     remember render_chart render_deck run_command run_python scan_local_network schedule_task
     search_files ssh_probe ssh_run start_background_work start_sub_session stop_background_work task_progress
@@ -125,8 +125,10 @@ WEEKLY = [
      ("rc_failed", "rc_cut", "rc_own_limit", "rc_outer_limit", "rc_cut_by_ms")),
     (f"SELECT COUNT(*) FROM conversation_events WHERE kind = 'mcp_schema_relaxed' "
      f"AND {_week('created_at')}", ("mcp_relaxed",)),
+    # A card's row is there from its opening: one still open, or stopped before an answer, was not decided.
     (f"SELECT {_n('decided_by IN ' + SHOWN)}, {_n('decided_by NOT IN ' + SHOWN)} "
-     f"FROM approval_events WHERE {_week('created_at')}", ("cards_shown", "cards_auto")),
+     f"FROM approval_events WHERE decision NOT IN ('open', 'stopped') AND {_week('created_at')}",
+     ("cards_shown", "cards_auto")),
     (f"SELECT {_n(FACTS)}, {_n(SUMMARY)} FROM usage_ledger WHERE {_week('ts')}",
      ("memory_facts", "memory")),
     (f"SELECT {_n(DENIED)} {STEPS}", ("rc_sandbox_denied",)),

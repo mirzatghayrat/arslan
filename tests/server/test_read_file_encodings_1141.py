@@ -11,7 +11,9 @@ import re
 
 import pytest
 
+from server.orchestrator import context_window
 from server.registry import file_tools
+from tests.server.conftest import computing
 from tests.server.test_file_tools import ws  # noqa: F401  (the fixture)
 
 REPLACEMENT = "\ufffd"
@@ -86,7 +88,7 @@ async def test_a_large_legacy_file_is_detected_from_its_head_and_decoded_whole(w
     (ws / "big.txt").write_bytes(body.encode("gbk"))
     result = await read("big.txt")
     assert result["ok"] and result["encoding"].startswith("GB18030")
-    assert REPLACEMENT not in result["content"] and result["content"] == body[:file_tools.MAX_READ_CHARS]
+    assert REPLACEMENT not in result["content"] and len(result["content"]) > 1000 and body.startswith(result["content"])
 
 
 async def test_a_binary_file_still_answers_with_a_note(ws):  # noqa: F811
@@ -203,11 +205,10 @@ async def test_write_file_over_a_legacy_file_keeps_its_encoding_or_refuses(ws): 
 # file. A generous bound for CI: before, a 30 MB file of such bytes took 4.5 to 7.8 s to read on a fast Mac.
 
 def test_a_large_file_of_unread_bytes_decodes_in_bounded_time():
-    import time
     raw = bytes(range(0x80, 0x100)) * 120_000 + b"\nport = 8080\n"           # about 30 MB, no codec reads it
-    start = time.perf_counter()
-    text, about = file_tools._decode_text(raw, raw[:8192])
-    assert time.perf_counter() - start < 3.0
+    with computing() as took:
+        text, about = file_tools._decode_text(raw, raw[:8192])
+    assert took.seconds < 3.0
     assert "encoding" not in about and "another encoding" in about["note"]
 
 
@@ -221,17 +222,17 @@ async def test_markers_are_made_only_for_what_a_result_returns(ws, monkeypatch):
     result = await edit("big.bin.txt", "port = 8080", "port = 9090")
     assert shown["ok"] and shown["truncated"] and result["ok"], result
     assert (ws / "big.bin.txt").read_bytes() == raw.replace(b"8080", b"9090")
-    assert sizes and max(sizes) <= file_tools.MAX_READ_CHARS
+    assert sizes and max(sizes) <= context_window.current().result_chars
 
 
-# P3-7: a cut at MAX_READ_CHARS never splits a marker.
+# P3-7: a cut of a long line never splits a marker.
 
 async def test_the_read_limit_never_cuts_a_marker(ws):  # noqa: F811
     (ws / "high.txt").write_bytes(bytes(range(0x80, 0x100)) * 400)            # every byte shown as a marker
     for offset in (None, 0):
         result = await read("high.txt", **({} if offset is None else {"offset": offset}))
         content = result["content"]
-        assert result["truncated"] and 0 < len(content) <= file_tools.MAX_READ_CHARS
+        assert result["truncated"] and 0 < len(content) <= context_window.current().result_chars
         assert re.fullmatch("(\u27e80x[0-9A-F]{2}\u27e9)+", content), content[-12:]
 
 

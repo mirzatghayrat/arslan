@@ -53,13 +53,13 @@ class ResourceRef(Contract):
 
 
 class BudgetSpec(Contract):
-    # K4a (v0.1.63): the standard tier's soft limits, as execution_budget.Limits.
-    model_requests: PositiveInt = 120
-    tool_calls: PositiveInt = 80
-    tokens: PositiveInt = 600_000
-    wall_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 1800
-    output_tokens_per_request: PositiveInt = 131_072  # runaway guard; see execution_budget
-    artifact_bytes: PositiveInt = 100 * 1024 * 1024
+    # K4a (v0.1.63): the standard tier's soft limits, execution_budget.Limits' own defaults.
+    model_requests: PositiveInt = Limits.model_requests
+    tool_calls: PositiveInt = Limits.tool_calls
+    tokens: PositiveInt = Limits.tokens
+    wall_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = Limits.wall_seconds
+    output_tokens_per_request: PositiveInt = Limits.output_tokens_per_request  # runaway guard; see execution_budget
+    artifact_bytes: PositiveInt = Limits.artifact_bytes
 
     def to_native(self) -> Limits:
         return Limits(**self.model_dump(exclude={"schema_version"}))
@@ -219,14 +219,29 @@ class ContextReceipt(Contract):
     run_id: Identifier
     memory_mode: Literal["normal", "disabled", "temporary"]
     used: tuple[ResourceRef, ...] = ()
-    filter_reasons: tuple[Literal["scope", "permission", "deleted", "inactive", "sensitive", "irrelevant", "budget"], ...] = ()
+    filter_reasons: tuple[Literal["scope", "permission", "deleted", "inactive", "sensitive", "irrelevant", "budget",
+                                  # v0.1.68: why no entry matched: the request holds no term to compare by, or no entry
+                                  # outside the always-in-view sets shares one with it.
+                                  "no_terms", "no_shared_term",
+                                  # Entries were left out because their review date has passed (`past_review`).
+                                  "past_review"], ...] = ()
+    # Of the entries the permission filter let through: how many there were (the always-in-view ones included, a withheld
+    # one never), how many of the others matched the request, and how many of those were chosen.
+    # None: nothing was looked up.
+    eligible: NonnegativeInt | None = None
+    matched: NonnegativeInt | None = None
+    chosen: NonnegativeInt | None = None
+    # Entries the same filter would let through but for their review date, and that match the request or are marked to
+    # be always in view. None of the three counts above holds them.
+    past_review: NonnegativeInt | None = None
     estimated_tokens: NonnegativeInt = 0
     cloud_use: Literal["not_sent", "approved"] = "not_sent"
     local_only_used: bool = False
     request_attempts: NonnegativeInt = 0
     provider_responses: NonnegativeInt = 0
     # One entry per model request of the turn: {"history": messages before the turn's own request, "finish": the
-    # provider's finish reason, "kind": "normal" | "carried_on" | "salvage", "output_limit": max_tokens as SENT}.
+    # provider's finish reason, "kind": "normal" | "carried_on" | "salvage", "output_limit": max_tokens as SENT,
+    # "effort": as sent, "images": pictures in the request as SENT, "pictures_read": those that went as text read here}.
     # Numbers and labels, never message text.
     requests: tuple[dict[str, str | int | None], ...] = ()
     # The repeat that ended the turn's research (ProgressPolicy.stopped_by). None: none did.

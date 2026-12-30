@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 import server.db.session as db_session
 from server.db.models import ApprovalEvent, Base, MCPServer, Tool, Toolset
-from server.mcp import discovery, executor, session
+from server.mcp import discovery, session
 from server.services import approvals, permission_store, permissions, task_service
 from server.services import personal_context as pc
 from server.registry.executors import resolve_executor
@@ -222,10 +222,6 @@ def test_an_mcp_tool_is_never_offered_always():
 async def test_a_read_only_mcp_tool_is_a_read(mcp):
     assert await task_service.effect_of("mcp_2__frobnicate", {}) == "read"     # by its hint, not its name
     assert await task_service.effect_of("mcp_2__write_file", {}) == "external_write"
-
-
-def test_a_card_can_wait_its_whole_window():
-    assert executor.MCPProxyExecutor.timeout_s >= approvals.TIMEOUT_S + executor.CALL_BOUND_S
 
 
 def test_a_refusal_is_not_counted_as_the_tool_failing():

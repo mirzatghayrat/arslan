@@ -1,0 +1,40 @@
+10 / iPhone 与 Mac Bridge手机负责交代和查看，Mac 负责执行 
+移动桥接让已经配对的 iPhone 查看 Mac 的任务、发起工作、回答审批并读取结果。执行仍由 Mac 上的 Arslan 完成；手机既不是另一套云端 Agent 服务，也不直接暴露或调用 Mac 的 HTTP 接口。本章以 Mac v0.1.67 的公开协议和源码为基准。Mac Bridge 在更早的版本中已经发布；Arslan for iPhone 现已在 App Store 上架（App Store 页面）；本文不声称已完成完整生产链路验收。自 0.1.60 以来的变化会在出现之处标明版本；0.1.61 的说明称 Mac 端可与 Arslan for iPhone 1.0 配合使用，该 App 现已上架 App Store。 
+iPhoneSwiftUI 页面与本机认证加密、发件箱、状态视图
+CloudKit私有数据库 ArslanBridge zone异步保存密文信封
+Mac Bridge验证、解密与协议映射本地 HTTP / WebSocket
+Arslan 后端任务、工具、审批与产物结构化结果沿原路返回 
+CloudKit 是信箱，设备身份仍由协议确认 
+v1 使用同一 Apple ID 下的 CloudKit 私有数据库。Mac 必须开机、在线并处于可运行状态；否则消息等待处理，手机并不能让一台已经关机的 Mac 继续工作。局域网 Bonjour 是后续方向，不是本版的备用直连通道。Mac helper 是随应用运行的独立 ArslanBridge.app，通过 stdin 获得本地 API token，再连接后端；手机不持有该 token，也不接收模型 API key。 
+信封在云端公开的索引字段包括收发设备、序号、粗粒度 kind、通知标记和时间。真正的消息类型、正文和文件内容位于应用层密文中。因此“端到端加密”描述的是配对设备之间的消息保护，不表示没有元数据，也不表示后端模型调用完全不经过用户配置的 AI 服务。 
+{{source:docs/specs/mobile-bridge-protocol.md|传输、信封和 Mac 接线协议}}；{{source:desktop/bridge/Sources/BridgeCore/CloudKitStore.swift|CloudKit 存储实现}}；{{source:desktop/bridge/Sources/BridgeCore/Runtime.swift|Bridge 运行入口}}。 
+扫描二维码只是配对的开始 
+二维码携带一次性 pairing_id、Mac 的签名与交换公钥、32 字节配对密钥、固定容器标识和期限。有效期不超过 600 秒；手机拒绝过期信息、错误容器和不符合约束的内容，并固定二维码里的 Mac 公钥。随后手机生成自己的身份与交换密钥，发出加密配对请求。Mac 验证请求后仍要展示给用户，由 Mac 上的点击决定接受或拒绝。 
+同一请求重试应得到相同决定，不能产生第二次授权。接受后使用设备身份通信，配对码被消耗；Mac 可以撤销手机。同一台 iPhone 再次配对时会带上它以前的 ID，Mac 移除这些旧条目，而不是并存两条。移除手机还会删除 Mac 留在 iCloud 里给它的消息；启动时 Mac 也会清理仍在等待已不再配对的手机的记录。设置 › 连接 › iPhone 中，每台手机在 Mac 读到它的第一条已认证消息前显示正在连接…，之后显示已连接及最后在线时间。设备私钥由各自 Keychain 保存。这里的信任来自一次性配对材料与用户确认的组合，而非“同在一个 iCloud 账户，所以任何消息都可信”。自 0.1.60 起，iPhone 自己解除配对时，Mac 会像在 设置 › 移除 之后那样忘掉这台手机，忽略它之后发来的任何内容，并更新列表。 
+消息同时校验内容、来源与上下文 
+每条新消息使用临时 X25519 密钥协商共享秘密，以 HKDF-SHA256 派生 32 字节密钥，由 ChaCha20-Poly1305 加密认证，再以 Ed25519 签名。消息头使用按长度编码的 UTF-8 字段，避免跨语言 JSON 排序差异影响验证；头字段同时被签名和 AEAD 认证绑定。这是以 CryptoKit 原语实现的应用协议，没有实现 Signal 双棘轮，也不应仅凭临时密钥就宣称所有场景的前向保密。 
+接收顺序有明确要求：检查形状与收件人，验证签名，再解密；随后检查明文与头字段是否一致，有文件时再验证附件。任一步失败都不应留下部分业务效果。文件上限为 20 MiB，密文摘要、认证标签、明文大小和摘要都要匹配后才能缓存或预览。 
+{{source:docs/specs/mobile-bridge-protocol.md|配对、密码套件和验证顺序}}；{{source:desktop/bridge/Sources/BridgeCore/Wire.swift|Mac 编解码与密码协议}}；{{source:desktop/bridge/Sources/BridgeCore/PairingHost.swift|一次性配对与用户决定}}。 
+投递成功、动作完成、界面终态是三件事 
+机制 负责什么 边界 
+持久化与同包重试 重试复用同一信封 ID、seq 和密文；序号等关键状态先保存，避免网络失败导致状态倒退。 投递日志不能代替外部业务系统的事务。 
+重放窗口 按发送者保留最近 1,024 个序号，接收窗口内的新乱序包，拒绝重复或过旧包。 合法新序号不一定代表业务状态更新，旧进度也可能较晚才发送。 
+ACK 确认信封投递；重复包可再次得到 ACK。原记录确认后删除，ACK 自身不再被 ACK。 ACK 不表示任务成功，也不表示审批动作执行完成。 
+业务标识与结果 client_msg_id、client_task_id 用于防重；approval.result、任务事件和结果承载业务状态。 业务 ID 映射有内存状态，不能承诺任意崩溃下的全局 exactly-once。  
+Mac 状态快照只列仍在运行的任务；正常心跳间隔为 60 秒，手机按 90 秒未见更新判断离线。进度会节流合并，终态应及时发送。客户端因此既要处理消息重复和乱序，也要让任务列表、审批卡与历史记录收敛；不能只用“最后收到的文本覆盖前一条”维护状态。 
+{{source:desktop/bridge/Sources/BridgeCore/Mailbox.swift|序号、处理记录、ACK 与清理}}；{{source:desktop/bridge/Sources/BridgeCore/ConversationLinks.swift|业务防重与结果映射}}；{{source:desktop/bridge/Sources/BridgeCore/StatusReporter.swift|快照与心跳}}。 
+手机审批复用 Mac 的授权与执行链 
+手机展示具体 action、target 和 risk。批准需要本机生物识别，拒绝不需要；发送回答后还要等待 Mac 的 approval.result。Mac 检查卡片是否仍有效，映射为原来的 confirm / cancel 操作，手机不会授予命令“永远允许”。语音入口可以形成待确认的文字，不能代替批准。 
+自 0.1.61 起，各处都是同一张审批卡（聊天窗口、Island 和 iPhone）。手机显示卡片自己的问题（取自卡片的标题）以及它的“是”所涵盖的范围。它只回答这一次，绝不提供“本对话内”或“始终”（到 0.1.65 为止，对应用、站点或快捷指令的卡片还可以回答“本任务内”）。卡片在 Mac 上等待 30 分钟（0.1.61 之前是 5 分钟）；超时会以 expired 报告，Arslan 把它当作没有人回答，而不是拒绝。要求安装新能力的卡片永远不会到达手机。当 Mac 先回答时（在窗口或 Island 中），手机的 approval.result 会带上 answered_on_mac。 
+版本边界：自 v0.1.54 起，Mac 只在带有 faceid 或 touchid 标记（iPhone SE 用 Touch ID）时把回答算作批准，并在能力声明中告知手机；其他标记一律视为拒绝。0.1.54 之前，Touch ID 的批准会被当作取消。协议中的 high_risk_mac_only 在此版固定为 false，尚不是用户可配置的开关。共享协议与测试向量能验证互操作和负例，不能替代最终分发包、真实 iCloud、推送与设备认证的端到端验收。 
+自 0.1.66 起，卡片只能在完整显示它的地方批准。手机拿到一个标题和一行最多 300 个字符的内容，所以只能批准那一行正好就是将要执行的命令的命令卡。Mac 卡片上还有更多说明的命令（推送、发布、删除），以及其他所有卡片（写文件、定时任务、应用、站点、快捷指令），在手机上只能查看。拒绝则在任何地方都有效。0.1.66 的说明称，当时 App Store 上的 iPhone 应用对较长命令尚未满足这条规则；本文档没有核对之后的应用版本。自 0.1.67 起，已连接的 Playwright 服务器要运行的代码不能在 iPhone 上批准，手机上只显示粘贴图片的名称。 
+来源：{{source:server/services/approvals.py|手机可以批准什么}}. 
+文件、实时对话和从手机改变方向 
+这些是新增的协议类型（协议文档第 5.7 节）；没有它们的 Mac 会回答 unknown_type，而 Mac 只会把新事件发给其 hello 能力声明里要求了它们的手机。  
+来自手机的文件（0.1.61）。从 Arslan for iPhone 发来的文件或照片（最大 20 MiB，每条消息最多 10 个）会像其他资源一样被检查，并保存在 Mac 上工作文件夹的 Inbox/iPhone 下，每个日期一个文件夹。Arslan 会连同消息一起读取它；图片可以作为图像交给模型。如果一条消息的文件没有在 120 秒内全部到达，这条消息就不会运行，手机可以再次发送。 
+实时对话（0.1.61）。Mac 把最新的 20 个对话，以及任何有任务在运行的对话，保持为关联状态，所以手机会列出它们，并在 Arslan 工作时跟随回答、进度和卡片。手机可以删除一个对话（Remote 对话永远不会被删除）。历史太长、一条消息放不下时，会丢掉最早的消息，并说明已被截断。 
+回答随书写显示（0.1.63）。对要求了它的手机，回复以 partial 事件到达，每个事件带着到目前为止的整条回复，最多每秒一次，且不超过 100 KB；最终消息会取代它们。在 Mac 上输入的文字会显示在手机上，并标明来自 Mac，且绝不会让手机响铃。 
+改变方向（0.1.63）。回复运行期间发出的消息，会在那条回复的下一步就到达它，而不必等待；iPhone、Mac 窗口和按住说话都是如此。回复正在写最终答案时已经没有下一步，所以这条消息在它之后立即运行。0.1.63 中已知的限制：在回复期间于 Mac 窗口中追加的消息，只会从下一条回复起显示在 iPhone 上；iPhone 自己的消息被追加之后，它仍然显示“排在当前回合之后”。 
+发到手机的文件（0.1.63）。当你要一个文件（截图、图表、导出文件、文档）时，Arslan 会把它附在回答上：Mac 窗口里是一张文件卡片，iPhone 上是文件本身，不超过 20 MiB 的限制。 
+快速提问（0.1.64、0.1.65）。从 iPhone 发来的快速提问只能调用固定清单里的只读工具：网页搜索、读取网页、recall、搜索以前的对话，自 0.1.65 起还有 my_status，所以它能查看 Arslan 自己的状态。它不能在 Mac 上动手，回复里会说明这一点；自 0.1.65 起，只有回复是中文时，这条回复才用中文标签称呼 iPhone 上的按钮，其他情况下称它为“New conversation”；此前，英文回复里也带着中文标签。这份清单读自对话已保存的类别，绝不读自帧。  
+{{source:desktop/bridge/Sources/BridgeCore/FrameMapper.swift|批准标记与原有动作的映射}}；{{source:desktop/bridge/Sources/BridgeCore/Mailbox.swift|移除或重新配对手机时的清理}}；{{source:server/api/phone.py|状态、功能字段、手机文件和实时对话的收件箱}}；{{source:desktop/bridge/Sources/BridgeCore/ConversationLinks.swift|实时关联、来自手机的文件和部分回复}}；{{source:spec/mobile-bridge/reference.py|独立协议参考实现}}；0.1.54 公开交付状态。

@@ -31,15 +31,20 @@ describe("D3/D4: the card in the conversation", () => {
     const { onConfirm } = card({}, { ...STEP, noteScope });
     expect(screen.getByTestId("runcmd-card")).toHaveAttribute("data-look", "step");
     expect(screen.getByTestId("ask-step-command")).toHaveTextContent("git push origin main");
-    expect(screen.getAllByRole("radio").map((r) => r.closest("label")!.textContent)).toEqual(
-      ["kit.step.scope.once", 'kit.step.scope.conversationFor:{"label":"git push"}', 'kit.step.scope.always:{"label":"git push"}']);
+    expect(screen.getAllByRole("radio").map((r) => r.closest("label")!.textContent)).toEqual(["cards.scope.once", "cards.scope.conversation", "cards.scope.always"]);
+    // Each choice is read out with all it covers, and the chosen one's words are always under the row, with the same on the yes.
+    expect(screen.getAllByRole("radio").map((r) => r.getAttribute("aria-label"))).toEqual(["cards.scope.once. cards.scope.onceLine",
+      'cards.scope.conversation. kit.step.scope.conversationFor:{"label":"git push"}cards.end', 'cards.scope.always. kit.step.scope.always:{"label":"git push"}cards.end']);
+    expect(screen.getByTestId("runcmd-scope-line")).toHaveTextContent("cards.scope.onceLine");
+    expect(screen.getByTestId("runcmd-run")).toHaveTextContent("cards.yes.once");
     expect((screen.getByTestId("runcmd-scope-once") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByTestId("runcmd-scope-always") as HTMLInputElement).checked).toBe(false);
     fireEvent.click(screen.getByTestId("runcmd-scope-conversation"));
     expect(onConfirm).not.toHaveBeenCalled();
     expect(noteScope).toHaveBeenLastCalledWith('kit.step.scope.conversationFor:{"label":"git push"}');   // for the folded row (D6)
-    expect(screen.getByTestId("runcmd-run")).toHaveTextContent("kit.step.confirm");
-    expect(screen.getByTestId("runcmd-cancel")).toHaveTextContent("kit.step.cancel");
+    expect(screen.getByTestId("runcmd-run")).toHaveTextContent("cards.yes.conversation");
+    expect(screen.getByTestId("runcmd-scope-line")).toHaveTextContent('kit.step.scope.conversationFor:{"label":"git push"}');
+    expect(screen.getByTestId("runcmd-cancel")).toHaveTextContent("runcmd.cancel");
     fireEvent.click(screen.getByTestId("runcmd-run"));
     expect(onConfirm).toHaveBeenCalledWith("c1", "conversation");
   });
@@ -76,14 +81,17 @@ describe("D3/D4: the card in the conversation", () => {
 
   it("keeps a typed note and a ticked row when the card is drawn again elsewhere (same call id)", () => {
     card({}, { ...STEP, callId: "draft-1" });
+    fireEvent.click(screen.getByTestId("runcmd-note-open"));
     fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "half typed" } });
     fireEvent.click(screen.getByTestId("runcmd-scope-conversation"));
     cleanup();
     card({}, { ...STEP, callId: "draft-1" });
     expect(screen.getByTestId("runcmd-note-input")).toHaveValue("half typed");
+    expect(screen.getByTestId("runcmd-note-input")).not.toHaveFocus();
     expect((screen.getByTestId("runcmd-scope-conversation") as HTMLInputElement).checked).toBe(true);
     cleanup();
     card({}, { ...STEP, callId: "other" });
+    fireEvent.click(screen.getByTestId("runcmd-note-open"));
     expect(screen.getByTestId("runcmd-note-input")).toHaveValue("");
   });
 
@@ -101,11 +109,13 @@ describe("D3/D4: the card in the conversation", () => {
     expect(onConfirm).toHaveBeenCalledWith("c1", "once");
   });
 
-  it("the input row: Enter declines with the note, as today's decline note does; it takes no focus by itself", () => {
+  it("the other No stands in the answers' row as a link; opened, its line takes the focus and Enter declines with the note", () => {
     const { onCancel } = card();
+    expect(screen.queryByTestId("runcmd-note-input")).toBeNull();
+    fireEvent.click(screen.getByTestId("runcmd-note-open"));
     const input = screen.getByTestId("runcmd-note-input");
-    expect(input).toHaveAttribute("placeholder", "kit.step.notePlaceholder");
-    expect(input).not.toHaveFocus();
+    expect(input).toHaveAttribute("placeholder", "kit.notePlaceholder");
+    expect(input).toHaveFocus();
     fireEvent.change(input, { target: { value: "push to a branch" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onCancel).toHaveBeenCalledWith("c1", "push to a branch");
@@ -140,8 +150,9 @@ describe("D7: a delete that cannot be taken back", () => {
     const { onConfirm } = card(RM);
     const el = screen.getByTestId("runcmd-card");
     expect(el).toHaveAttribute("data-irreversible", "true");
-    expect(el.className).toContain("border-danger");
     expect(screen.getByTestId("ask-risk-row")).toHaveClass("text-danger");
+    expect(screen.getByTestId("runcmd-cancel")).toHaveClass("bg-foreground");      // v0.1.68: No is the solid button, the yes red words
+    expect(screen.getByTestId("runcmd-run")).toHaveClass("text-danger-strong");
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
     expect(screen.getByTestId("ask-step-command")).toHaveAttribute("data-whole", "true");
     expect(screen.getByTestId("ask-step-command")).toHaveTextContent(`rm -rf ${many.join(" ")}`);

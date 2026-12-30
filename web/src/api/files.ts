@@ -28,7 +28,7 @@ async function blob(path: string): Promise<Response> {
 
 export interface ConversationChangeTurn {
   run_id: number; at: string | null; undone: boolean;
-  // HR-2b: `ci`, a CI file. v0.1.66: `by`, how the path is tied to the turn, and its `group`
+  // HR-2b: `ci`, a CI file. v0.1.66: `by`, how the path is tied to the turn, and its `group` in an undo
   // (components/changes/ChangeTie); neither on a run recorded before v0.1.66.
   paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean; by?: ChangeBy;
     group?: ChangeGroup; undone?: boolean }[];
@@ -75,7 +75,7 @@ export const filesApi = {
   },
   open: (path: string) => request<{ ok: boolean }>("/files/open", json({ path })),
   reveal: (path: string) => request<{ ok: boolean }>("/files/reveal", json({ path })),
-  home: (conversationId?: string) => request<{ path: string | null; project: { id: string; name: string } | null }>(
+  home: (conversationId?: string) => request<{ path: string | null; project: { id: string; name: string } | null; own: boolean }>(
     `/files/home${conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : ""}`),
   /** WB1-3: what each turn of this conversation changed in the user's folders, newest first; only turns
    *  that can still be undone (server: GET /conversations/{id}/changes). */

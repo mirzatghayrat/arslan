@@ -37,7 +37,7 @@ describe('OrchestratorChat attach', () => {
     expect(input).toHaveValue('keep my draft');
     fireEvent.submit(input.closest('form')!);
     expect(spy).toHaveBeenCalledWith('keep my draft', expect.objectContaining({
-      names: ['draft.txt'], context: '["draft.txt": attach.delivery_truncated]\nready source',
+      context: '["draft.txt": attach.delivery_truncated]\nready source',
     }));
     expect(screen.queryByLabelText('ui.removeAttachment')).not.toBeInTheDocument();
   });
@@ -56,7 +56,6 @@ describe('OrchestratorChat attach', () => {
       fireEvent.submit(input.closest('form')!);
       expect(spy).toHaveBeenCalledWith('summarise', expect.objectContaining({
         context: '["https://x.com": attach.delivery_' + status + ']\n' + text,
-        names: ['https://x.com'],
         display: [expect.objectContaining({ extractionStatus: status })],
       }));
     },
@@ -73,10 +72,10 @@ describe('OrchestratorChat attach', () => {
     const input = screen.getByPlaceholderText(/placeholder_chat/i);
     fireEvent.change(input, { target: { value: 'describe the middle frame' } });
     fireEvent.submit(input.closest('form')!);
-    expect(spy).toHaveBeenCalledWith('describe the middle frame', expect.objectContaining({ images, names: ['clip.mp4'] }));
+    expect(spy).toHaveBeenCalledWith('describe the middle frame', expect.objectContaining({ images }));
   });
 
-  it('sends (text, { context, names }) when an attachment is present', async () => {
+  it('sends (text, { context }) when an attachment is present', async () => {
     const { api } = await import('../api/client');
     (api.extractAttachmentUrl as ReturnType<typeof vi.fn>).mockResolvedValue({
       text: 'DOC BODY', chars: 8, truncated: false,
@@ -102,7 +101,6 @@ describe('OrchestratorChat attach', () => {
     if (form) fireEvent.submit(form);
     await waitFor(() => expect(spy).toHaveBeenCalledWith('summarise', {
       context: 'DOC BODY',
-      names: ['https://x.com'],
       // display echoes ALL attachments for the sent bubble (session-only)
       display: [{ name: 'https://x.com', kind: 'doc', previewUrl: undefined }],
     }));
@@ -160,7 +158,6 @@ describe('OrchestratorChat hero attach (empty state)', () => {
     fireEvent.keyDown(heroInput, { key: 'Enter' });   // hero sends via Enter (no <form>)
     await waitFor(() => expect(spy).toHaveBeenCalledWith('summarise', {
       context: 'DOC BODY',
-      names: ['https://x.com'],
       display: [{ name: 'https://x.com', kind: 'doc', previewUrl: undefined }],
     }));
   });
@@ -216,6 +213,29 @@ describe('sent user bubble attachments', () => {
     render(<OrchestratorChat {...base} chatHistory={history} />);
     expect(screen.getByText('notes.pdf')).toBeTruthy();
     expect(screen.queryByAltText('notes.pdf')).toBeNull();
+  });
+
+  it.each(['quartz', 'brutalist', 'linear'] as const)('a stored message shows the names of its files, a saved picture not twice (%s)', (style) => {
+    const stored: Message[] = [
+      { id: 'a1', sender: 'arslan', senderName: 'Arslan', senderAvatar: '🦁', text: 'hi', timestamp: '10:00' },
+      {
+        id: 'u1', sender: 'user', senderName: 'You', senderAvatar: '🦁', text: 'compare these', timestamp: '10:01',
+        attached: [{ name: 'budget.pdf' }, { name: 'map.png' }, { name: 'notes.md', status: 'truncated' }],
+        pasted: [{ name: 'map.png', id: 'p1' }],
+      } as Message,
+    ];
+    const { container } = render(<OrchestratorChat {...base} currentStyle={style} chatHistory={stored} />);
+    expect([...container.querySelectorAll('.sent-attachment__name')].map((x) => x.textContent)).toEqual(['budget.pdf', 'notes.md']);
+    expect([...container.querySelectorAll('.sent-attachment__status')].map((x) => x.textContent)).toEqual(['attach.delivery_truncated']);
+  });
+
+  it('a message just sent shows what was sent, not the stored names beside it', () => {
+    const sent: Message[] = [
+      { id: 'u1', sender: 'user', senderName: 'You', senderAvatar: '🦁', text: 'summarise', timestamp: '10:01',
+        attachments: [{ name: 'notes.pdf', kind: 'doc' }], attached: [{ name: 'notes.pdf' }] },
+    ];
+    const { container } = render(<OrchestratorChat {...base} chatHistory={sent} />);
+    expect(container.querySelectorAll('.sent-attachment__chip')).toHaveLength(1);
   });
 
   it('user message without attachments renders no attachment block at all', () => {

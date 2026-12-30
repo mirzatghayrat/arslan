@@ -24,6 +24,9 @@ async def cleanup_sessions():
     {"action": "navigate", "url": "https://example.com", "headers": {"Authorization": "fake"}},
     {"action": "link", "link_id": "link-1"}, {"action": "scroll", "direction": 1000},
     {"action": "refresh", "url": "https://example.com"}, {"action": "evaluate", "script": "read secrets"},
+    {"action": "scroll"}, {"action": "scroll", "direction": 1, "by": 10}, {"action": "scroll", "by": 3201},
+    {"action": "scroll", "by": 1.5}, {"action": "refresh", "by": 10}, {"action": "refresh", "width": 500},
+    {"action": "refresh", "width": 319, "height": 500}, {"action": "refresh", "width": 500, "height": 1601},
 ])
 def test_only_bounded_navigation_contract(body):
     with pytest.raises(ValueError):
@@ -92,6 +95,19 @@ async def test_operation_budget_closes_session(monkeypatch, tmp_path):
     with pytest.raises(reader.ReaderError, match="session_expired"):
         await session.act(reader.ReaderAction(action="refresh"))
     assert session.closed
+
+
+async def test_the_panes_size_and_the_scroll_reach_the_page_and_scrolls_open_no_page(monkeypatch, tmp_path):
+    _, process = await fake_runtime(monkeypatch, tmp_path)
+    session = await reader.create("conversation", None)
+    session.operations = reader.MOST_PAGES - 1
+    for by in (0, 240, -240):
+        await session.act(reader.ReaderAction(action="scroll", by=by, width=550, height=1300))
+    await session.act(reader.ReaderAction(action="refresh", width=320, height=240))
+    assert process.requests == [*({"action": "scroll", "by": by, "width": 550, "height": 1300} for by in (0, 240, -240)),
+                                {"action": "refresh", "width": 320, "height": 240}]
+    with pytest.raises(reader.ReaderError, match="session_expired"):
+        await session.act(reader.ReaderAction(action="refresh"))
 
 
 async def test_close_is_idempotent_under_concurrent_requests(monkeypatch, tmp_path):

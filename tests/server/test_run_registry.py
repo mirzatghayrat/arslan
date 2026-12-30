@@ -146,6 +146,11 @@ async def test_register_recorder_roundtrip_and_unregister_pops():
     task.cancel()
 
 
+def _without_ages(snaps):
+    """The events alone (`age_ms` has its own test, test_ws_reattach)."""
+    return [(run_id, [{k: v for k, v in ev.items() if k != "age_ms"} for ev in events]) for run_id, events in snaps]
+
+
 @pytest.mark.asyncio
 async def test_journal_snapshots_run_id_order_copies_and_skips_missing_recorder():
     import datetime as _dt
@@ -166,7 +171,7 @@ async def test_journal_snapshots_run_id_order_copies_and_skips_missing_recorder(
     run_registry.register(30, "conv-j", t2)
     run_registry.register(7, "conv-j", t3, recorder=rec_lo)
 
-    snaps = run_registry.journal_snapshots("conv-j")
+    snaps = _without_ages(run_registry.journal_snapshots("conv-j"))
     assert snaps == [
         (7, [{"type": "tool_call"}]),
         (42, [{"type": "stream_start"}, {"type": "stream_chunk", "content": "x"}]),
@@ -209,7 +214,7 @@ async def test_journal_snapshots_skip_finalized_runs():
     run_registry.register(2, "conv-fin", t2, recorder=rec_live)
     run_registry.register(3, "conv-fin", t3, recorder=rec_no_attr)
 
-    snaps = run_registry.journal_snapshots("conv-fin")
+    snaps = _without_ages(run_registry.journal_snapshots("conv-fin"))
     assert snaps == [
         (2, [{"type": "stream_start"}]),
         (3, [{"type": "stream_chunk"}]),

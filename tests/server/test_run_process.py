@@ -21,6 +21,12 @@ def _recorder(events):
     return rec
 
 
+def _step_row(step):
+    """A derived step as the stored row the opened list reads."""
+    return RunStep(run_id=1, **{key: step[key] for key in ("seq", "kind", "ref", "detail", "started_at", "ended_at",
+                                                           "duration_ms")})
+
+
 def test_narration_rides_on_the_tool_call_it_introduced():
     steps = _recorder([
         {"type": "note", "text": "Let me look at the downloads first."},

@@ -69,7 +69,7 @@ def render() -> str:
     for provider, state in sorted(NATIVE_TOOL_CALLS.items()):
         lines.append(f"| `{provider}` | {state} | Not measured by this inventory |")
     lines += ["", "## Versioned external components", "",
-              "The optional static browser preview is pinned by",
+              "The optional browser runtime is pinned by",
               "`server/resources/browser_runtime/package-lock.json` (npm integrity hashes).",
               "Python dependencies are pinned by `uv.lock`; desktop dependencies by Cargo",
               "and npm lockfiles. User-connected MCP servers and imported skills are separate",

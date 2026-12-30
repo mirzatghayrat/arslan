@@ -82,8 +82,8 @@ describe("ScheduledTasksCard — list", () => {
     const rows = screen.getAllByTestId("sched-row");
     expect(rows).toHaveLength(3);
 
-    // interval task → humanized "every 30m"; ok badge; relative next-due.
-    expect(rows[0].textContent).toContain("scheduled.every:30m");
+    // interval task → "every 30 minutes"; ok badge; relative next-due.
+    expect(rows[0].textContent).toContain("schedgrant.every_n_minutes");
     expect(rows[0].textContent).toContain("scheduled.due_in");
     // cron task → raw string + local-time hint (I5).
     expect(rows[1].textContent).toContain("0 8 * * *");
@@ -245,6 +245,16 @@ describe("ScheduledTasksCard — a task whose conversation was deleted (SUB5a)",
     fireEvent.click(screen.getByTestId("sched-form-submit"));
     await waitFor(() => expect(api.updateScheduledTask).toHaveBeenCalledWith(4,
       expect.objectContaining({ conversation_id: null })));
+  });
+
+  it("#1378: a run stopped because its project changed says so in the job card's words", async () => {
+    vi.mocked(api.listScheduledTasks).mockResolvedValue([{ ...TASKS[0], id: 4 }] as never);
+    vi.mocked(api.getScheduledTaskRuns).mockResolvedValue([
+      { id: 12, started_at: "2026-11-10T05:00:00", finished_at: "2026-11-10T05:00:00", outcome: "error", run_id: null,
+        reason: "task_project_changed" }] as never);
+    render(<ScheduledTasksCard />);
+    fireEvent.click(await screen.findByTestId("sched-expand-4"));
+    expect(await screen.findByTestId("sched-history")).toHaveTextContent("jobs.detail.task_project_changed");
   });
 
   it("has the reason's words in every locale", async () => {

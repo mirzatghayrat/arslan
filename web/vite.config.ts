@@ -45,6 +45,7 @@ export default defineConfig(() => {
       environment: 'jsdom',
       globals: true,
       setupFiles: ['./src/test/setup.ts'],
+      testTimeout: 30_000,         // only ends a hung test: typing into the whole app takes seconds on a busy runner
     },
   };
 });

@@ -16,11 +16,14 @@ ahead of the close. `put` refuses when no turn is open, so a message never waits
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from arslan.aio import within
+from server.ws import protocol
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +39,8 @@ class Steer:
     done: asyncio.Event = field(default_factory=asyncio.Event)     # part of the turn, or handed back
 
     def hand_back(self) -> None:
+        if self.frame.get("_his") is not None:
+            self.frame["_his"].begins = False
         self.inbox.put_nowait(self.frame)
         self.settle()
 
@@ -54,6 +59,37 @@ _open: dict[str, list[Steer]] = {}
 _taken: list[Steer] = []           # taken by a turn, not yet part of it nor handed back
 
 
+#: The id its window gave the newest message the turn under way has read (`user_message.client_id`), so that an error can
+#: say whose turn failed: a window can't tell from the order it sent them in. One list for all of a turn's tasks.
+_read: contextvars.ContextVar[list | None] = contextvars.ContextVar("message_the_turn_read", default=None)
+
+
+@contextlib.contextmanager
+def reading(frame: dict):
+    """A turn on this message runs. What a task it leaves behind says later is about no message."""
+    newest: list = [None]
+    token = _read.set(newest)
+    try:
+        read(frame)
+        yield
+    finally:
+        newest[0] = None
+        _read.reset(token)
+
+
+def read(frame: dict) -> None:
+    """The turn has read this message too; one without an id (the iPhone's) leaves the one before it standing."""
+    newest, given = _read.get(), frame.get("client_id")
+    if newest is not None and isinstance(given, str) and 0 < len(given) <= 64:
+        newest[0] = given
+
+
+def answers() -> str | None:
+    """The message the turn under way answers, by its window's id; None when no window gave one (a scheduled task, the
+    iPhone, a resumed task)."""
+    return (_read.get() or [None])[0]
+
+
 def open_box(conversation_id: str) -> None:
     _open[conversation_id] = []
 
@@ -68,15 +104,17 @@ def put(conversation_id: str, steer: Steer) -> bool:
 
 
 def waiting(conversation_id: str) -> bool:
-    return bool(_open.get(conversation_id))
+    return any(its is None or not its.unsaid for its in (s.frame.get("_his") for s in _open.get(conversation_id) or []))
 
 
 def take(conversation_id: str) -> list[Steer]:
-    """Everything in the box, in the order it came; the box stays open for the rest of the turn."""
+    """Everything in the box, in the order it came, but for a call's sentence he took back; the box stays open for the
+    rest of the turn."""
+    from server.services import voice
     box = _open.get(conversation_id)
     if not box:
         return []
-    taken, box[:] = list(box), []
+    taken, box[:] = [steer for steer in box if voice.begins(steer.frame)], []
     _taken.extend(taken)
     return taken
 
@@ -120,4 +158,5 @@ def insertable(frame: dict) -> bool:
     """Plain text only: a message with images or an attachment waits for its own turn, as before. So does one bringing
     back a side chat's reply (SIDE-2, `from_side_chat`): only its own turn checks it (`side_chats.brought_back`)."""
     return bool(str(frame.get("content") or "").strip()) and not frame.get("images") \
-        and not str(frame.get("attached_context") or "").strip() and not frame.get("from_side_chat")
+        and not str(frame.get("attached_context") or "").strip() and not protocol.attached(frame) \
+        and not frame.get("from_side_chat")

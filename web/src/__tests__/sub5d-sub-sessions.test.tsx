@@ -184,20 +184,20 @@ describe("a sub-session that ended without finishing", () => {
       const icon = within(row(id)!).getByRole("img", { name: `subTree.status.${id}` });
       expect(icon).toHaveAttribute("title", `subTree.status.${id}`);
       expect(icon).toHaveAttribute("data-look", "hollow-ring");
-      expect(icon.querySelector(".animate-spin, .animate-pulse")).toBeNull();
+      expect(icon.querySelector("canvas")).toBeNull();
     }
     const done = within(row("finished")!).getByRole("img", { name: "subTree.status.done" });
     expect(done).toHaveAttribute("data-look", "check");
   });
 
-  it("one that finished but is still reporting reads at work: a running ring labelled reporting, and the tree is busy", () => {
+  it("one that finished but is still reporting reads at work: the moving dots labelled reporting, and the tree is busy", () => {
     const reporting = metaFrom([
       { conversation_id: "cmd", title: "", message_count: 1 },
       { conversation_id: "rep", title: "", message_count: 1, parent_id: "cmd", state: "working", reporting: true },
     ]);
     render(<Sidebar {...baseProps} threads={[{ id: "cmd", title: "c" }, { id: "rep", title: "r" }]} meta={reporting} />);
     const icon = within(row("rep")!).getByRole("img", { name: "subTree.status.reporting" });
-    expect(icon).toHaveAttribute("data-look", "spinning-ring");
+    expect(icon).toHaveAttribute("data-look", "dots");
     expect(startsOpen("cmd", buildForest(["cmd", "rep"], reporting), reporting)).toBe(true);
   });
 
@@ -208,20 +208,17 @@ describe("a sub-session that ended without finishing", () => {
 });
 
 describe("the status icon", () => {
-  it("moves while running or waiting, and stays still with reduced motion asked for", () => {
-    const { rerender } = render(<SubStatusIcon status="running" />);
-    expect(screen.getByRole("img", { name: "subTree.status.running" })).toHaveAttribute("data-motion", "moving");
-    expect(screen.getByRole("img").querySelector(".animate-spin")).not.toBeNull();
-    rerender(<SubStatusIcon status="waiting" />);
-    expect(screen.getByRole("img").querySelector(".animate-pulse")).not.toBeNull();
-    cleanup();
-    reducedMotion(true);
-    for (const status of ["running", "waiting", "done"] as const) {
+  it("moves only while it works; the wait and the end are still", () => {
+    for (const status of ["running", "reporting"] as const) {
       render(<SubStatusIcon status={status} />);
       const icon = screen.getByRole("img", { name: `subTree.status.${status}` });
       expect(icon).toHaveAttribute("title", `subTree.status.${status}`);
-      expect(icon).toHaveAttribute("data-motion", "still");
-      expect(icon.querySelector(".animate-spin, .animate-pulse")).toBeNull();
+      expect(icon.querySelector("canvas[data-mark='think']")).not.toBeNull();
+      cleanup();
+    }
+    for (const status of ["waiting", "done", "stopped", "failed", "interrupted"] as const) {
+      render(<SubStatusIcon status={status} />);
+      expect(screen.getByRole("img", { name: `subTree.status.${status}` }).querySelector("canvas, [class*='animate-']")).toBeNull();
       cleanup();
     }
   });

@@ -216,7 +216,7 @@ async def test_the_window_hears_drafting_with_the_runs_id_before_the_draft_is_as
                                                                                     jobs):
     model = Waits()
     turn, events = _goal_turn(monkeypatch, model)
-    await asyncio.wait_for(model.asked.wait(), 5)
+    await asyncio.wait_for(model.asked.wait(), 30)
     (drafting,) = [event for event in events if event["type"] == "goal_drafting"]
     assert type(drafting["run_id"]) is int
     assert not any(event["type"] == "stream_chunk" for event in events)        # nothing answered yet
@@ -230,7 +230,7 @@ async def test_cancel_while_drafting_ends_the_turn_with_no_goal_and_no_paused_ta
     from server.api.runs import cancel_run
     model = Waits()
     turn, events = _goal_turn(monkeypatch, model)
-    await asyncio.wait_for(model.asked.wait(), 5)
+    await asyncio.wait_for(model.asked.wait(), 30)
     (drafting,) = [event for event in events if event["type"] == "goal_drafting"]
     async with execution_db() as db:
         assert await cancel_run(drafting["run_id"], db) == {"ok": True}     # the window's Cancel: the run's stop

@@ -27,6 +27,7 @@ the window talks to it over the socket as to any conversation.
 from __future__ import annotations
 
 import logging
+import sys
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -36,7 +37,7 @@ from server.db import session as db_session
 from server.db.companion_models import ConversationContext
 from server.db.models import ArslanMessage, ArslanSummary, Run
 from server.orchestrator import untrusted
-from server.services import phone_ids, sub_sessions
+from server.services import net_policy, phone_ids, sub_sessions
 from server.services.memory_history import eligible_messages
 
 logger = logging.getLogger(__name__)
@@ -100,7 +101,8 @@ async def _started_marked(db, parent_id: str, branch: int) -> bool:
     if unclean is not None:
         return True
     part = await _part(db, parent_id, branch)
-    return untrusted.folds_outside([part.summary.summary if part.summary else "", *(m.content for m in part.messages)])
+    return bool(part.summary and untrusted.outside_summary(part.summary.summary)) or untrusted.folds_outside(
+        m.content for m in part.messages)
 
 
 def _item(row: ConversationContext, message_count: int, last_at) -> dict:
@@ -150,6 +152,7 @@ async def create(db, parent_id: str, branch_message_id: int | None) -> dict:
         await db.flush()
         made = _item(row, 0, None)
         await db.commit()
+    net_policy.hand_on(parent_id, made["conversation_id"])
     return made
 
 
@@ -168,6 +171,14 @@ async def listing(db, parent_id: str) -> list[dict]:
     return [_item(row, *said.get(row.id, (0, None))) for row in rows]
 
 
+async def took_in_others(db, conversation_id: str, *, but: int | None = None) -> bool:
+    """Whether a run of the conversation, `but` this one, took in more than INB2's list (`runs.read_outside`; NULL, a run
+    still going or one that crashed, counts)."""
+    return await db.scalar(select(Run.id).where(Run.conversation_id == conversation_id, or_(
+        Run.read_outside.is_(None), Run.read_outside.is_(True)), *([Run.id != but] if but is not None else [])).limit(1)
+    ) is not None
+
+
 async def carries_outside(db, conversation_id: str) -> bool:
     """SIDE-2's seam (⓪Plan, 2026-11-14): "Bring back to main" puts a side chat's reply into the main input framed as a
     quote, and the main turn that sends it starts as having read outside content when this is true: the side chat
@@ -176,8 +187,7 @@ async def carries_outside(db, conversation_id: str) -> bool:
     row = await db.get(ConversationContext, conversation_id)
     if row is None or row.outside_at_start is not False:
         return True
-    return await db.scalar(select(Run.id).where(Run.conversation_id == conversation_id, or_(
-        Run.read_outside.is_(None), Run.read_outside.is_(True))).limit(1)) is not None
+    return await took_in_others(db, conversation_id)
 
 
 #: A user message brought back from a side chat that carries outside content (`brought_back`), as stored in
@@ -208,3 +218,27 @@ async def brought_back(conversation_id: str, side_id) -> bool:
     except Exception:  # noqa: BLE001 — fails closed: what can't be checked carries outside content
         logger.warning("from_side_chat %s could not be checked: treated as outside content", side_id, exc_info=True)
         return True
+
+
+async def brings_a_site(conversation_id: str, side_id, text: str) -> bool:
+    """A reply brought back from a side chat of this conversation that carries no outside content (`brought_back` said
+    no) can still name a site that chat only knows from a tool's result. The site is no more the user's here than it was
+    there, so the message is stored as `BACK_SOURCE`, with no mark, and this conversation is told where the site is from.
+    So is one from a side chat that is deleted before this has looked at it: nothing says any more what it was shown."""
+    from server.orchestrator import memory, untrusted
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            row = await db.get(ConversationContext, side_id)
+        if not sub_sessions.is_deleted(side_id, row):
+            if row is None or row.kind != sub_sessions.SIDE or row.parent_id != conversation_id:
+                return False
+            untrusted.note_history(side_id, (await memory.assemble_working_context(
+                side_id, budget=sys.maxsize, reads=False))["history"])   # after a restart; all of it, not one turn's budget
+            if not await net_policy.names_a_shown_site(side_id, text):
+                async with db_session.AsyncSessionLocal() as db:
+                    if not sub_sessions.is_deleted(side_id, await db.get(ConversationContext, side_id)):
+                        return False
+    except Exception:  # noqa: BLE001 — fails closed: what can't be checked isn't the user's
+        logger.warning("from_side_chat %s: its sites could not be checked", side_id, exc_info=True)
+    net_policy.hand_on(side_id, conversation_id)
+    return True

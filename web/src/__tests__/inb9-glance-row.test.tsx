@@ -1,5 +1,5 @@
 /** INB9-a (v0.1.64): a conversation waiting on a 👀 a job's acceptance sheet left (the server's `waiting_on: "glance"`)
- *  says so: an eye in the amber ring, ranked after a card and an away entry and before a stopped job's reminder. */
+ *  says so: an eye in the ring, ranked after a card and an away entry and before a stopped job's reminder. */
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

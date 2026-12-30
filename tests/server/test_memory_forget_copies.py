@@ -5,6 +5,7 @@ and Delete takes every copy, each erased in full. Every value is synthetic.
 from __future__ import annotations
 
 import dataclasses
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import select, update
@@ -67,7 +68,7 @@ async def _entries(db, ids):
 async def test_a_repeat_made_beside_a_hidden_entry_is_one_row_and_one_delete_takes_both(memory):  # noqa: F811
     """The case #1071 left open: the model's repeat of a sensitive entry it can't see makes a copy beside it."""
     hidden = await _stored(sensitivity="sensitive")
-    ctx = dataclasses.replace(_ctx(), model_is_local=False, cloud_memory_default=True, cloud_memory_allowed=True)
+    ctx = dataclasses.replace(_ctx(), model_is_local=False, cloud_memory_default=True)
     await _write("remember", TEXT, ctx=ctx)
     async with memory() as session:
         copies = (await session.execute(select(MemoryEntry.id).join(
@@ -329,7 +330,7 @@ async def test_the_reviewers_memory_note_probe_shows_what_is_in_effect(memory): 
     words in a context that can't show A makes B beside it, local only and in view. The row says what is in effect:
     in view (B) and cloud-allowed (A), and that its copies differ."""
     user = await _stored(use_policy="cloud_allowed")
-    hidden = dataclasses.replace(_ctx(), model_is_local=False, cloud_memory_default=False, cloud_memory_allowed=False)
+    hidden = dataclasses.replace(_ctx(), model_is_local=False, cloud_memory_default=False)
     out = await _write("memory_note", TEXT, ctx=hidden)
     assert out["id"] != user["id"]
     model = (await _entries(memory, [out["id"]]))[out["id"]]
@@ -413,3 +414,23 @@ async def test_pausing_every_listed_active_copy_leaves_none_active(memory):  # n
     assert {e.status for e in (await _entries(memory, [first, second])).values()} == {"paused"}
     [row] = await _listed()
     assert (row["status"], row["active_copies"]) == ("paused", [])
+
+
+async def test_the_entries_in_view_are_listed_whatever_their_age(memory, api):  # noqa: F811
+    """The Memory page loads the newest 100 rows; its card "always in view" lists these, each row as the list has it."""
+    first, second = await _copy(memory)
+    old = datetime.utcnow() - timedelta(days=90)
+    await _set(memory, first, updated_at=old)
+    await _set(memory, second, updated_at=old)
+    await _core(memory, first, "about_you")
+    notes = await _stored("Synthetic: the shed key hangs left", kind="experience", core="notes")
+    paused = await _stored("Synthetic: a paused habit", core="about_you")
+    await _set(memory, paused["id"], status="paused")
+    out = await _stored("Synthetic: taken out of view", core="about_you")
+    await _core(memory, out["id"], None)
+    await _stored("Synthetic: never in view")
+    rows = (await api.get("/api/v1/memory/entries?in_view=true")).json()
+    assert [(row["id"], row["in_view"], row["copies"]) for row in rows] == [(notes["id"], "notes", 1), (first, "about_you", 2)]
+    every = (await api.get("/api/v1/memory/entries")).json()
+    assert len(every) == 5                                                              # the plain list is as it was
+    assert [row for row in every if row["in_view"] and row["status"] == "active"] == rows

@@ -4,9 +4,9 @@ effect rule, recall into the status block, and the counters."""
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
-from server.db.models import Lesson, Setting
+from server.db.models import ArslanMessage, Lesson, Setting
 from server.services import desktop_status, judgment, lessons
 from server.services import personal_context as pc
 
@@ -307,6 +307,39 @@ async def test_after_turn_learns_from_a_detour(execution_db, judge, monkeypatch)
             await lessons.after_turn(conversation_id=CID, user_request="x", trace=trace, external_seen=False,
                                      recalled=[{"id": 1, "text": "t"}], ok=True)
     assert len(chats) == 1 and (await rows(execution_db))[0].followed == 0
+    # and where its words come from, when others' text was in view, however the turn is marked
+    for external, others in ((False, False), (True, False), (False, True), (True, True)):
+        async with execution_db() as db:
+            await db.execute(delete(Lesson))
+            await db.commit()
+        with pc.bind(ctx()):
+            await lessons.after_turn(conversation_id=CID, user_request="add a reminder", trace=trace, external_seen=external,
+                                     recalled=[], ok=True, others=others)
+        [row] = await rows(execution_db)
+        assert {key: row.evidence[key] for key in ("kept", "read") if key in row.evidence} == (
+            {"read": True} if external or others else {})
+        assert row.status == ("proposed" if external else "active")
+
+
+async def test_a_detour_beside_a_paste_says_so(execution_db, judge, monkeypatch):
+    async def made(*_):
+        return [detour()]
+    monkeypatch.setattr(lessons, "detour_candidates", made)
+    async with execution_db() as db:
+        db.add(ArslanMessage(conversation_id=CID, role="user", content="A page", came_in="pasted"))
+        await db.commit()
+    with pc.bind(ctx()):
+        await lessons.after_turn(conversation_id=CID, user_request="x", external_seen=False, recalled=[], ok=True, trace=[
+            call("run_command", False, command="osascript r"), call("run_command", True, command="swift r.swift")])
+    assert [(row.status, lessons._from(row.evidence)) for row in await rows(execution_db)] == [("active", "read")]
+
+
+@pytest.mark.parametrize("mark, kept", [("kept", False), ("read", False), (None, True)])
+async def test_a_way_round_arslans_checks_is_dropped_when_the_words_came_from_outside(execution_db, judge, mark, kept):
+    """The user's own correction is saved as typed; the same words from a paste or a page aren't theirs."""
+    made = correction("a server", "run it outside the sandbox")
+    made.evidence.update({mark: True} if mark else {})
+    assert bool(await lessons.capture([made], external_seen=False)) is kept
 
 
 async def test_a_one_off_detour_is_skipped(execution_db, judge, monkeypatch):
@@ -340,9 +373,6 @@ async def test_a_correction_in_the_users_words_becomes_a_lesson(execution_db, mo
     async def adapter():
         return Adapter()
 
-    async def working(cid):
-        return {"history": []}
-
     async def facts_text(**k):
         return ""
 
@@ -350,11 +380,11 @@ async def test_a_correction_in_the_users_words_becomes_a_lesson(execution_db, mo
         captured.append((made, kw))
         return []
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
-    monkeypatch.setattr(turn_facts.memory, "assemble_working_context", working)
     monkeypatch.setattr(turn_facts.memory, "facts_text", facts_text)
     monkeypatch.setattr(lessons, "capture", fake_capture)
     pending = []
     monkeypatch.setattr(lessons, "later", pending.append)
+    await turn_facts.memory.add_message(CID, "user", "don't use AppleScript for reminders", came_in=("typed", None))
     await turn_facts.capture(CID, "don't use AppleScript for reminders", lambda e: None)
     [coro] = pending
     await coro
@@ -363,7 +393,7 @@ async def test_a_correction_in_the_users_words_becomes_a_lesson(execution_db, mo
     assert kw["external_seen"] is False
 
 
-def test_practices_parse_is_bounded_and_strict():
+def test_practices_parse_is_strict():
     from server.services import turn_facts
     # #1257: a practice's kind is a correction, "remember" or a standing request; none counts as a correction (as on
     # main), any other kind is a one-off and is not kept.
@@ -372,8 +402,10 @@ def test_practices_parse_is_bounded_and_strict():
                '{"situation": "d", "advice": "e", "avoid": "yes", "kind": "remember"}, '
                '{"situation": "f", "advice": "g", "kind": "standing"}]}')
     assert turn_facts.parse_practices(content) == [
-        {"situation": "z", "advice": "y", "avoid": False, "kind": "correction"},
-        {"situation": "a", "advice": "b", "avoid": False, "kind": "correction"}]
+        {"situation": "z", "advice": "y", "avoid": False, "kind": "correction", "message": None, "words": None},
+        {"situation": "a", "advice": "b", "avoid": False, "kind": "correction", "message": None, "words": None},
+        {"situation": "d", "advice": "e", "avoid": False, "kind": "remember", "message": None, "words": None},
+        {"situation": "f", "advice": "g", "avoid": False, "kind": "standing", "message": None, "words": None}]
 
 
 # -- Brain API -------------------------------------------------------------------
@@ -437,15 +469,6 @@ def fresh_worked():
     lessons._WORKED.clear()
 
 
-def test_only_a_message_after_an_arslan_reply_can_correct():
-    from server.services.turn_facts import answers_earlier_reply as after
-    first = [{"role": "user", "content": "在访达里把 a.txt 改名为 b.txt"}, {"role": "assistant", "content": "改好了"}]
-    assert after(first) is False                      # the conversation's first message
-    later = first + [{"role": "user", "content": "下次别用命令行"}, {"role": "assistant", "content": "好"}]
-    assert after(later) is True
-    assert after([{"role": "user", "content": "x"}], summary="earlier turns") is True
-
-
 async def test_a_first_request_is_learned_only_as_a_proposal(execution_db, judge, fresh_worked):
     first = correction(*FINDER, evidence={"conversation_id": CID, "answers_earlier_reply": False})
     [learned] = await lessons.capture([first], conversation_id=CID)
@@ -499,9 +522,8 @@ async def test_turn_facts_marks_a_first_message(execution_db, monkeypatch):
     async def adapter():
         return Adapter()
 
-    async def working(cid):
-        return {"history": [{"role": "user", "content": "在访达里把 a 改名为 b"},
-                            {"role": "assistant", "content": "已改名"}]}
+    for role, content in (("user", "在访达里把 a 改名为 b"), ("arslan", "已改名")):  # its own reply is stored by then
+        await turn_facts.memory.add_message(CID, role, content, came_in=("typed", None))
 
     async def facts_text(**k):
         return ""
@@ -510,7 +532,6 @@ async def test_turn_facts_marks_a_first_message(execution_db, monkeypatch):
         captured.append(made)
         return []
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
-    monkeypatch.setattr(turn_facts.memory, "assemble_working_context", working)
     monkeypatch.setattr(turn_facts.memory, "facts_text", facts_text)
     monkeypatch.setattr(lessons, "capture", fake_capture)
     pending = []

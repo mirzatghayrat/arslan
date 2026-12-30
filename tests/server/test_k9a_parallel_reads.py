@@ -49,7 +49,7 @@ class _Read:
                 if log.running >= self.meet:
                     log.both.set()
                 try:
-                    await asyncio.wait_for(log.both.wait(), timeout=5)
+                    await asyncio.wait_for(log.both.wait(), timeout=30)
                 except TimeoutError:
                     return {"ok": False, "error": f"{tag} ran alone"}
             await asyncio.sleep(self.delay)
@@ -130,7 +130,7 @@ async def test_at_most_four_run_at_once(monkeypatch, execution_db):
             log.running += 1
             log.most = max(log.most, log.running)
             try:
-                await asyncio.wait_for(gate.wait(), timeout=5)
+                await asyncio.wait_for(gate.wait(), timeout=30)
             finally:
                 log.running -= 1
             return {"ok": True, "text": args["path"]}

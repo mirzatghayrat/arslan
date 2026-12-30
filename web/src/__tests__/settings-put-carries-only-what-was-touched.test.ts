@@ -108,7 +108,6 @@ describe("every settings field the UI can edit is mappable", () => {
       orchestrator_shell_enabled: { orchestratorShellEnabled: false },
       default_permission_mode: { defaultPermissionMode: "ask" },
       background_job_budget: { backgroundJobBudget: "lean" },
-      embedding_config_id: { embeddingConfigId: "1" },
       router_config_id: { routerConfigId: "1" },
       vision_config_id: { visionConfigId: "1" },
       keep_awake_enabled: { keepAwakeEnabled: false },
@@ -135,8 +134,12 @@ describe("every settings field the UI can edit is mappable", () => {
       folder_rules_enabled: { folderRulesEnabled: true },
       goal_mode: { goalMode: true },
       voice_input_locale: { voiceInputLocale: "zh-CN" },
-      voice_mode: { voiceMode: "conversation" },
+      voice_mode: { voiceMode: "off" },
       voice_endpoint_silence_ms: { voiceEndpointSilenceMs: 1200 },
+      call_language: { callLanguage: "en-US" },
+      voice_english: { voiceEnglish: "bm_daniel" },
+      voice_google_config_id: { voiceGoogleConfigId: "3" },
+      voice_google_voice: { voiceGoogleVoice: "Kore" },
       tool_timeout_s: { toolTimeoutS: 45 },
     };
 

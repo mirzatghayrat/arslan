@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import stat
 import weakref
 from pathlib import Path
@@ -154,16 +155,17 @@ def manifest_lock() -> asyncio.Lock:
 
 
 def record(key: str, *, by: str, files: dict[str, str] | None, written: dict[str, str] | None = None,
-           hooks: list[str] | None = None, hook_rows: list[dict] | None = None) -> None:
+           hooks: list[str] | None = None, hook_rows: list[dict] | None = None, going_in: bool = False) -> None:
     """Load, change and save with no await between, so two writers in the event loop never interleave. `written`:
     the hashes of what Arslan just wrote into the folder (an install); otherwise what is kept stays. `hooks` (an
     install): the events of the frontmatter hooks stripped from Arslan's copy, for its card; otherwise kept.
-    `hook_rows` (HOOK-1): those hooks as stored, each with its switch (`plugin_hooks`); otherwise kept. Never run."""
+    `hook_rows` (HOOK-1): those hooks as stored, each with its switch (`plugin_hooks`); otherwise kept. Never run.
+    `going_in`: an install whose row isn't stored yet, so `sync` knows what a crash left of one."""
     skills = entries()
     kept = hooks if hooks is not None else (skills.get(key) or {}).get("hooks")
     rows = hook_rows if hook_rows is not None else (skills.get(key) or {}).get("hook_rows")
     skills[key] = {"by": by, "files": files, **({"hooks": list(kept)} if kept else {}),
-                   **({"hook_rows": list(rows)} if rows else {})}
+                   **({"hook_rows": list(rows)} if rows else {}), **({"going_in": True} if going_in else {})}
     mine = _written()
     if written is not None:
         mine[key] = written
@@ -393,7 +395,9 @@ async def _sync(names: list[str], reads: dict, known: dict) -> dict[str, str]:
     status: dict[str, str] = {}
     # The manifest changes only after the rows' commit: a failure on the way leaves the rows as they were and the
     # manifest too, never a row whose entry is gone (and an entry with no row reads as nothing).
+    from server.services import capability_install
     later: dict[str, dict | None] = {}
+    clear_unfinished()
     async with db_session.AsyncSessionLocal() as db:
         keys = sorted(set(names) | set(known))
         packs = {p.key: p for p in (await db.execute(select(SkillPack).where(SkillPack.key.in_(keys)))).scalars()}
@@ -402,6 +406,9 @@ async def _sync(names: list[str], reads: dict, known: dict) -> dict[str, str]:
             if known[key].get("by") == OTHER:
                 if pack is not None and pack.category == OTHER_TOOL:
                     await db.delete(pack)
+                later[key] = None
+                continue
+            if pack is None and known[key].get("going_in"):     # a crash came before its folder was in place
                 later[key] = None
                 continue
             if pack is not None:
@@ -416,6 +423,10 @@ async def _sync(names: list[str], reads: dict, known: dict) -> dict[str, str]:
             read = reads.get(key)
             if pack is None:
                 if read is None:
+                    continue
+                if known.get(key, {}).get("going_in") and still_arslans(key):      # an install a crash cut short
+                    capability_install.to_trash(folder(key), prefix="Arslan leftover skill files")
+                    later[key] = None
                     continue
                 info = read["info"]
                 db.add(SkillPack(key=key, name=info["name"], category=OTHER_TOOL, description=info["description"],
@@ -558,6 +569,17 @@ async def approve(key: str, shown: str) -> None:
         # HOOK-1: a folder's own hooks are stored with what was approved, each switch as its record kept it.
         record(key, by=by, files=read["files"],
                **({"hook_rows": _hook_rows(known[key], read)} if read["hook_rows"] else {}))
+
+
+#: A skill being written, beside its place until it is whole (`skill_import.install_prepared`): no reader takes it.
+NEW = ".arslan-new-"
+
+
+def clear_unfinished() -> None:
+    """What a crash left of a skill being written. Under `manifest_lock()`, so none is being written now."""
+    for leftover in root().glob(f"{NEW}*"):
+        if not leftover.is_symlink():
+            shutil.rmtree(leftover, ignore_errors=True)
 
 
 def write_new(base: Path, expected: dict[str, str]) -> dict[str, str]:

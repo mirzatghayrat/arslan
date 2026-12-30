@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from server.services import command_sandbox, project_verify, run_temp, terminal_exec
+from tests.server.conftest import begun
 
 VENV = Path(sys.prefix)
 CANARY = "PROJ-CANARY-1188"
@@ -735,7 +736,7 @@ subprocess.Popen([sys.executable, '-c', code, 'TOKEN-1188-SURVIVOR'], start_new_
                       stdout=sp.DEVNULL, stderr=sp.DEVNULL)
     try:
         marker = await _until_marker(box)
-        await asyncio.sleep(0.5)
+        await begun(lambda: len([p for p in marker.parent.iterdir() if p.name.startswith("w")]) > 1, "the writer")
     finally:
         server.kill()
         server.wait()

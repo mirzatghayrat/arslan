@@ -13,6 +13,7 @@ import ReplyArtifacts from "../components/reply/ReplyArtifacts";
 import RunReplay from "../components/RunReplay";
 import { workbenchMessages } from "../locales/workbench";
 import { initialArslanState, useArslanStore } from "../stores/arslanStore";
+import { useLook } from "../components/look/look";
 import { useWorkbench } from "../stores/workbenchStore";
 
 const picture = (i = 1, from_tool = { server: "Playwright", tool: "browser_take_screenshot" }): StoredArtifact => ({
@@ -41,7 +42,7 @@ function live() {
 }
 
 describe("pictures from a connected server's tool", () => {
-  it("shows live with its source, as a preview that opens in the reader, and is no file card", async () => {
+  it("shows live with its source, as a preview that opens large, and is no file card", async () => {
     live();
     expect(reply().pictures).toHaveLength(2);                 // same title and key: still two pictures
     expect(reply().files).toEqual([]);
@@ -52,7 +53,8 @@ describe("pictures from a connected server's tool", () => {
     expect(made.mock.calls[0][0].type).toBe("image/png");
     expect(screen.queryByTestId("file-card")).toBeNull();
     fireEvent.click(shown);
-    expect(useWorkbench.getState().reader).toMatchObject({ kind: "artifact", file: { filename: picture(1).filename } });
+    expect(useLook.getState()).toMatchObject({ at: 0, list: [1, 2].map((n) => ({ kind: "artifact", file: { filename: picture(n).filename } })) });
+    expect(useWorkbench.getState()).toMatchObject({ open: false, reader: null });
   });
 
   it("shows the same after a reload", async () => {

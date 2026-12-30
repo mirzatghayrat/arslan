@@ -202,7 +202,7 @@ def settings(switch, monkeypatch):
 def _moved_during_preflight(monkeypatch, now: dict, **moved) -> None:
     """NET-b's preflight, a stage after the card, is where the setting moves (its card waiting); the user also says
     no to the host. What the gate reads there afterwards is recorded."""
-    async def preflight(command, conversation_id):
+    async def preflight(command, conversation_id, **kw):
         now.update(moved)
         now["inside"].append(await permissions._chosen(CONV))
         return {"hosts": ["evil.example"], "note": "refused evil.example"}

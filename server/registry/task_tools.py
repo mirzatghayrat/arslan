@@ -30,7 +30,7 @@ class StartBackgroundWorkExecutor:
     key = "start_background_work"
 
     async def execute(self, args: dict) -> dict:
-        from server.services import background_jobs, permissions
+        from server.services import background_jobs, execution_context, permissions
         conversation_id = _conversation_id()
         # S1 (R7): never from a scheduled run, which binds no card surface (the tool is not offered there).
         if conversation_id is None or background_jobs.inside_job() or permissions.current_asker() is None:
@@ -41,7 +41,8 @@ class StartBackgroundWorkExecutor:
         waiting = background_jobs.active_count() >= background_jobs.MAX_CONCURRENT
         from server.orchestrator import untrusted
         job = await background_jobs.start(conversation_id, goal, [c for c in criteria if isinstance(c, dict)],
-                                          outside_seen=untrusted.turn_so_far())   # S64-0: this turn's mark
+                                          outside_seen=untrusted.turn_so_far(),   # S64-0: this turn's mark
+                                          by_run=execution_context.current_run_id())
         from server.services import hands_service
         hands_service.carry_stop_to(job.job_id)   # H3: a stopped turn's job is stopped too (before it runs)
         when = ("The job is queued behind other background work and starts when one finishes"

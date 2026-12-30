@@ -25,7 +25,7 @@ from tests.server.memory_outcome import became, version_of  # noqa: F401
 
 TEXT = "Synthetic: the user takes the early train"
 OFF = {"no_memory": True}
-CLOUD = {"model_is_local": False, "cloud_memory_default": True, "cloud_memory_allowed": True}
+CLOUD = {"model_is_local": False, "cloud_memory_default": True}
 
 # writer -> (tool, extra args, kind, core)
 WRITERS = {
@@ -154,7 +154,7 @@ async def test_i1_a_noticed_repeat_lands_on_a_restricted_entry_unchanged_and_say
     never stored again beside it."""
     from server.services import turn_facts
     hidden_id = await _hidden_twin(memory, "remember", "secret-never")
-    with pc.bind(dataclasses.replace(_ctx(), auto_activate_noticed=True, cloud_memory_allowed=True)):
+    with pc.bind(dataclasses.replace(_ctx(), auto_activate_noticed=True, cloud_memory_default=True)):
         assert await turn_facts.save_facts([{"content": TEXT}]) == []
     assert [row.id for row in await _rows(memory, TEXT)] == [hidden_id]
 
@@ -233,7 +233,7 @@ async def test_the_users_yes_to_an_entry_made_beside_a_hidden_one_takes_effect(m
     """Round 1, F3: that entry has no key, and accepting it with its own words was refused as another's. (A twin live in
     the same set still refuses the yes: two live entries would say the same, 0103's known refusal.)"""
     await _hidden_twin(memory, "remember", "sensitive")                        # outside the set
-    out = await _write("memory_note", TEXT, present=False)                     # not present: it waits
+    out = await _write("memory_note", TEXT, entry={"sensitive": True})         # it waits
     async with memory() as session:
         [proposal] = (await session.scalars(select(MemoryProposal).where(
             MemoryProposal.target_entry_id == out["id"], MemoryProposal.status == "pending"))).all()
@@ -406,8 +406,7 @@ async def test_an_explicit_save_is_the_users_yes_for_status_only(memory, field, 
 # The cross-writer differential (the audit's spec) is test_memory_cross_writer.py, a file of its own so CI's per-file
 # workers run it beside this one.
 
-REASONS = {"none": {}, "sensitive": {"entry": {"sensitive": True}}, "away": {"present": False},
-           "outside": {"outside": True}}
+REASONS = {"none": {}, "sensitive": {"entry": {"sensitive": True}}, "outside": {"outside": True}}
 
 
 async def _own(writer, reason, ctx, text=TEXT):

@@ -25,7 +25,6 @@ _PLAIN_KEYS = (
                # v0.1.64 ROUTE1: "pending" when migration 0086 cleared the old model roles; Settings says so once, then
                # writes "seen".
                "model_roles_reset_notice",
-               "embedding_config_id",
                # Per-task model slots (spec ②). Registered here AND on both
                # pydantic schemas — being on only one is how github_token became
                # a settings field that looked saveable and was not.
@@ -42,22 +41,28 @@ _PLAIN_KEYS = (
                # K10-1: a folder's rules in each turn ("true" | "false"; default on). The UI comes with L11-0.
                "folder_rules_enabled",
                # L7 (v0.1.64): goal mode, `/goal` in chat ("true" | "false"; default off). Read only by `/goal` parsing
-               # (L7-3). DELETE-BY: v0.1.68, the default goes to the user after the bench (L7 card, Q6; v0.1.66:
-               # plan B10 keeps it off until G4 and G5 land and G1 has data). Re-dated 2026-12-14 (owner): the
-               # bench decision on the default not met (it follows plan B10).
+               # (L7-3). The user decided on 2026-12-24 that it stays off until its effect is measured and a goal that
+               # waits for review can be accepted.
                "goal_mode",
                # SBX-6a (the user's decision, 2026-11-02: off by default, as Anthropic's, with a switch): sandboxed commands may ask
-               # macOS's certificate trust service ("true" | "false"; default off). Its switch is in Settings › What
-               # Arslan can do › Terminal (SBX settings), written by PUT /settings only.
+               # macOS's certificate trust service ("true" | "false"; default off). Its switch is in Settings ›
+               # Permissions › "Allow system certificate checks in the sandbox", written by PUT /settings only.
                "sandbox_system_certificates",
                # SBX-6a (the user's decision, 2026-11-02): the LAN devices sandboxed commands may reach through the proxy,
                # a JSON list of {"host"?: name, "address": IP} (default empty: the LAN stays refused). Read here; written
                # only by trusted_devices (the Settings list and a card's answer), never by PUT /settings.
                "sandbox_trusted_devices",
                # NET-a (v0.1.64): the sites every sandboxed command may reach, a JSON list of hosts (default empty),
-               # checked and kept in one spelling when PUT /settings saves it (SettingsIn). NET-b: Settings › Sandbox › Sites edits it (SandboxNetworkPanel).
+               # checked and kept in one spelling when PUT /settings saves it (SettingsIn). NET-b: Settings › Permissions › Sites commands may always reach edits it (SandboxNetworkPanel).
                "sandbox_allowed_sites",
                "voice_input_locale", "voice_mode", "voice_endpoint_silence_ms",
+               # The one language of a call, for the ear and the voice: a locale (empty: the app's language).
+               "call_language",
+               # Which of the English voices made on this Mac a call has (empty: the first).
+               "voice_english",
+               # A call's voice: the id of the Gemini key Google's voice uses (empty: the Mac's own voice, and nothing
+               # Arslan says goes to Google), and the name of that voice.
+               "voice_google_config_id", "voice_google_voice",
                # v0.1.66 (7): seconds a tool may run when it declares no limit of its own (default 20; 10-120).
                "tool_timeout_s")
 # Integer keys, handled like _PLAIN_KEYS but round-tripped through int() on read.
@@ -249,7 +254,7 @@ async def desktop_notifications_enabled(session: AsyncSession) -> bool:
 
 
 async def memory_in_conversations(session: AsyncSession) -> bool:
-    """"Remember me and use it in conversations" (0.1.52 P4a, user decision D1).
+    """"Remember what I say and use it in chats" (0.1.52 P4a, user decision D1).
     Default ON: what Arslan remembers reaches the chosen model, cloud models
     included; sensitive entries also need `sensitive_memory_in_conversations`. Only
     an explicit 'false' turns it off (back to the 0.1.51 behaviour)."""
@@ -258,7 +263,7 @@ async def memory_in_conversations(session: AsyncSession) -> bool:
 
 
 async def sensitive_memory_in_conversations(session: AsyncSession) -> bool:
-    """"Use sensitive entries too" (v0.1.67, the user's decision, 2026-12-16): one switch for every conversation, in
+    """"Use private things too" (v0.1.67, the user's decision, 2026-12-16): one switch for every conversation, in
     place of the old per-conversation tick. Default OFF, and only an explicit 'true' turns it on. It covers the model
     in use, cloud models included, and works only while `memory_in_conversations` is on (`sensitive_memory_allowed`).
     An entry kept for this Mac only (`local_only`) still never reaches a cloud model. Restoring a backup turns it off."""
@@ -266,12 +271,12 @@ async def sensitive_memory_in_conversations(session: AsyncSession) -> bool:
 
 
 async def sensitive_memory_allowed(session: AsyncSession) -> bool:
-    """Whether sensitive entries may be used right now: their own switch and "Remember me", both on."""
+    """Whether sensitive entries may be used right now: their own switch and "Remember what I say and use it in chats", both on."""
     return await memory_in_conversations(session) and await sensitive_memory_in_conversations(session)
 
 
 async def learned_practices_take_effect(session: AsyncSession) -> bool:
-    """"Learned practices take effect" (0.1.52 S5, D2). Default ON: a practice from
+    """"Use better ways it has learned right away" (0.1.52 S5, D2). Default ON: a practice from
     the user's own correction, or from a detour in a turn that read nothing from
     outside, is used at once (visible, undoable). Off: every learned practice waits
     for the user's OK. Only an explicit 'false' turns it off."""
@@ -280,7 +285,7 @@ async def learned_practices_take_effect(session: AsyncSession) -> bool:
 
 
 async def phone_bridge_enabled(session: AsyncSession) -> bool:
-    """"Use Arslan from your iPhone" (mobile bridge §6.1). Default OFF: the Arslan Bridge
+    """"Use on iPhone" (mobile bridge §6.1). Default OFF: the Arslan Bridge
     polls iCloud every few seconds, which nobody without an iPhone should pay for. Only an
     explicit 'true' turns it on; the desktop shell starts or stops the Bridge from this."""
     raw = await _get_raw(session, "phone_bridge_enabled")
@@ -292,6 +297,21 @@ async def terminal_sandbox_enabled(session: AsyncSession) -> bool:
     ON; only an explicit 'false' turns it off (back to the 0.1.50 behaviour)."""
     raw = await _get_raw(session, "terminal_sandbox_enabled")
     return raw is None or str(raw).strip().lower() != "false"
+
+
+async def voice_google_config_id(session: AsyncSession) -> int | None:
+    """The provider config whose key Google's voice uses; None, the default: the Mac's own voice."""
+    raw = str(await _get_raw(session, "voice_google_config_id") or "").strip()
+    return int(raw) if raw.isdecimal() else None
+
+
+async def voice_english(session: AsyncSession) -> str:
+    """Which of the English voices made on this Mac he picked (server/services/voice/kokoro.py); empty: the first."""
+    return str(await _get_raw(session, "voice_english") or "")
+
+
+async def voice_google_voice(session: AsyncSession) -> str:
+    return str(await _get_raw(session, "voice_google_voice") or "")
 
 
 async def lan_discovery_enabled(session: AsyncSession) -> bool:
@@ -323,11 +343,9 @@ async def folder_rules_enabled(session: AsyncSession) -> bool:
 
 
 async def goal_mode(session: AsyncSession) -> bool:
-    """L7: whether `/goal` sets a goal (Settings → Advanced). Default OFF until the bench decides, and with it off
-    `/goal` is plain text. Only an explicit 'true' turns it on. DELETE-BY: v0.1.68, once the user decides the
-    default after the bench (the switch may stay; the default is what is decided). v0.1.66: plan B10 keeps it off
-    until G4 and G5 land and G1 has reliability data. Re-dated 2026-12-14 (owner): the user's decision on the default
-    not met (it follows plan B10)."""
+    """L7: whether `/goal` sets a goal (Settings › Background › "Keep going until it is met"). Default OFF, and with it off
+    `/goal` is plain text. Only an explicit 'true' turns it on. The user decided on 2026-12-24 that
+    it stays off until its effect is measured and a goal that waits for review can be accepted."""
     raw = await _get_raw(session, "goal_mode")
     return str(raw).strip().lower() == "true" if raw is not None else False
 

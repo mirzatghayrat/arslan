@@ -9,6 +9,10 @@ from server.db.models import ConversationEvent
 
 logger = logging.getLogger(__name__)
 
+#: The kind of the row that keeps a user message's attached files: ref {"message_id", "attached"} (`ws/protocol.attached`),
+#: for the window's history alone (`ws/arslan._history`). Not an event: nothing else shows it, and no model reads it.
+ATTACHED = "attached"
+
 
 async def log_event(conversation_id: str | None, kind: str, ref: dict | None, summary: str) -> None:
     from server.services.personal_context import current
@@ -38,7 +42,8 @@ async def get_recap(conversation_id: str) -> dict:
             select(Run).where(Run.conversation_id == conversation_id))).scalars().all()
         events = (await db.execute(
             select(ConversationEvent).where(
-                ConversationEvent.conversation_id == conversation_id))).scalars().all()
+                ConversationEvent.conversation_id == conversation_id,
+                ConversationEvent.kind != ATTACHED))).scalars().all()
 
     items: list[dict] = []
     for r in runs:

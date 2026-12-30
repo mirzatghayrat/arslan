@@ -226,7 +226,7 @@ async def test_a_quick_turn_teaches_no_practice(execution_db, monkeypatch, kind,
     monkeypatch.setattr(lessons, "detours", lambda trace: [{"failed": "a", "worked": "b"}])
 
     async def candidates(found, user_request, conversation_id):
-        return ["a practice"]
+        return [lessons.candidate("Building the app", "Use b, not a", source="detour")]
     taken = []
 
     async def capture(made, **kwargs):

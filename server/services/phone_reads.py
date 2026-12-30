@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.db.models import ArslanMessage, Run, RunStep, ScheduledTask
-from server.services import artifact_store, background_jobs, conversation_seen, desktop_status, run_registry, turn_journal
+from server.services import artifact_store, background_jobs, conversation_seen, desktop_status, run_registry, turn_failures, turn_journal
 
 #: A file travels to the phone inside one CloudKit record (protocol §4.6).
 PHONE_FILE_MAX = 20 * 1024 * 1024
@@ -196,23 +196,29 @@ def change_lines(old: str, new: str) -> tuple[list[list], int, int]:
 def phone_step(tool: str, ok: bool, ms: int | None, detail: dict) -> dict:
     review = detail.get("review") if isinstance(detail.get("review"), dict) else {}
     kind = review.get("kind") or STEP_KINDS.get(tool, "other")
+    rest = [["fold", None, None, "…"]]                   # the phone draws it as "later changes weren't sent"
     step: dict = {"kind": kind, "tool": tool, "ok": bool(ok), "ms": ms if isinstance(ms, int) else None,
                   "target": one_line(detail.get("target") or review.get("path") or review.get("url")
                                      or review.get("query") or review.get("command") or "", 120),
                   "summary": one_line(detail.get("summary"), 160)}
+    if review.get("left_out") == "erased":       # run_redact's sweep: a box would say nothing was printed or changed
+        return step | ({"file_id": review["file_id"]} if review.get("file_id") else {})
     if kind == "command" and review:
         step["terminal"] = {"command": review.get("command") or "", "exit": review.get("exit"),
                             "lines": list(review.get("lines") or [])}
     elif kind == "edit" and review:
-        rows, added, removed = change_lines(review.get("old") or "", review.get("new") or "")
+        rows, added, removed = ((rest, review.get("added") or 0, review.get("removed") or 0) if review.get("left_out")
+                                else change_lines(review.get("old") or "", review.get("new") or ""))
         step["diff"] = {"path": review.get("path") or "", "added": added, "removed": removed, "lines": rows,
                         "new_file": False}
     elif kind == "write" and review:
         head = (review.get("head") or "").splitlines()
         shown = head[:40]
-        step["diff"] = {"path": review.get("path") or "", "added": len(head), "removed": 0, "new_file": True,
+        cut = review.get("left_out") or len(head) > len(shown) or (review.get("head") or "").endswith("…")
+        step["diff"] = {"path": review.get("path") or "", "removed": 0, "new_file": True,
+                        "added": review.get("lines") or 0 if review.get("left_out") else len(head),
                         "lines": [["+", None, k + 1, line] for k, line in enumerate(shown)]
-                        + ([["fold", None, None, "…"]] if len(head) > len(shown) or (review.get("head") or "").endswith("…") else [])}
+                        + (rest if cut else [])}
         if review.get("file_id"):
             step["file_id"] = review["file_id"]
     return step
@@ -290,9 +296,9 @@ async def describe(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
                                         .group_by(ArslanMessage.conversation_id))).all())
     wanted = set(last_ids.values()) | set(first_user.values())
     messages = {m.id: m for m in (await db.execute(select(ArslanMessage).where(ArslanMessage.id.in_(wanted)))).scalars()}
-    outcomes = dict((await db.execute(select(ArslanMessage.conversation_id, ArslanMessage.job_outcome)
-                                      .where(ArslanMessage.conversation_id.in_(ids), ArslanMessage.job_outcome.is_not(None))
-                                      .order_by(ArslanMessage.id))).all())
+    results = {cid: (at, outcome) for cid, at, outcome in (await db.execute(
+        select(ArslanMessage.conversation_id, ArslanMessage.id, ArslanMessage.job_outcome)
+        .where(ArslanMessage.conversation_id.in_(ids), ArslanMessage.job_outcome.is_not(None)).order_by(ArslanMessage.id))).all()}
     runs: dict[str, list[int]] = {}
     for cid, run_id in (await db.execute(select(ArslanMessage.conversation_id, ArslanMessage.run_id)
                                          .where(ArslanMessage.conversation_id.in_(ids), ArslanMessage.run_id.is_not(None)))).all():
@@ -306,13 +312,15 @@ async def describe(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
     from server.services import progress
     asking = await progress.waiting_reasons(db)                # INB5: the same rule as the badge's count, with its reason
     reply_runs = [m.run_id for m in messages.values() if m.role == "arslan" and m.run_id is not None]
-    failed = set((await db.execute(select(Run.id).where(Run.id.in_(reply_runs), Run.error_kind.is_not(None)))).scalars())
+    failed = set((await db.execute(select(Run.id).where(              # its time limit after its reply doesn't spoil that one
+        Run.id.in_(reply_runs), Run.error_kind.is_not(None), Run.error_text.is_distinct_from("task_budget_exhausted")))).scalars())
+    ends = await turn_failures.last(db, ids)
     out = {}
     for cid in ids:
         jobs = background_jobs.jobs_for(cid)
         running_job = next((j for j in jobs if j.phase != "finished"), None)
         latest_job = max(jobs, key=lambda j: j.started_at) if jobs else None
-        if jobs or cid in outcomes or cid.startswith("task-"):
+        if jobs or cid in results or cid.startswith("task-"):
             kind = "task"
         elif cid.startswith("scheduled-") or (cid in scheduled and cid not in first_user):
             kind = "scheduled"
@@ -324,7 +332,7 @@ async def describe(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
         elif running_job or run_registry.active_for(cid) or turn_journal.active(cid):
             state = "working"
         else:
-            outcome = (latest_job.outcome if latest_job and latest_job.phase == "finished" else None) or outcomes.get(cid)
+            outcome = (latest_job.outcome if latest_job and latest_job.phase == "finished" else None) or results.get(cid, (0, None))[1]
             # Done only when it got done; not getting there (partly, stuck, out of budget, or saying
             # so itself) reads "unfinished" (the phone's yellow 没做成), a stop reads "failed".
             state = {"done": "done", "partial": "unfinished", "blocked": "unfinished", "out_of_budget": "unfinished",
@@ -340,6 +348,11 @@ async def describe(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
         # INB7: a restart cut the job short (`outcome` is set only when nothing runs or waits there). Phones keep idle (phone_state).
         if outcome == "interrupted":
             state = "unfinished"
+        # The last turn failed, or a restart cut it short: that wins over a job's result from before it, not over a later
+        # one. Phones keep what they had (phone_state), as for INB7.
+        if state not in ("waiting", "working") and cid in ends and ends[cid][0] > results.get(cid, (0, None))[0]:
+            outcome = ends[cid][1]
+            state = {"failed": "failed", "interrupted": "unfinished"}[outcome]
         if cid in asking:                    # INB5: the badge counts it, so its row says so (#590 review F3a)
             state = "waiting"
         # INB5b-3: what a waiting row waits on, a card, an away entry or a stopped job's reminder (which hides the job's own outcome),
@@ -410,19 +423,22 @@ TASK_PREFIX = "task-"
 MAX_CRITERIA = 3
 
 
-async def start_task(goal: str, criteria: list[str]) -> dict:
+async def start_task(goal: str, criteria: list[str], sent_at: str | None = None) -> dict:
     """A task the phone hands over: its own conversation (so it has a title, a history and a
-    place in both sidebars), the goal as the phone's message, and a background job."""
+    place in both sidebars), the goal as the phone's message, sent at `sent_at`, and a background job."""
     import uuid
     from server.orchestrator import memory
+    from server.services import conversation_titles, presence
     goal = " ".join((goal or "").split())
     if not goal:
         raise ValueError("task_goal_required")
     conversation_id = TASK_PREFIX + uuid.uuid4().hex[:12]
-    await memory.add_message(conversation_id, "user", goal, source="phone")
+    await memory.add_message(conversation_id, "user", goal, source="phone",
+                             said_at=presence.said_at({"source": "phone", "sent_at": sent_at}))
     wanted = [{"description": " ".join(str(c).split())[:300]} for c in criteria if str(c).strip()][:MAX_CRITERIA]
     # S64-0: the goal is the user's own words, as a chat turn's message is: the job starts clean.
     job = await background_jobs.start(conversation_id, goal, wanted, origin="phone", outside_seen=False)
+    conversation_titles.name_later(conversation_id)        # no turn of its own ends here
     return {"conversation_id": conversation_id, "job_id": job.job_id}
 
 

@@ -17,6 +17,7 @@ use std::process::{Child, Command, Stdio};
 
 mod app_icon;
 mod bridge;
+mod cat;
 pub mod endpoint;
 mod island;
 mod listen;
@@ -32,6 +33,7 @@ mod recovery_coordinator;
 mod recovery_ui;
 mod resident;
 // Internal preparation only; no IPC endpoint until trusted recovery UI is wired.
+mod call;
 #[cfg(target_os = "macos")]
 #[allow(dead_code)]
 mod recovery_control;
@@ -527,6 +529,7 @@ async fn install_update(app: tauri::AppHandle) {
     shared.set(&app, "downloading", &update.version, "");
     match update.download_and_install(|_, _| {}, || {}).await {
         Ok(()) => {
+            resident::report_now("update_installed", &update.version, "");
             // The user's click WAS the restart consent ("点安装就直接安装重启").
             app.restart();
         }
@@ -583,11 +586,13 @@ fn check_for_updates(app: tauri::AppHandle, interactive: bool) {
             Ok(u) => u,
             Err(e) => {
                 eprintln!("updater unavailable: {e}");
+                resident::report("update_looked", String::new(), "failed");
                 return;
             }
         };
         match updater.check().await {
             Ok(Some(update)) => {
+                resident::report("update_looked", update.version.clone(), "found");
                 let shared = app.state::<UpdateShared>();
                 shared.set(&app, "available", &update.version, "");
                 shared.pending.lock().unwrap().replace(update);
@@ -595,6 +600,7 @@ fn check_for_updates(app: tauri::AppHandle, interactive: bool) {
                 // the one consistent surface for "there is an update".
             }
             Ok(None) => {
+                resident::report("update_looked", String::new(), "none");
                 if interactive {
                     // Leave "checking" BEFORE the blocking dialog, or the sweep
                     // keeps spinning behind the modal for as long as it is open.
@@ -609,6 +615,7 @@ fn check_for_updates(app: tauri::AppHandle, interactive: bool) {
             }
             Err(e) => {
                 eprintln!("update check failed (offline is normal): {e}");
+                resident::report("update_looked", String::new(), "failed");
                 if interactive {
                     // Back to "none", NOT "error": the pill's error state means
                     // an install failed and offers no way out, while a failed
@@ -898,8 +905,11 @@ fn open_main_window(app: &tauri::AppHandle, port: u16) {
         // native drop handler of its own — every drop target is HTML — so
         // disabling it costs nothing.
         .disable_drag_drop_handler()
-        .on_page_load(|win, payload| {
-            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+        .on_page_load(|win, payload| match payload.event() {
+            // A page that loads again knows of no call and would leave the microphone open.
+            // So does one whose own process crashed: the runtime loads it again, unless a handler of ours takes that over.
+            tauri::webview::PageLoadEvent::Started => voice::hang_up(win.app_handle(), "page"),
+            tauri::webview::PageLoadEvent::Finished => {
                 app_icon::restore(win.app_handle());
                 reveal(win.app_handle());
             }
@@ -1045,6 +1055,7 @@ pub fn run() {
         .manage(listen::Listener::default())
         .manage(voice::Conversation::default())
         .manage(island::State::default())
+        .manage(cat::Cat::default())
         .invoke_handler(tauri::generate_handler![
             app_icon::get_app_icon,
             app_icon::set_app_icon,
@@ -1058,8 +1069,12 @@ pub fn run() {
             voice::voice_conversation_stop,
             voice::voice_mute,
             voice::voice_unmute,
+            voice::voice_stop_speaking,
+            voice::voice_open_settings,
             island::island_shape,
-            island::island_open_conversation
+            island::island_open_conversation,
+            cat::get_desktop_cat,
+            cat::set_desktop_cat
         ])
         .on_menu_event(|app, event| {
             refresh_update_menu(app);
@@ -1094,10 +1109,12 @@ pub fn run() {
                 match resident::close_action(window.label(), resident::in_full_screen(window)) {
                     resident::CloseAction::Hide => {
                         api.prevent_close();
+                        voice::hang_up(window.app_handle(), "window");
                         let _ = window.hide();
                     }
                     resident::CloseAction::LeaveFullScreenThenHide => {
                         api.prevent_close();
+                        voice::hang_up(window.app_handle(), "window");
                         resident::leave_full_screen_then_hide(window);
                     }
                     resident::CloseAction::Close => {}
@@ -1177,6 +1194,7 @@ pub fn run() {
             // arrives here and still stops the backend.
             if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
                 if let Some(mut child) = app.state::<Sidecar>().0.lock().unwrap().take() {
+                    resident::report_now("server_stopping", "", "quit");
                     let _ = child.process.kill();
                     let _ = child.process.wait();
                 }

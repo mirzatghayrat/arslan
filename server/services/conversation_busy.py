@@ -23,3 +23,24 @@ async def busy(db, conversation_id: str, *, holding_lock: bool = False) -> bool:
         return True
     return bool(await db.scalar(select(CompanionTask.id).where(
         CompanionTask.conversation_id == conversation_id, CompanionTask.phase.in_(("running", "verifying"))).limit(1)))
+
+
+async def hold_below(db, conversation_id: str, held: list) -> bool:
+    """Before a conversation moves to another project: takes the turn locks of what goes with it (its sub-sessions at any
+    depth, its side chats) into `held`, for the caller to release after its commit. False when one of them runs."""
+    from server.db.models import ConversationContext
+    from server.services import sub_sessions
+    from server.ws import arslan as ws_arslan
+    below = (await sub_sessions.tree(db, conversation_id))[1:]
+    below += (await db.scalars(select(ConversationContext.id).where(
+        ConversationContext.parent_id == conversation_id, ConversationContext.kind == sub_sessions.SIDE))).all()
+    locks = [ws_arslan._turn_lock(cid) for cid in below]
+    if any(lock.locked() for lock in locks):
+        return False
+    for lock in locks:                       # free, so none of these waits: nothing starts between the check and here
+        await lock.acquire()
+        held.append(lock)
+    for cid in below:
+        if await busy(db, cid, holding_lock=True):
+            return False
+    return True

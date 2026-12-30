@@ -170,9 +170,15 @@ swiftc -O -o "$TAURI/binaries/listen/arslan-listen" "$HERE/listen/arslan-listen.
 test -x "$TAURI/binaries/listen/arslan-listen" \
   || { echo "ERROR: the listener did not build" >&2; exit 1; }
 
-swiftc -O -o "$TAURI/binaries/listen/arslan-voice" "$HERE/listen/arslan-voice.swift"
+# The oldest macOS is named: without it swiftc takes the building machine's own version as the minimum.
+swiftc -O -target arm64-apple-macos11.0 -o "$TAURI/binaries/listen/arslan-voice" "$HERE/listen/voice/main.swift" "$HERE/listen/voice/Mouth.swift" "$HERE/listen/voice/Hearing.swift" "$HERE/listen/voice/Openings.swift" "$HERE/listen/voice/Later.swift" "$HERE/listen/voice/SecondEar.swift"
 test -x "$TAURI/binaries/listen/arslan-voice" \
   || { echo "ERROR: the conversation helper did not build" >&2; exit 1; }
+
+# The second ear of a call, beside the helper that starts it. It signs itself, as the Bridge does.
+"$HERE/build_ear.sh" "$TAURI/binaries/listen/ear"
+# And the voice that is made on this Mac, which the server starts (server/services/voice/kokoro.py).
+"$HERE/build_mouth.sh" "$TAURI/binaries/listen/mouth"
 
 step "[4c/7] building Arslan Hands"
 # --------------------------------------------------------------------------
@@ -201,6 +207,11 @@ step "[4d/7] building Arslan Bridge (the iPhone companion helper)"
 "$HERE/build_bridge.sh" "$TAURI/binaries/bridge" "$VERSION"
 test -x "$TAURI/binaries/bridge/ArslanBridge.app/Contents/MacOS/ArslanBridge" \
   || { echo "ERROR: Arslan Bridge did not build" >&2; exit 1; }
+
+step "[4e/7] building the desktop cat"
+# --------------------------------------------------------------------------
+# A nested app like the Bridge, off until the user turns it on in Settings.
+"$HERE/build_cat.sh" "$TAURI/binaries/cat" "$VERSION"
 
 if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
   step "    signing the sidecar's Mach-O files"

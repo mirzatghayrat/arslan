@@ -31,12 +31,13 @@ async def test_run_command_states_its_time_limit_and_its_network_argument(execut
     params = tool_loop._tool_params({"key": "run_command"})["properties"]
     timeout = params["timeout_s"]
     assert (timeout["minimum"], timeout["maximum"]) == (terminal_exec.MIN_TIMEOUT_S, terminal_exec.MAX_TIMEOUT_S)
-    assert f"default {terminal_exec.DEFAULT_TIMEOUT_S}" in timeout["description"]
-    assert timeout["maximum"] == 3600 and "never past the task's remaining time" in timeout["description"]
+    # v0.1.69 (slow commands, rule 2): a limit only where the model gives one, and how long a call waits without
+    assert timeout["maximum"] == 3600 and "Without it: no limit" in timeout["description"]
     verify = tool_loop._tool_params({"key": "verify"})["properties"]["timeout_s"]
     assert verify["maximum"] == 600                  # only run_command's is an hour
     assert "offline" in params["network"]["description"]
     text = (await _descriptions(execution_db, tmp_path))["run_command"]
+    assert f"still running after {terminal_exec.WAIT_S} s goes on in the background" in text
     assert f"{terminal_exec.DEFAULT_TIMEOUT_S} seconds" not in text and "network: true" not in text
 
 

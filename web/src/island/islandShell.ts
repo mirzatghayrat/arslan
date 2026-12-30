@@ -39,11 +39,18 @@ export function openConversation(conversationId: string | null): void {
   tauri()?.invoke('island_open_conversation', { conversationId }).catch(() => {});
 }
 
+/** What he can do to a call from here. */
+export function callCommand(command: 'voice_mute' | 'voice_unmute' | 'voice_conversation_stop'): void {
+  tauri()?.invoke(command).catch(() => { /* the call is over: its last line says so */ });
+}
+
+let events: Promise<typeof import('@tauri-apps/api/event')> | null = null;
+
 export function listenShell<T>(event: string, cb: (payload: T) => void): () => void {
   if (!inShell()) return () => {};
   let dead = false;
   let unlisten: (() => void) | null = null;
-  import('@tauri-apps/api/event')
+  (events ??= import('@tauri-apps/api/event'))
     .then(({ listen }) => listen<T>(event, (e) => cb(e.payload)))
     .then((un) => { if (dead) un(); else unlisten = un; })
     .catch(() => {});

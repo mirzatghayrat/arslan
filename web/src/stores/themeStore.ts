@@ -1,8 +1,7 @@
 import { create } from "zustand";
 
-// Fix A: single source of truth — type is derived from the runtime array.
-const PALETTES = ["current", "ember", "terminal", "nebula", "slate", "glacier"] as const;
-export type Palette = (typeof PALETTES)[number];
+/** One set of colours. A stored choice of another one from an earlier version reads as this. */
+export type Palette = "current";
 /** What the user CHOSE. "system" is a standing instruction, not a value. */
 export type Mode = "light" | "dark" | "system";
 /** What the DOM ends up in. "system" resolves to one of these. */
@@ -24,7 +23,6 @@ interface ThemeState {
   palette: Palette;
   mode: Mode;
   apply: () => void;
-  setPalette: (p: Palette) => void;
   setMode: (m: Mode) => void;
   toggleMode: () => void;
 }
@@ -34,10 +32,9 @@ const STORAGE_KEY = "arslan_theme";
 function load(): { palette: Palette; mode: Mode } {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
-    const palette = PALETTES.includes(raw.palette as Palette) ? raw.palette : "current";
     const mode: Mode =
       raw.mode === "light" || raw.mode === "system" ? raw.mode : "dark";
-    return { palette, mode };
+    return { palette: "current", mode };
   } catch {
     return { palette: "current", mode: "dark" };
   }
@@ -59,7 +56,6 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   palette: initial.palette,
   mode: initial.mode,
   apply: () => applyToDom(get().palette, get().mode),
-  setPalette: (palette) => { const { mode } = get(); applyToDom(palette, mode); persist(palette, mode); set({ palette }); },
   setMode: (mode) => { const { palette } = get(); applyToDom(palette, mode); persist(palette, mode); set({ mode }); },
   toggleMode: () => get().setMode(get().mode === "dark" ? "light" : "dark"),
 }));

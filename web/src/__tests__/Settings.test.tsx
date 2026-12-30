@@ -29,10 +29,8 @@ vi.mock("../api/client", () => ({
   ApiError: class ApiError extends Error {},
   api: {
     updateSettings: (...args: unknown[]) => mockUpdateSettings(...args),
-    // SettingsScreen renders <EmbeddingSettings/>, which calls api.embeddingStatus()
+    // SettingsScreen renders <AccessTokenSettings/>, which calls api.getAccessToken()
     // in an effect. Without this the call throws (undefined) → unhandled rejection.
-    embeddingStatus: vi.fn().mockResolvedValue(null),
-    // SettingsScreen renders <AccessTokenSettings/>, which calls api.getAccessToken().
     getAccessToken: vi.fn().mockResolvedValue({ token_required: false, token: null }),
     resetAccessToken: vi.fn().mockResolvedValue({ token: "new-token" }),
   },
@@ -68,7 +66,6 @@ const defaultSettings: AppSettings = {
   githubToken: "",
   language: "en",
   theme: "dark",
-  telemetry: false,
   orchestratorShellEnabled: false,
   defaultPermissionMode: "ask", backgroundJobBudget: "standard", workspaceDir: "", heartbeatEnabled: false, heartbeatChecklist: "", lanDiscoveryEnabled: false, sshEnabled: false, defaultReadEnabled: true, voiceInputLocale: "", voiceMode: "push_to_talk", voiceEndpointSilenceMs: 900,
   mcpServerEnabled: false,
@@ -176,8 +173,8 @@ describe("SettingsScreen", () => {
     );
     // The memory section's first toggle is mounted from first paint…
     expect(document.getElementById("settings-memory-in-conversations")).not.toBeNull();
-    // …while the default 'providers' section is not.
-    expect(screen.queryByRole("heading", { name: "settings.navModels" })).toBeNull();
+    // …and it is the one the tabs mark.
+    expect(screen.getByTestId("settings-nav-memory")).toHaveAttribute("aria-current", "page");
   });
 
   it("shows the offline banner when backendStatus is offline", () => {
@@ -195,9 +192,9 @@ describe("SettingsScreen", () => {
   it("auto-saves a non-key control change with a single PUT (debounced)", async () => {
     const user = userEvent.setup();
     renderSettings();
-    // Advanced section hosts the telemetry toggle (a non-key control).
+    // The learned-practices switch is a non-key control.
     await user.click(screen.getByTestId("settings-nav-memory"));
-    await user.click(document.getElementById("settings-telemetry-toggle")!);
+    await user.click(document.getElementById("settings-learned-practices")!);
     await waitFor(() => {
       expect(mockUpdateSettings).toHaveBeenCalledTimes(1);
     }, { timeout: 2000 });
@@ -219,7 +216,7 @@ describe("SettingsScreen", () => {
     renderSettings({ apiKeySearch: "" });
     // Trigger a non-key auto-save (search provider) — the empty key must stay out.
     await user.click(screen.getByTestId("settings-nav-memory"));
-    await user.click(document.getElementById("settings-telemetry-toggle")!);
+    await user.click(document.getElementById("settings-learned-practices")!);
     await waitFor(() => expect(mockUpdateSettings).toHaveBeenCalled(), { timeout: 2000 });
     const body = mockUpdateSettings.mock.calls[0][0];
     expect(body.search_api_key).toBeUndefined();

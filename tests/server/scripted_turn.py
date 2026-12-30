@@ -291,7 +291,6 @@ async def run_turn(turn, monkeypatch, database, replies, *, tools=None, later_to
     _pin_workspace(monkeypatch)
     model_step._BAD_TOOLS.clear()        # per process: a refusal in one turn must not reach the next
     model_step._REFUSES_IMAGES.clear()
-    on_demand._used.clear()
 
     async def english():
         return "en"
@@ -301,13 +300,13 @@ async def run_turn(turn, monkeypatch, database, replies, *, tools=None, later_to
     monkeypatch.setattr(desktop_status, "note_step", lambda *_args: None)
     monkeypatch.setattr(desktop_status, "note_plan", lambda *_args: None)
     monkeypatch.setattr(agent_status, "recent_files", lambda *_args, **_own: [])
-    within = tool_execute.within
-
-    async def limited(awaitable, timeout, **own):
-        turn.limits.append(timeout)
-        return await within(awaitable, timeout, **own)
-    monkeypatch.setattr(tool_execute, "within", limited)
-    monkeypatch.setattr(answer_salvage, "within", limited)
+    def limited(real):
+        async def run(work, timeout, **own):
+            turn.limits.append(timeout)
+            return await real(work, timeout, **own)
+        return run
+    monkeypatch.setattr(tool_execute, "own_work", limited(tool_execute.own_work))
+    monkeypatch.setattr(answer_salvage, "within", limited(answer_salvage.within))
 
     async def waited(_seconds):
         return None

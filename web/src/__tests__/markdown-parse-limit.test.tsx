@@ -24,6 +24,7 @@ vi.mock('react-i18next', () => ({
 import Markdown from '../components/Markdown';
 import { splitBlocks } from '../lib/markdownBlocks';
 import { COST_LIMIT, markdownCost, tooCostlyToParse } from '../lib/markdownCost';
+import { cpuMs } from './helpers/cpu';
 
 afterEach(cleanup);
 
@@ -199,10 +200,10 @@ describe('a code fence only counts when the parser would agree', () => {
 
 describe('the scan itself', () => {
   it('stays linear on the worst input it can get', () => {
-    const start = performance.now();
+    const start = cpuMs();
     for (const doc of Object.values(HOSTILE)) tooCostlyToParse(doc);
     for (const doc of Object.values(ORDINARY)) tooCostlyToParse(doc);
-    expect(performance.now() - start).toBeLessThan(5000);
+    expect(cpuMs() - start).toBeLessThan(5000);
   });
 
   it('calls no parser', () => {

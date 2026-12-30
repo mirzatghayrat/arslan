@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from server.db import session as db_session
 from server.db.models import Base, KnowledgeChunk, Collection
-from server.db.migrations.versions._0009_knowledge import upgrade_sync
+from server.db.migrations.versions._0117_material_words import upgrade_sync
 from server.services import ingest
 
 
@@ -74,19 +74,28 @@ def test_extract_file_bad_html_no_raise():
     assert _extract_file("broken.htm", b"\xff\xfe not really html <<<") is not None  # no exception
 
 
-async def test_ingest_survives_orphan_fts_rowid(memdb):
-    """A stale FTS row (rowid=1) left from a deleted chunk must not make the next
-    ingest 500 with a rowid collision — knowledge_chunks ids restart at 1 when the
-    table is empty, so ingest overwrites the orphan instead of colliding."""
+async def test_an_id_used_again_has_the_new_words_only(memdb):
+    """The ids of the passages start at 1 again when the last one was deleted."""
     from sqlalchemy import text as sa_text
-    async with memdb() as db:
-        await db.execute(sa_text(
-            "INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (1, 'orphan leftover')"))
-        await db.commit()
     cid = await _collection(memdb)
-    n = await ingest.ingest_text(None, "doc", "gamma delta. " * 200, collection_id=cid)  # first chunk reuses rowid 1
-    assert n >= 1
+    await ingest.ingest_text(None, "doc", "orphan leftover", collection_id=cid)
     async with memdb() as db:
-        fts = (await db.execute(sa_text(
-            "SELECT text FROM knowledge_chunks_fts WHERE rowid = 1"))).scalar_one()
-    assert "orphan" not in fts  # FTS now mirrors the real chunk, not the stale row
+        await db.execute(sa_text("DELETE FROM knowledge_chunks"))
+        await db.commit()
+    await ingest.ingest_text(None, "doc", "gamma delta. " * 200, collection_id=cid)
+    async with memdb() as db:
+        rows = (await db.execute(sa_text("SELECT rowid, words FROM knowledge_words"))).all()
+    assert rows[0][0] == 1 and "gamma" in rows[0][1] and not any("orphan" in words for _id, words in rows)
+
+
+async def test_a_material_is_stored_once_also_when_its_words_cannot_be_indexed_now(memdb, monkeypatch):
+    from server.services import material_index
+    real = material_index.index_words
+
+    def broken(_passage):
+        raise RuntimeError("busy")
+    cid = await _collection(memdb)
+    monkeypatch.setattr(material_index, "index_words", broken)
+    assert await ingest.ingest_text(None, "doc", "gamma delta", collection_id=cid) == 1
+    monkeypatch.setattr(material_index, "index_words", real)
+    assert [row[1] for row in await material_index.find("gamma", "1=1", {}, limit=5)] == ["doc"]

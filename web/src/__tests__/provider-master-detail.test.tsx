@@ -81,7 +81,7 @@ describe("provider card list", () => {
     expect(screen.getByText("deepseek-chat")).toBeInTheDocument();
     expect(screen.getByText("qwen-max")).toBeInTheDocument();
     // Exactly one readable primary badge (the primary config).
-    expect(screen.getByTitle("settings.primary")).toHaveTextContent("settings.primary");
+    expect(screen.getByTitle("settings.primary")).toHaveTextContent("modelKeys.main");
   });
 
   it("selects the primary config by default and shows its detail", () => {
@@ -142,7 +142,6 @@ describe("provider card list", () => {
     // Select the non-primary row (id 2) — its detail delete button is enabled
     await user.click(screen.getByTestId("provider-card-row-1"));
     expect(screen.getByTestId("provider-config-model-1")).toBeInTheDocument();
-    await user.click(screen.getByTestId("provider-config-more-1"));
     await user.click(screen.getByTestId("provider-config-delete-1"));
     await user.click(await screen.findByTestId("confirm-action"));   // 0.1.55: asks first
     // The row is gone and selection re-anchors to the surviving primary config
@@ -166,7 +165,6 @@ describe("provider card list", () => {
     }
     render(<><Harness /><ConfirmHost /></>);
     await user.click(screen.getByTestId("provider-card-row-1"));
-    await user.click(screen.getByTestId("provider-config-more-1"));
     await user.click(screen.getByTestId("provider-config-delete-1"));
     await user.click(await screen.findByTestId("confirm-action"));   // 0.1.55: asks first
     await waitFor(() => expect(mockDeleteProviderConfig).toHaveBeenCalledWith(2));
@@ -263,7 +261,6 @@ describe("provider card list", () => {
       attributes: true,
       attributeFilter: ["data-testid"],
     });
-    await user.click(screen.getByTestId("provider-config-more-1"));
     await user.click(screen.getByTestId("provider-config-delete-1"));
     await user.click(await screen.findByTestId("confirm-action"));   // 0.1.55: asks first
     await waitFor(() => expect(screen.queryByTestId("provider-card-row-1")).toBeNull());

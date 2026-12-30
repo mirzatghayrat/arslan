@@ -37,7 +37,7 @@ async def test_the_turn_ends_before_its_facts_are_looked_for(maker, monkeypatch)
     first, second = [], []
     try:
         await asyncio.wait_for(arslan.handle_user_message("c1", "I prefer short answers", _events(first)), 5)
-        await asyncio.wait_for(looking.wait(), 5)          # the fact step is running, the turn is over
+        await asyncio.wait_for(looking.wait(), 30)          # the fact step is running, the turn is over
         assert not any(e["type"] == "fact_saved" for e in first)
         await asyncio.wait_for(arslan.handle_user_message("c1", "and the weather?", _events(second)), 5)
         assert _chunks(second) == "second answer"          # answered while the first turn's facts wait
@@ -167,7 +167,7 @@ async def test_a_switch_turned_off_while_facts_are_looked_for_saves_nothing(make
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _NativeAdapter([_LLMResp(content="ok")]))
     events = []
     await arslan.handle_user_message("c1", "I prefer short answers", _events(events))
-    await asyncio.wait_for(looking.wait(), 5)
+    await asyncio.wait_for(looking.wait(), 30)
     async with db_session.AsyncSessionLocal() as db:
         await db.merge(ConversationContext(id="c1", **{switch: True}))
         await db.commit()

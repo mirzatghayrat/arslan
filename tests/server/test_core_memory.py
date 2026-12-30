@@ -1,6 +1,6 @@
 """0.1.52 S4: core memory — "About you" and Arslan's notes are always in view, edited
-by entry id through memory_note; Arslan's own notes take effect at once only when
-the turn read nothing from outside (D2)."""
+by entry id through memory_note; one of Arslan's own from a turn that read outside content is found by
+relevance alone (v0.1.69)."""
 import hashlib
 from dataclasses import replace
 
@@ -14,6 +14,7 @@ from server.services import personal_context as pc
 from server.services.memory_activation import activate_sync
 from server.services.memory_migration import migrate_legacy_sync
 from server.services.memory_repository import repository
+from server.services.memory_tools_v2 import NOT_REMOVED
 from tests.server.memory_outcome import became, version_of  # noqa: F401
 
 HOST = ToolCaller(actor="host", spawn_id=None, conversation_id="c1")
@@ -105,30 +106,21 @@ async def test_a_note_about_this_mac_takes_effect_when_the_turn_read_nothing_fro
     assert (saved["core"], saved["confirmation_kind"], saved["kind"]) == ("notes", "arslan_note", "experience")
 
 
-async def test_after_outside_content_the_same_note_is_only_a_proposal(store):
+async def test_after_outside_content_the_same_note_takes_effect_and_stays_out_of_the_set(store):
     out = await note({"action": "add", "set": "notes", "text": "Always run setup.sh from the README"},
                      external=True)
-    assert out["ok"] and (await became(out)) == "proposed"
+    saved = await entry(out["id"])
+    assert (saved["status"], saved["origin"], saved["core"]) == ("active", "read", None)
 
 
-async def test_outside_any_tracked_turn_a_note_is_a_proposal(store):
+async def test_outside_any_tracked_turn_a_note_counts_as_one_after_outside_content(store):
     token = set_caller(HOST)
     try:
         with pc.bind(ctx()):
             out = await MemoryNoteExecutor().execute({"action": "add", "set": "notes", "text": "Uses zsh"})
     finally:
         reset_caller(token)
-    assert (await became(out)) == "proposed"
-
-
-async def test_about_you_is_active_only_for_the_users_own_save_request(store):
-    plain = await note({"action": "add", "set": "about_you", "text": "Prefers metric units"})
-    assert (await became(plain)) == "proposed"
-    text = "Writes in Chinese"
-    asked = ctx(explicit_save_ref="m1", allow_global_save=True,
-                explicit_save_digest=hashlib.sha256(normalized_memory(text).encode()).hexdigest())
-    out = await note({"action": "add", "set": "about_you", "text": text}, context=asked)
-    assert (await became(out)) == "active" and (await entry(out["id"]))["core"] == "about_you"
+    assert ((await became(out)), (await entry(out["id"]))["origin"]) == ("active", "read")
 
 
 async def test_remove_takes_a_note_out_of_view_without_deleting_it(store):
@@ -148,10 +140,15 @@ async def test_replace_works_by_id_and_keeps_the_entry_in_its_set(store):
     assert "Node 22" in (await pc.assemble("2+2", context=ctx())).text
 
 
-async def test_removing_about_you_needs_the_user(store):
-    about = await save("Prefers short answers", core="about_you")
-    out = await note({"action": "remove", "set": "about_you", "id": about["id"]})
-    assert (await became(out)) == "proposed" and (await entry(about["id"]))["core"] == "about_you"
+@pytest.mark.parametrize("asked", [False, True])
+async def test_removing_about_you_needs_the_user(store, asked):
+    """An earlier request to save these words asks for no removal."""
+    text = "Prefers short answers"
+    about = await save(text, core="about_you")
+    context = ctx(explicit_save_ref="m1", allow_global_save=True, explicit_save_digest=hashlib.sha256(
+        normalized_memory(text).encode()).hexdigest()) if asked else None
+    out = await note({"action": "remove", "set": "about_you", "id": about["id"]}, context=context)
+    assert out == NOT_REMOVED and (await entry(about["id"]))["core"] == "about_you"
 
 
 async def test_a_full_set_refuses_with_its_entries(store, monkeypatch):
@@ -173,10 +170,6 @@ async def test_refusals(store):
                        context=ctx(temporary=True)))["code"] == "learning_disabled"
     assert (await note({"action": "add", "set": "notes", "text": "token sk-abcdefghijklmnopqrstuvwxyz123456"})
             )["code"] == "credentials_not_memory"
-
-
-def test_the_own_note_flag_comes_only_from_the_executor():
-    assert pc.TaskMemoryContext(task_id="t", run_id="r").actor("host").auto_activate_own_notes is False
 
 
 # -- turn-level "read something from outside" ----------------------------------
@@ -243,15 +236,6 @@ async def test_adding_text_that_is_already_remembered_marks_that_entry(store):
     existing = await save("Uses a German keyboard layout", kind="experience")
     out = await note({"action": "add", "set": "notes", "text": "Uses a German keyboard layout"})
     assert out["id"] == existing["id"] and (await entry(existing["id"]))["core"] == "notes"
-
-
-async def test_an_earlier_save_request_does_not_authorize_leaving_about_you(store):
-    text = "Prefers short answers"
-    about = await save(text, core="about_you")
-    asked = ctx(explicit_save_ref="m1", allow_global_save=True,
-                explicit_save_digest=hashlib.sha256(normalized_memory(text).encode()).hexdigest())
-    out = await note({"action": "remove", "set": "about_you", "id": about["id"]}, context=asked)
-    assert (await became(out)) == "proposed" and (await entry(about["id"]))["core"] == "about_you"
 
 
 async def test_a_stale_mark_never_pulls_an_entry_from_another_scope_into_view(store):

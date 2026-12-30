@@ -5,6 +5,7 @@ never live in the cached system prompt. Since K3 the system carries none of them
 in the turn's reference block (`_turn_context`) at the start of the request.
 """
 import re
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -71,16 +72,19 @@ def test_all_dynamic_content_present_and_date_line_last():
     assert full.index("Current date") > full.index("KB block here")
 
 
-def test_now_line_is_hour_level_not_minute_and_not_date_only(monkeypatch):
-    # Hour precision (spec 2026-07-13 + L1 adversarial-review fix): the UTC HOUR must be
-    # present (date-only broke boundary timezone conversion) but floored to :00 (minute-level
-    # would re-poison the trailing cache every request).
+def test_now_line_is_hour_level_not_minute_and_not_date_only(monkeypatch, zone):
+    # The UTC half of the line (spec 2026-07-13 + L1 adversarial-review fix): the HOUR must be present (date-only broke
+    # boundary timezone conversion), floored to :00 and called an hour. The minute is in this Mac's own time after it
+    # (v0.1.69: the model said 23:00 at 23:28); the block is built once per turn, so it costs no cache.
+    zone("UTC")
     _freeze_utcnow(monkeypatch, datetime(2026, 7, 13, 14, 37))
     line = arslan._now_line()
     assert re.search(r"\d{4}-\d{2}-\d{2}", line)                    # date present
     assert re.search(r"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday", line)  # weekday
-    assert "14:00" in line                                          # UTC HOUR present, floored
-    assert "14:37" not in line                                     # minute floored away (cache-stable)
+    utc, own = line.split("This Mac's clock")
+    assert "14:00" in utc and "the hour only" in utc                # UTC HOUR present, floored
+    assert "14:37" not in utc                                       # so that it isn't read as the time it is
+    assert "14:37" in own                                           # the minute is the user's own time's
     # Behavior-preserving guidance retained (and now actually supportable — the hour is there).
     assert "Do NOT search the web for the current date/time" in line
     assert "today" in line and "now" in line
@@ -125,3 +129,48 @@ def test_now_line_carries_utc_hour_for_boundary_tz_conversion(
         f"{tz_name} (UTC{offset_hours:+d}) at {utc} → derived {local.date()}, "
         f"expected {expected_local_date}"
     )
+
+
+@pytest.fixture
+def zone(monkeypatch):
+    def at(name):
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+    yield at
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize("name,utc,here", [
+    ("Asia/Shanghai", datetime(2026, 7, 12, 23, 30), "2026-07-13 07:30 (Monday), UTC+08:00."),
+    ("America/New_York", datetime(2026, 7, 13, 3, 30), "2026-07-12 23:30 (Sunday), UTC-04:00."),
+    ("America/New_York", datetime(2026, 12, 13, 3, 30), "2026-12-12 22:30 (Saturday), UTC-05:00."),     # winter time
+    ("Asia/Kolkata", datetime(2026, 7, 13, 14, 37), "2026-07-13 20:07 (Monday), UTC+05:30."),
+    ("UTC", datetime(2026, 7, 13, 14, 37), "2026-07-13 14:37 (Monday), UTC+00:00."),
+])
+def test_now_line_gives_this_macs_own_time_too(monkeypatch, zone, name, utc, here):
+    zone(name)
+    _freeze_utcnow(monkeypatch, utc)
+    line = arslan._now_line()
+    assert f"the user's own time: {here}" in line
+    assert f"UTC): {utc:%Y-%m-%d %H}:00" in line                    # the UTC hour stays, first
+    _freeze_utcnow(monkeypatch, utc.replace(second=59))
+    assert arslan._now_line() == line                               # it changes once a minute, no more
+
+
+@pytest.mark.parametrize("name,utc,here", [
+    ("Asia/Shanghai", datetime(2026, 7, 12, 23, 28, 41), "2026-07-13 07:28 (Monday), UTC+08:00."),
+    ("America/New_York", datetime(2026, 7, 13, 3, 59, 59), "2026-07-12 23:59 (Sunday), UTC-04:00."),
+    ("Asia/Kolkata", datetime(2026, 7, 13, 14, 37), "2026-07-13 20:07 (Monday), UTC+05:30."),
+])
+def test_now_line_gives_this_macs_own_time_to_the_minute(monkeypatch, zone, name, utc, here):
+    """"What time is it?" and "in three minutes" need the minute: with the hour alone the model said 23:00 at 23:28."""
+    zone(name)
+    _freeze_utcnow(monkeypatch, utc)
+    line = arslan._now_line()
+    assert f"the user's own time: {here}" in line
+    assert "when this turn started" in line and "to the minute" in line
+    assert line.index("UTC): ") < line.index("own time: ")          # the UTC hour stays, first, and says it is one
+    assert f"UTC): {utc:%Y-%m-%d %H}:00 ({utc:%A}), the hour only." in line
+    # another place's time is worked out from the time that has its minutes, half-hour zones included
+    assert "convert from the user's own time and its UTC offset" in line

@@ -196,10 +196,12 @@ def test_too_many_substitutions_in_all_is_still_past_the_limit():
     "{}; git push", "git push; {}", "echo {}", "sh -c 'x; {}'", "bash -c \"{}\"", "watch '{} x'",
 ], ids=["before", "after", "argument", "c-single", "c-double", "launcher"])
 def test_past_a_limit_a_command_asks_as_unreadable_however_it_hides_there(over, wrap):
-    """An argument that runs is read on its own, so being past a limit there is the command being past it."""
+    """An argument that runs is read on its own, so being past a limit there is the command being past it. What the rest
+    of the line does is named first."""
     command = wrap.format(over)
-    assert (tp.assess(command).level, tp.assess(command).rule) == ("ask", tp.UNREADABLE), command
-    assert tp.ask_rules(command) == {tp.UNREADABLE}
+    named = {"git-push"} if "git push" in wrap else set()
+    assert (tp.assess(command).level, tp.assess(command).rule) == ("ask", *(named or {tp.UNREADABLE})), command
+    assert tp.ask_rules(command) == {tp.UNREADABLE} | named
 
 
 @pytest.mark.parametrize("carrier", ["bash -c", "watch"])

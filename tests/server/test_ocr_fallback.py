@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from server.db import session as db_session
-from server.db.migrations.versions._0009_knowledge import upgrade_sync
+from server.db.migrations.versions._0117_material_words import upgrade_sync
 from server.db.models import Base, KnowledgeChunk, Collection
 from server.services import ingest, ocr_fallback, ocr_vision
 

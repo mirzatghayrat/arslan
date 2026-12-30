@@ -1,7 +1,7 @@
 /** Settings › iPhone (mobile bridge §6.1): offline state, a pairing code, deciding a request
  *  only by clicking, removing a phone. */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string, opts?: Record<string, unknown>) =>
@@ -33,7 +33,7 @@ describe("Settings › iPhone", () => {
     const onChange = vi.fn();
     const { rerender } = render(<PhoneSection pollMs={60_000} enabled={false} onEnabledChange={onChange} />);
     const card = screen.getByTestId("phone-app-link");
-    expect(card).toHaveTextContent("settings.phoneAppAvailable");
+    expect(screen.getByTestId("phone-app-about")).toHaveTextContent("settings.phoneAppAvailable");
     expect(within(card).getByRole("link")).toHaveAttribute("href", APP_STORE);
     expect(card).not.toHaveTextContent(/coming|soon/i);
     fireEvent.click(screen.getByTestId("settings-phone-enabled"));
@@ -41,6 +41,35 @@ describe("Settings › iPhone", () => {
     rerender(<PhoneSection pollMs={60_000} enabled onEnabledChange={onChange} />);
     expect(screen.getByTestId("phone-app-link")).toBeInTheDocument();
     await waitFor(() => expect(api.phoneStatus).toHaveBeenCalled());
+  });
+
+  it("an answer without its lists is read as no phones, not as an error", async () => {
+    vi.spyOn(api, "phoneStatus").mockResolvedValue({} as PhoneStatus);
+    render(<PhoneSection pollMs={60_000} enabled />);
+    await waitFor(() => expect(api.phoneStatus).toHaveBeenCalled());
+    expect(await screen.findByTestId("phone-offline")).toBeInTheDocument();
+  });
+
+  it("asks again and again only while the switch is on or the Bridge runs", async () => {
+    vi.useFakeTimers();
+    try {
+      const off = { connected: false, bridge: {}, devices: [], pending: [], code: null };
+      const asked = vi.spyOn(api, "phoneStatus").mockResolvedValue(off);
+      const { rerender } = render(<PhoneSection pollMs={1000} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(asked).toHaveBeenCalledTimes(1);
+      rerender(<PhoneSection pollMs={1000} enabled />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+      expect(asked).toHaveBeenCalledTimes(5);
+      asked.mockResolvedValue(online());
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      rerender(<PhoneSection pollMs={1000} />);              // off again, the Bridge not down yet: until it is
+      asked.mockResolvedValue(off);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      const last = asked.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(asked).toHaveBeenCalledTimes(last);
+    } finally { vi.useRealTimers(); }
   });
 
   it("opens the App Store link in the default browser in the packaged app", async () => {
@@ -111,7 +140,7 @@ describe("Settings › iPhone", () => {
   });
 
   // §3.3 (2026-10-07): a phone is "connecting" until the Bridge has heard from it.
-  it("shows each phone as Connecting… or Connected with when it was last seen", async () => {
+  it("shows each phone as Connecting…, or when it was last seen once that is some minutes ago", async () => {
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000 - 1000).toISOString();
     vi.spyOn(api, "phoneStatus").mockResolvedValue(online({ devices: [
       { device_id: "iphone-1", name: "A", paired_at: "2026-10-07T00:00:00Z", state: "connecting" },
@@ -122,9 +151,9 @@ describe("Settings › iPhone", () => {
     const connecting = await screen.findByTestId("phone-device-state-iphone-1");
     expect(connecting).toHaveTextContent("settings.phoneConnecting");
     expect(connecting.querySelector(".animate-pulse")).not.toBeNull();
-    const connected = screen.getByTestId("phone-device-state-iphone-2");
-    expect(connected).toHaveTextContent("settings.phoneConnectedSeen:settings.timeMinutesAgo:5");
-    expect(connected.querySelector(".animate-pulse")).toBeNull();
+    const away = screen.getByTestId("phone-device-state-iphone-2");
+    expect(away).toHaveTextContent("settings.phoneLastSeen:settings.timeMinutesAgo:5");
+    expect(away.querySelector(".animate-pulse")).toBeNull();
     expect(screen.getByTestId("phone-device-iphone-2")).toHaveTextContent("settings.phonePairedAt");
     expect(screen.queryByTestId("phone-device-state-iphone-3")).toBeNull();   // an older Bridge says nothing
   });
@@ -149,7 +178,7 @@ describe("Settings › iPhone", () => {
     await waitFor(() => expect(screen.getByTestId("phone-device-state-iphone-new")).toHaveAttribute("data-state", "connected"));
     expect(screen.getAllByTestId("phone-device-iphone-new")).toHaveLength(1);
     expect(within(screen.getByTestId("phone-device-iphone-new")).getByLabelText("settings.phoneRemove")).toBeInTheDocument();
-    expect(screen.getByTestId("phone-device-state-iphone-new")).toHaveTextContent("settings.phoneConnectedSeen:settings.timeJustNow");
+    expect(screen.getByTestId("phone-device-state-iphone-new")).toHaveTextContent(/^settings\.phoneConnected$/);
   });
 
   it("an allowed phone the Bridge never lists stops showing as Connecting… after a while", async () => {

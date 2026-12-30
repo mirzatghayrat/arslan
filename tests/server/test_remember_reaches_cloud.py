@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from server.db.companion_models import ConversationContext, MemoryEntry, MemoryRevision
-from server.db.models import ArslanMessage, MemoryProposal, Project, Setting
+from server.db.models import ArslanMessage, Project, Setting
 from server.orchestrator import arslan, tool_loop
 from server.registry import executors
 from server.services import background_jobs, judgment, lessons, memory_merge, turn_facts
@@ -92,7 +92,7 @@ def _remember(content=WORDS, **args):
 async def _turn(monkeypatch, message, tool=None, args=None, cid=CID, before=()):
     model = _Model([*before, (tool, args)] if tool else before)
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: model)
-    await arslan.handle_user_message(cid, message, lambda event: None)
+    await arslan.handle_user_message(cid, message, lambda event: None, came_in=("typed", None))
     await settle_after_turn()
     await asyncio.gather(*list(lessons._background))
     return "\n".join(model.prompts)
@@ -130,15 +130,6 @@ async def test_the_same_for_memory_note(memory, monkeypatch):
     entry = (await _stored(memory))[WORDS]
     assert (entry.confirmation_kind, entry.use_policy) == ("explicit_user_request", "cloud_allowed")
     assert WORDS in await _next_prompt(monkeypatch, "What is 2 + 2?")     # always in view, no matching words needed
-
-
-async def test_the_conversations_own_switch_allows_it_with_remember_me_off(memory, monkeypatch):
-    await _set_up(memory, Setting(key="memory_in_conversations", value="false"),
-                  ConversationContext(id=CID, cloud_memory_allowed=True),
-                  ConversationContext(id=ELSEWHERE, cloud_memory_allowed=True))
-    await _turn(monkeypatch, ASK, *_remember())
-    assert (await _stored(memory))[WORDS].use_policy == "cloud_allowed"
-    assert WORDS in await _next_prompt(monkeypatch)
 
 
 # -- what holds it back still does ----------------------------------------------------------------------------------
@@ -184,7 +175,7 @@ async def test_a_conversation_that_learns_nothing_stores_nothing(memory, monkeyp
 
 async def test_a_worker_cant_use_the_users_request(memory):
     write = MemoryWrite(content=WORDS, scope=MemoryScope(kind="global"))
-    decision = decide_write(write, MemoryActor(origin="worker", explicit_save_ref="message:1", cloud_memory_allowed=True,
+    decision = decide_write(write, MemoryActor(origin="worker", explicit_save_ref="message:1", cloud_memory_default=True,
                                                explicit_save_digest=DIGEST, allow_global_save=True))
     assert (decision.status, decision.use_policy) == ("proposed", "local_only")
 
@@ -196,9 +187,7 @@ async def test_a_job_whose_goal_is_a_save_isnt_the_users_request(memory, monkeyp
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _Model([_remember()]))
     job = await background_jobs.start(CID, ASK, [], outside_seen=outside)
     await job.task
-    entry = (await _stored(memory))[WORDS]
-    assert (entry.status, entry.confirmation_kind, entry.use_policy) == ("proposed", None, "local_only")
-    assert WORDS not in await _next_prompt(monkeypatch)
+    assert await _stored(memory) == {}
 
 
 async def test_a_project_conversations_note_doesnt_become_global(memory, monkeypatch):
@@ -212,11 +201,9 @@ async def test_a_project_conversations_note_doesnt_become_global(memory, monkeyp
 
 @pytest.mark.parametrize("switches, use", [
     ({"model_is_local": False, "cloud_memory_default": True}, "cloud_allowed"),
-    ({"model_is_local": False, "cloud_memory_allowed": True}, "cloud_allowed"),
     ({"model_is_local": False}, "local_only"),
     ({"model_is_local": True, "cloud_memory_default": True}, "local_only"),
-    ({"model_is_local": True, "cloud_memory_allowed": True}, "local_only"),
-], ids=["remember-me", "this-conversation", "no-setting", "local-remember-me", "local-this-conversation"])
+], ids=["remember-me", "no-setting", "local-remember-me"])
 def test_a_save_is_for_the_cloud_only_with_a_cloud_model_and_a_setting_allowing_it(switches, use):
     """A save on a local setup stays on this Mac, even if the user switches provider later:
     test_memory_multiturn_runtime's test_local_only_memory_is_filtered_from_cloud_prompt runs that through real turns."""
@@ -229,7 +216,7 @@ def test_a_save_is_for_the_cloud_only_with_a_cloud_model_and_a_setting_allowing_
 @pytest.mark.parametrize("use", ["local_only", "cloud_allowed"])
 def test_the_users_own_form_still_decides_for_itself(use):
     write = MemoryWrite(content=WORDS, scope=MemoryScope(kind="global"), use_policy=use)
-    assert decide_write(write, MemoryActor(origin="user", cloud_memory_allowed=True)).use_policy == use
+    assert decide_write(write, MemoryActor(origin="user", cloud_memory_default=True)).use_policy == use
 
 
 async def test_saying_it_again_doesnt_widen_what_the_user_kept_on_this_mac(memory, monkeypatch):
@@ -298,15 +285,13 @@ async def test_hidden_characters_cant_split_a_keyword(memory, monkeypatch):
     assert (entry.status, entry.sensitivity, entry.use_policy) == ("proposed", "sensitive", "local_only")
 
 
-async def test_an_edit_proposal_is_cleaned_too(memory, monkeypatch):
+async def test_an_edit_is_cleaned_too(memory, monkeypatch):
     await _turn(monkeypatch, ASK, *_remember())
     entry = (await _stored(memory))[WORDS]
     other = "I want short worked examples"
     await _turn(monkeypatch, "Change that", *_remember(other + HIDDEN, action="supersede", target_id=entry.id,
                                                        expected_version=entry.version))
-    async with memory() as session:
-        proposal = await session.scalar(select(MemoryProposal).where(MemoryProposal.target_entry_id == entry.id))
-    assert proposal.candidate["content"] == other
+    assert set(await _stored(memory)) == {WORDS, other}           # beside theirs: these words are Arslan's
 
 
 SCOTLAND = chr(0x1F3F4) + "".join(chr(0xE0000 + ord(c)) for c in "gbsct") + chr(0xE007F)    # a flag's tags

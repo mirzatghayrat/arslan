@@ -1,6 +1,7 @@
 /** Phone v2, Mac side: each conversation in the sidebar shows what it is and how it stands, tasks started
  *  from the iPhone carry a phone mark, and the list stays fresh so a task handed over from the phone appears
  *  without a restart. The old pocket ("Remote") is retired (Q1 card, #4): an ordinary conversation, not pinned. */
+import { StrictMode } from "react";
 import { render, screen, within, act, renderHook } from "@testing-library/react";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import Sidebar from "../components/Sidebar";
@@ -111,5 +112,13 @@ describe("the conversation index stays fresh", () => {
     await act(async () => { vi.advanceTimersByTime(1000); await Promise.resolve(); });
     expect(result.current.meta.a.state).toBe("done");
     expect(result.current.rows.map(r => r.conversation_id)).toContain("task-new");
+  });
+
+  it("shows the first list as soon as it is there, also when React runs the effect twice (its strict mode, in development)", async () => {
+    const { useConversationIndex } = await import("../hooks/useConversationIndex");
+    listConversations.mockResolvedValue([{ conversation_id: "a", title: "a", message_count: 1, state: "failed", kind: "chat" }]);
+    const { result } = renderHook(() => useConversationIndex(8000), { wrapper: StrictMode });
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.meta.a?.state).toBe("failed");
   });
 });

@@ -1,12 +1,14 @@
-"""The title call and the memory-style facts call never see a picture, so they are told one came with the message:
-the window's line (name only, no path, no id) and a sentence saying N were attached and are not shown to them."""
+"""The title call and the memory-style facts call never see a picture, so they are told one came with the message: a
+sentence saying N were attached and are not shown to them. No name, no path, no id."""
 from datetime import datetime
 
 import pytest
+from sqlalchemy import update
+
 from arslan.models import LLMResponse
 
-from server.db.models import ArslanMessage
-from server.services import pasted_images, task_context, titler, turn_facts
+from server.db.models import ArslanMessage, MemoryRead
+from server.services import memory_history, pasted_images, task_context, titler, turn_facts
 
 C = "pics-1"
 SAVED = {"name": "shot.png", "path": "/data/uploads/pics-1/20261221-101010-abcdef12-shot.png",
@@ -17,14 +19,14 @@ ASK = "What is in this picture?"
 
 
 def _no_leak(text: str) -> None:
-    for bit in ("saved at", "/data/uploads", "id pics-1", "abcdef12", "image/png"):
+    for bit in ("shot.png", pasted_images.PICTURE_LINE, "saved at", "/data/uploads", "id pics-1", "abcdef12", "image/png"):
         assert bit not in text
 
 
 async def _say(maker, content, display=None, source=None):
     async with maker() as db:
         db.add(ArslanMessage(conversation_id=C, role="user", content=content, display_content=display,
-                             source=source, timestamp=datetime(2026, 12, 21, 8, 0, 0)))
+                             source=source, came_in="typed", timestamp=datetime(2026, 12, 21, 8, 0, 0)))
         await db.commit()
 
 
@@ -55,9 +57,15 @@ async def test_the_title_call_is_told_of_the_picture(execution_db, title_model):
     await _say(execution_db, f"{ASK}\n{FULL}", f"{ASK}\n{WINDOW}")
     await titler.generate_title(ASK, conversation_id=C)
     sent = title_model.prompts[0]
-    assert sent.startswith(ASK) and WINDOW in sent
-    assert "1 picture was attached" in sent and "not shown to you" in sent
+    assert sent == (f"{ASK}\n(1 picture was attached to this message and not shown to you: treat it as a message that came "
+                    "with a picture.)")
     _no_leak(sent)
+
+
+async def test_a_first_message_sent_again_with_its_lines_gives_the_title_no_name(execution_db, title_model):
+    """The window's retry sends a message's lines as text."""
+    await titler.generate_title(f"{ASK}\n{WINDOW}")
+    assert title_model.prompts == [f"{ASK}\n[A picture came with this message. There is no saved copy of it here.]"]
 
 
 async def test_the_title_call_reads_the_first_message(execution_db, title_model):
@@ -82,10 +90,8 @@ async def test_the_facts_call_is_told_of_the_picture(execution_db, monkeypatch):
     await _say(execution_db, f"{ASK}\n{FULL}", f"{ASK}\n{WINDOW}")
     await turn_facts.extract(C, ASK)
     sent = model.prompts[0]
-    recent, latest = sent.split("User's latest message:")
-    assert WINDOW in recent and "1 picture was attached" in recent
-    assert latest.strip().startswith(ASK) and "not shown to you: 1 picture." in latest
-    assert "shot.png" not in latest            # a file's name is not the user's words
+    assert sent.endswith(f"Not read yet:\n1. {ASK} (Attached and not shown to you: 1 picture.)")
+    assert "shot.png" not in sent              # a file's name is not the user's words
     _no_leak(sent)
 
 
@@ -96,29 +102,31 @@ async def test_the_latest_note_goes_only_with_the_message_that_had_the_picture(e
         return model
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
     await _say(execution_db, f"{ASK}\n{FULL}", f"{ASK}\n{WINDOW}")
+    async with execution_db() as db:
+        await memory_history.pass_over(db, C)
+        await db.execute(update(MemoryRead).values(passed=False))           # read by the turn before
+        await db.commit()
     await _say(execution_db, "thanks")
     await turn_facts.extract(C, "thanks")
-    latest = model.prompts[0].split("User's latest message:")[1]
-    assert "not shown to you" not in latest
+    before, latest = model.prompts[0].split("Not read yet:\n")
+    assert latest == "1. thanks" and f"- {ASK} (Attached and not shown to you: 1 picture.)" in before
+    assert "shot.png" not in before            # a file's name is not the user's words
+    _no_leak(before)
 
 
-async def test_a_framed_row_keeps_its_frame(execution_db, monkeypatch):
+async def test_a_framed_row_is_not_shown(execution_db, monkeypatch):
+    """What a sub-session was given or a side chat said, framed as outside content, whatever its `source` says."""
     from server.orchestrator import untrusted
     model = _Model()
 
     async def adapter():
         return model
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
-    framed = untrusted.USER_FRAMES[0] + f"look\n{WINDOW}\nthen summarize"
-    monkeypatch.setattr(turn_facts, "_own_words", _fixed([framed, ASK]))
+    for frame in untrusted.USER_FRAMES:
+        await _say(execution_db, f"{frame}look\n{WINDOW}\nthen summarize")
+    await _say(execution_db, ASK)
     await turn_facts.extract(C, ASK)
-    assert f"- {framed}" in model.prompts[0] and "picture was attached" not in model.prompts[0]
-
-
-def _fixed(rows):
-    async def own(conversation_id, history):  # noqa: ARG001
-        return rows
-    return own
+    assert model.prompts[0].endswith(f"Not read yet:\n1. {ASK}") and "summarize" not in model.prompts[0]
 
 
 async def test_the_facts_call_without_a_picture_is_unchanged(execution_db, monkeypatch):
@@ -130,7 +138,7 @@ async def test_the_facts_call_without_a_picture_is_unchanged(execution_db, monke
     await _say(execution_db, ASK)
     await turn_facts.extract(C, ASK)
     sent = model.prompts[0]
-    assert f"- {ASK}\n" in sent and sent.endswith(f"User's latest message:\n{ASK}")
+    assert sent.endswith(f"Not read yet:\n1. {ASK}") and "picture" not in sent.replace(ASK, "")
 
 
 def test_a_line_that_does_not_parse_never_brings_its_saved_path():
@@ -142,15 +150,16 @@ def test_a_line_that_does_not_parse_never_brings_its_saved_path():
 
 
 
-async def test_no_latest_note_when_the_last_row_is_an_earlier_message(execution_db, monkeypatch):
+async def test_a_picture_is_counted_with_its_own_message(execution_db, monkeypatch):
     model = _Model()
 
     async def adapter():
         return model
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
-    monkeypatch.setattr(turn_facts, "_own_words", _fixed([f"{ASK}\n{FULL}"]))   # this message not stored yet
+    await _say(execution_db, f"{ASK}\n{FULL}")
+    await _say(execution_db, "ok")
     await turn_facts.extract(C, "ok")
-    assert "not shown to you" not in model.prompts[0].split("User's latest message:")[1]
+    assert model.prompts[0].endswith(f"1. {ASK} (Attached and not shown to you: 1 picture.)\n2. ok")
 
 
 

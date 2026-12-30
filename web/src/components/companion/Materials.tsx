@@ -7,6 +7,7 @@ import { feedFile, feedTextOrUrl } from "../../lib/feed";
 import { INPUT_ACCEPT } from "../../lib/inputFormats";
 import BrainEntryDetail from "../brain/BrainEntryDetail";
 import NoteEditor from "../brain/NoteEditor";
+import { fileName } from "../projects/materialWords";
 import { buttonClass, inputClass, primaryClass } from "./CompanionDialog";
 
 /** Materials and notes (0.1.55 §13: a sub-page of Memory, reached from the rail or "Add").
@@ -65,6 +66,7 @@ export default function Materials({ mode = "browse" }: { mode?: "browse" | "feed
           <textarea ref={feedBox} data-testid="materials-feed" className={inputClass} rows={3} value={text} aria-label={t("brain.feed_ph")} placeholder={t("brain.feed_ph")} onChange={event => setText(event.target.value)} />
           <div className="flex flex-wrap gap-2"><button className={primaryClass} disabled={busy || !text.trim()}><Plus size={14} />{t("brain.feed_btn")}</button>
             <button type="button" className={buttonClass} disabled={busy} onClick={() => fileInput.current?.click()}><Upload size={14} />{t("brain.upload_title")}</button></div>
+          <p className="text-xs text-muted-foreground" data-testid="materials-pictures">{t("feed.image_goes_to_model")}</p>
           <input ref={fileInput} type="file" multiple accept={INPUT_ACCEPT} className="hidden" onChange={event => {
             const files = Array.from(event.target.files ?? []); event.target.value = "";
             void act(async () => { for (const file of files) await feedFile(file, t); });
@@ -88,20 +90,20 @@ export default function Materials({ mode = "browse" }: { mode?: "browse" | "feed
       {!loading && !leaves.length && !found && <p data-testid="materials-empty" className="p-8 text-center text-sm text-muted-foreground">{t("brain.materials_empty")}</p>}
       {found && !searching ? <section data-testid="materials-found" className="space-y-2">
         <p className="flex gap-2 text-xs text-muted-foreground">
-          {/* Which pipeline ran, in words: never a percentage (a word match is not understanding). */}
+          {/* How it was found, in words: never a percentage (a word match is not understanding). */}
           <span>{found.results.length ? t("brain.materials_search_hits", { count: found.results.length }) : t("brain.materials_search_none")}</span>
-          {found.results.length > 0 && <span>· {t(found.ranking === "hybrid" ? "brain.materials_search_hybrid" : "brain.materials_search_word")}</span>}
+          {found.results.length > 0 && <span>· {t("brain.materials_search_word")}</span>}
         </p>
         <ul className="space-y-2">{found.results.map(hit => <li key={hit.ref}>
           <button data-testid="materials-hit" className="w-full rounded-xl border border-border p-4 text-left hover:bg-foreground/5" onClick={() => openHit(hit)}>
-            <span className="flex items-center gap-3"><FileText size={18} className="shrink-0 text-primary-text" /><span className="min-w-0 flex-1 break-words text-sm">{hit.title}</span><span className="text-xs text-muted-foreground">{t(`brain.kind_${hit.kind}`)}</span></span>
+            <span className="flex items-center gap-3"><FileText size={18} className="shrink-0 text-primary-text" /><span className="min-w-0 flex-1 break-words text-sm" title={hit.title}>{fileName(hit.title)}</span><span className="text-xs text-muted-foreground">{t(`brain.kind_${hit.kind}`)}</span></span>
             {hit.snippet && <span className="mt-1 line-clamp-2 block text-xs text-muted-foreground">{hit.snippet}</span>}
           </button></li>)}</ul>
         {found.truncated && <p className="text-xs text-muted-foreground">{t("brain.materials_search_truncated")}</p>}
       </section>
       : <ul className="space-y-2">{leaves.filter(leaf => leaf.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).map(leaf => <li key={leaf.ref}>
         <button className="flex w-full items-center gap-3 rounded-xl border border-border p-4 text-left hover:bg-foreground/5" onClick={() => setPicked(leaf)}>
-          <FileText size={18} className="shrink-0 text-primary-text" /><span className="min-w-0 flex-1 break-words text-sm">{leaf.label}</span><span className="text-xs text-muted-foreground">{t(`brain.kind_${leaf.kind}`)}</span></button>
+          <FileText size={18} className="shrink-0 text-primary-text" /><span className="min-w-0 flex-1 break-words text-sm" title={leaf.label}>{fileName(leaf.label)}</span><span className="text-xs text-muted-foreground">{t(`brain.kind_${leaf.kind}`)}</span></button>
       </li>)}</ul>}
     </div></div>
     {picked?.kind === "note" ? <NoteEditor noteId={Number(picked.ref.split(":")[1])} onClose={() => setPicked(null)} onChanged={() => void refresh()} allLabels={leaves.map(leaf => leaf.label)} onOpenNote={pickNote} />

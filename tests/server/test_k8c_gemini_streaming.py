@@ -152,7 +152,7 @@ async def test_a_silent_stream_is_cut_by_the_turns_time():
     class Silent(httpx.AsyncByteStream):
         async def __aiter__(self):
             yield chunk({"text": "a"}).encode()
-            await asyncio.sleep(3)              # silence well past the turn's 1 s budget
+            await asyncio.sleep(60)             # silence well past the turn's 1 s budget
             yield b""
 
     provider = GeminiProvider("gemini-3-pro", api_key="k", base_url=BASE, transport=httpx.MockTransport(

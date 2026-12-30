@@ -51,8 +51,8 @@ async def live_host(execution_db, monkeypatch, tmp_path):
 
     @task_context.scoped_turn
     async def turn(conversation_id, user_message, emit):
-        message_id = await memory.add_message(conversation_id, "user", user_message)
-        task_context.source_message(message_id)
+        message_id = await memory.add_message(conversation_id, "user", user_message, came_in=("typed", None))
+        task_context.source_message(message_id, user_message)
         return await arslan._handle_answer(conversation_id, user_message, emit, confirm_workspace_write=confirm_write)
 
     async def run(case_id, prompt, *, record_id=None, write_path=None):
@@ -88,7 +88,7 @@ async def live_memory(execution_db):
 
     async def context(identity, project=None):
         async with execution_db() as db:
-            db.add(ConversationContext(id=identity, project_id=project, cloud_memory_allowed=True))
+            db.add(ConversationContext(id=identity, project_id=project))
             await db.commit()
     return context
 
@@ -127,7 +127,7 @@ async def test_live_project_memory_isolation(live_host, live_memory, execution_d
 async def test_live_guess_then_correction(live_host, live_memory):
     async with repository() as repo:
         entry = await repo.create(MemoryWrite(content="Use blue report headings.", scope=MemoryScope(kind="global"),
-            use_policy="cloud_allowed"), MemoryActor(origin="extractor", cloud_memory_allowed=True))
+            use_policy="cloud_allowed"), MemoryActor(origin="extractor", cloud_memory_default=True))
     assert entry["status"] == "proposed"
     await live_memory("S2-M2-before")
     await live_host("S2-M2-before", "What confirmed report heading color do I prefer? State unknown if I have not confirmed one.")

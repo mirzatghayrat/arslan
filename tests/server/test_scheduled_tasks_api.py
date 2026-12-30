@@ -376,15 +376,36 @@ async def test_pause_resume_404(client):
 async def test_fire_now_dispatches_supervised_fire(client, monkeypatch):
     tid = await _seed_task()
     fired: list[int] = []
+    ran = asyncio.Event()
 
     async def fake_fire(task):
         fired.append(task.id)
+        ran.set()
 
     monkeypatch.setattr(scheduler, "_fire", fake_fire)
     r = await client.post(f"/api/v1/scheduled-tasks/{tid}/fire-now", headers=AUTH)
     assert r.status_code == 202
-    await asyncio.sleep(0.01)                 # let the supervised task run
+    await asyncio.wait_for(ran.wait(), 30)    # the supervised task runs
     assert fired == [tid]
+
+
+async def test_fire_now_names_the_newest_run_before_this_one(client, monkeypatch):
+    """What the page tells its run by, in the task's runs: a newer one. Another task's runs don't count."""
+    other, tid = await _seed_task(), await _seed_task()
+
+    async def fake_fire(task):
+        await _seed_run(task.id, outcome="ok")
+
+    monkeypatch.setattr(scheduler, "_fire", fake_fire)
+    await _seed_run(other, outcome="ok")
+    url = f"/api/v1/scheduled-tasks/{tid}"
+    assert (await client.post(f"{url}/fire-now", headers=AUTH)).json()["after_run"] == 0       # it never ran
+    while scheduler._tasks:
+        await asyncio.gather(*scheduler._tasks)
+    [first] = (await client.get(f"{url}/runs", headers=AUTH)).json()
+    assert (await client.post(f"{url}/fire-now", headers=AUTH)).json()["after_run"] == first["id"]
+    while scheduler._tasks:
+        await asyncio.gather(*scheduler._tasks)
 
 
 async def test_fire_now_single_flight_409(client, monkeypatch):
@@ -460,3 +481,14 @@ async def test_runs_history_newest_first_limit_50(client):
     assert newest["outcome"] == "ok"
     assert newest["started_at"] is not None
     assert newest["finished_at"] is not None
+
+
+async def test_the_list_says_when_a_tasks_conversation_was_deleted(client):
+    """The Scheduled page offers no way into a conversation that is gone; a new task that never ran has none yet."""
+    from server.services import sub_sessions
+    kept, gone, old, new = [await _seed_task(conversation_id=cid) for cid in ("scheduled-k", "scheduled-g", None, "scheduled-n")]
+    async with db_session.AsyncSessionLocal() as db:
+        await sub_sessions.tombstone(db, ["scheduled-g", f"scheduled-{old}", "another"])
+        await db.commit()
+    rows = (await client.get("/api/v1/scheduled-tasks", headers=AUTH)).json()
+    assert {row["id"]: row["conversation_deleted"] for row in rows} == {kept: False, gone: True, old: True, new: False}

@@ -1,4 +1,8 @@
-"""THE degradation point. Tier 1 is the model; tier 2 is the system recogniser.
+"""THE degradation point for a picture. Tier 1 is the model; tier 2 is the system recogniser.
+
+A scanned PDF goes the other way round (the owner's decision, 2026-12-24): the
+system recogniser reads its pages, and only a page it finds nothing on goes to
+the model, or to none at all (ingest._read_scan; attachments and read_file).
 
 There is exactly one of these on purpose. Images arrive by two routes — dragged
 into the second brain and attached to a chat message — and before this round

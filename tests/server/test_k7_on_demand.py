@@ -29,13 +29,6 @@ from tests.server.tool_json import rendered_tool_json_chars
 ISSUE = "mcp_2__create_issue"
 
 
-@pytest.fixture(autouse=True)
-def _fresh():
-    on_demand._used.clear()
-    yield
-    on_demand._used.clear()
-
-
 def _params(tool):
     return tool_loop._tool_params(tool)
 
@@ -108,6 +101,26 @@ def test_a_servers_text_reaches_the_model_only_as_data():
     assert text.count("END_EXTERNAL_WEB_CONTENT") == 1                # the forged closes are defanged
     [own] = on_demand.find("schedule", CANDIDATES, _params)["tools"]
     assert own["about"] == "Schedule a recurring task that you will run later."   # Arslan's own text is plain
+
+
+@pytest.mark.parametrize("query", ["remind", "reminder", "set a reminder", "remind me in 3 minutes", "alarm",
+                                   "reminder notification schedule phone"])
+async def test_a_search_for_a_reminder_says_that_it_goes_in_the_reminders_app(mac_with_mcp, query):  # noqa: F811
+    """The scheduler comes up for these words, and nothing shows when a task of it ends while Arslan is in front: what the
+    model reads there sends a plain reminder to the app that rings, by the tool that reaches it."""
+    shown = {t["key"] for t in await arslan._arslan_tools()}
+    unseen = [t for t in await arslan._callable_tools() if t["key"] not in shown]
+    about = {t["name"]: t["about"] for t in on_demand.find(query, unseen, _params)["tools"] if "about" in t}["schedule_task"]
+    assert "NOT to remind the user" in about and about.endswith("goes in the Reminders app (mac_applescript).")    # not cut
+    assert "a task YOU will do later, once or repeatedly" in about
+    assert "mac_applescript" in {t["key"] for t in unseen}
+
+
+@pytest.mark.parametrize("query", ["reminders", "reminders app"])
+async def test_a_search_for_the_reminders_app_finds_what_reaches_it(mac_with_mcp, query):  # noqa: F811
+    shown = {t["key"] for t in await arslan._arslan_tools()}
+    unseen = [t for t in await arslan._callable_tools() if t["key"] not in shown]
+    assert "mac_applescript" in {t["name"] for t in on_demand.find(query, unseen, _params)["tools"]}
 
 
 def test_no_match_names_what_can_be_reached():

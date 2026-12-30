@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import itertools
 import json
+import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 
 from server.services.run_recorder import RUN_RAW_CAP
 
+_log = logging.getLogger(__name__)
 _trace: ContextVar[list[dict] | None] = ContextVar("run_trace", default=None)
 # SBX-7: a sandbox denial of the command being run, waiting for that call's entry. A dict, so a note made in a
 # task the call awaits (asyncio.wait_for copies the context) still reaches it. S2a-3 step 3's offline mark rides with it.
@@ -25,6 +27,15 @@ _outside: ContextVar[dict | None] = ContextVar("run_outside", default=None)
 # carries it as `call`, the key of the step's row (a card drawn at its step).
 _call: ContextVar[int | None] = ContextVar("run_call", default=None)
 _serial = itertools.count(1)
+#: Whether the text of the write or edit being handled is kept nowhere but in the call and the file
+#: (`file_tools.never_kept`), as its line found it. A dict, as `_denial` is; new for each call.
+_unkept: ContextVar[dict | None] = ContextVar("run_unkept", default=None)
+
+
+#: The tools that start a program for the model, each marked with where that program ran (`note_ran`). Not among them:
+#: ssh_run (another machine), a connected server's tools, the desktop_* and browser_* tools, an installation and
+#: Arslan's own fixed helpers (git, ps, a file converter).
+COMMAND_TOOLS = frozenset({"run_command", "verify", "run_python", "mac_applescript", "mac_run_shortcut"})
 
 
 def _cap(s: str) -> str:
@@ -35,6 +46,8 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
     buf = _trace.get()
     if buf is None:
         return
+    from server.services import tool_review
+    args = tool_review.shown_args(tool, args, result if isinstance(result, dict) else None)
     try:
         args_full = json.dumps(args, ensure_ascii=False, default=str)
     except Exception:  # noqa: BLE001
@@ -61,6 +74,24 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
     offline = held.pop("offline", None) if held is not None else None
     if offline:
         entry["offline"] = offline                   # S2a-3 step 3: SBX-8's count of unread commands run offline
+    ran_in = held.pop("ran_in", None) if held is not None else None
+    sites = held.pop("net_reached", None) if held is not None else None
+    if sites is not None:
+        entry["net_reached"] = sites                 # `note_net`: as it grows, for a command that outlives its call
+    if tool in COMMAND_TOOLS:
+        # v0.1.68 (`note_ran`). A call that started nothing says so too: with neither, a step is from before the mark.
+        entry |= {"ran_in": ran_in} if ran_in else {"not_started": True}
+    unfinished = held.pop("unfinished", None) if held is not None else None
+    if unfinished:
+        entry["unfinished"] = unfinished             # v0.1.69 (`note_unfinished`)
+    page = held.pop("page", None) if held is not None else None
+    cut = held.pop("cut", None) if held is not None else None
+    if page and ok:                                  # `note_page`: a call that failed after it opened none
+        source = result.get("source") if isinstance(result, dict) else None     # web_extract's receipt, as delivered
+        cut = cut or isinstance(source, dict) and source.get("truncated") is True
+        entry["page"] = {**page, "partial": True} if cut else page
+    if isinstance(result, dict) and isinstance(result.get("exit_code"), int):
+        entry["exit_code"] = result["exit_code"]
     if isinstance(result, dict) and result.get("sandbox_denied"):
         # v0.1.66 reply area: the sandbox stopped this command (terminal_exec.explain). Kept whole here, since
         # result_raw is cut at RUN_RAW_CAP, so the step's detail and the footer can say "stopped by the sandbox".
@@ -87,15 +118,26 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
 @contextmanager
 def handling_call():
     """RL1: one call of a reply, from its first gate to its recorded result (`tool_batch`'s loop)."""
-    token = _call.set(next(_serial))
+    token, unkept = _call.set(next(_serial)), _unkept.set({})
     try:
         yield
     finally:
         _call.reset(token)
+        _unkept.reset(unkept)
 
 
 def current_call() -> int | None:
     return _call.get()
+
+
+def note_unkept(left_out: bool) -> None:
+    held = _unkept.get()
+    if held is not None:
+        held["text"] = left_out
+
+
+def unkept() -> bool:
+    return bool((_unkept.get() or {}).get("text"))
 
 
 def note_denial(code: str) -> None:
@@ -114,6 +156,98 @@ def note_offline(reason: str) -> None:
     held = _denial.get()
     if held is not None:
         held["offline"] = reason
+
+
+def note_ran(where: str) -> None:
+    """v0.1.68: a program for the call being handled has started, and where: `sandbox`, `allowed` (outside it, with a
+    permission) or `sandbox_off` (outside it, because the sandbox is switched off or can't start). Made by the runner
+    once the program runs, never from what the call asked for. Like the offline mark it goes on that call's entry and
+    the run step's `ref`, never into what the model reads. A record for the progress page only: no decision reads it.
+    Of several programs of one call (verify), one outside counts."""
+    held = _denial.get()
+    if held is not None and held.get("ran_in") in (None, "sandbox"):
+        held["ran_in"] = where
+
+
+def ran_unrecorded() -> str | None:
+    """`note_ran` of a call that was stopped before its result was recorded: its step has no entry."""
+    held = _denial.get()
+    return held.get("ran_in") if held is not None else None
+
+
+@contextmanager
+def counting():
+    """v0.1.69: around what is kept for a count (`note_net`): an error there leaves the count out, and never keeps a
+    command from starting or a step or a run from being saved. Its kind is logged alone: its text could name a site."""
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 — as above
+        _log.warning("the sites a command reached weren't kept (%s)", type(exc).__name__)
+
+
+def note_net(reached: set) -> None:
+    """v0.1.69: a program of the call being handled has network through Arslan's proxy, and `reached` is the proxy's own
+    record of the sites it opened for it (`net_policy.Run.opened`), which grows while the program runs. It goes on that
+    call's entry and the step's detail, whole however long the output `result_raw` cuts, and never into what the model
+    reads. A record only: no decision reads it."""
+    with counting():
+        if (held := _denial.get()) is not None:
+            held.setdefault("net_reached", []).append(reached)
+
+
+def net_unrecorded() -> list[set] | None:
+    """`note_net` of a call that was stopped before its result was recorded: its step has no entry."""
+    held = _denial.get()
+    return held.get("net_reached") if held is not None else None
+
+
+def note_page(url: str, title: str | None) -> None:
+    """The web page the call being handled got its text from: where it ended, and its title. Like the marks above it goes
+    on that call's entry and the run step's `ref`, never into what the model reads (`opened_pages`)."""
+    from server.services import opened_pages
+    held = _denial.get()
+    if held is not None:
+        held["page"] = opened_pages.page(url, title)
+
+
+def note_cut() -> None:
+    """The text of the page being read was cut: the model gets its beginning alone (`note_page`)."""
+    held = _denial.get()
+    if held is not None:
+        held["cut"] = True
+
+
+def note_unfinished(fact: dict) -> None:
+    """v0.1.69: the command being run had not ended by itself when its call returned or was stopped: what the line
+    under the reply is drawn from (`background_tasks.fact`). Like the marks above it goes on that call's entry and the
+    run step's `ref`, never into what the model reads."""
+    held = _denial.get()
+    if held is not None:
+        held["unfinished"] = fact
+
+
+def unfinished_unrecorded() -> dict | None:
+    """`note_unfinished` of a call that was stopped before its result was recorded: its step has no entry."""
+    held = _denial.get()
+    return held.get("unfinished") if held is not None else None
+
+
+def marks_apart() -> dict:
+    """v0.1.69: for a command that may outlive its call, in the task that runs it: its marks go into a holder of its
+    own. `join_marks` gives the call those there are by then; a later one (how it ended) belongs to no call any more,
+    and in the turn's holder it would land on the next one."""
+    _denial.set(held := {})
+    return held
+
+
+def join_marks(marks: dict) -> None:
+    held = _denial.get()
+    if held is None:
+        return
+    if marks.get("ran_in"):
+        note_ran(marks["ran_in"])
+    held.update({key: marks[key] for key in ("code", "offline") if marks.get(key)})
+    held["net_reached"] = marks.setdefault("net_reached", [])       # the same list: one that starts later is in it too
 
 
 def note_card_wait(ms: int) -> None:

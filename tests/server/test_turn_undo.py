@@ -120,7 +120,9 @@ async def test_the_facts_the_removed_turns_taught_go_and_nothing_else_does(execu
         assert await db.scalar(select(func.count()).select_from(MemoryDeletion)) == 0      # not Forget
         assert await db.scalar(select(func.count()).select_from(ArslanSummary)) == 1       # no summary wipe
         assert (await db.get(Run, first.run)).system_prompt == "prompt of one"            # run prompts kept
-        kinds = {(s.source_kind, s.source_id) for s in (await db.execute(select(MemorySuppression))).scalars()}
+        kept_out = (await db.execute(select(MemorySuppression))).scalars().all()
+        assert sum(s.source_kind == "undone_words" for s in kept_out) == 2                 # one digest per message
+        kinds = {(s.source_kind, s.source_id) for s in kept_out if s.source_kind != "undone_words"}
         assert kinds == {("message_id", str(second.mid)), ("message_id", str(third.mid)),
                          ("run_id", str(second.run)), ("run_id", str(third.run))}       # never the conversation
 

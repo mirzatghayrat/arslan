@@ -21,6 +21,7 @@ from server.db.companion_models import ConversationContext
 from server.db.models import ApprovalEvent, ArslanMessage, Judgment, Run
 from server.db.task_models import CompanionTask, TaskAttempt, TaskRevision
 from server.services import background_jobs, home_text, phone_ids, phone_reads
+from server.services.permission_store import settled
 
 DAYS = 7
 #: Finished tasks per set (today, week), newest first. The whole snapshot is written to iCloud on each
@@ -86,7 +87,8 @@ async def blocks(db: AsyncSession, now: float | None = None) -> dict:
     key = (date.fromtimestamp(now), tuple(sorted(job.job_id for job in background_jobs.active())), *(await db.execute(select(
         select(func.max(Run.id)).scalar_subquery(), select(func.max(Run.ended_at)).scalar_subquery(),
         select(func.max(CompanionTask.updated_at)).scalar_subquery(),
-        select(func.max(ApprovalEvent.id)).scalar_subquery(),
+        # when the last card was decided: its row is there from its opening, so a new id says nothing of it
+        select(func.max(ApprovalEvent.created_at)).where(settled()).scalar_subquery(),
         # A conversation emptied or deleted drops its tasks at once (#651 review N2).
         select(func.max(ArslanMessage.id)).scalar_subquery(), select(func.count(ArslanMessage.id)).scalar_subquery()))).one())
     hit = _cache.get("entry")

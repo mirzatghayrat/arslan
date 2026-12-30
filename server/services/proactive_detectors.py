@@ -26,8 +26,8 @@ from sqlalchemy import select
 from arslan.proactive_policy import JOB_REASONS, Candidate, Evidence, ProactiveConfig, cooldown_over
 from server.db import session as db_session
 from server.db.models import (CompanionTask, ProactiveWatch, ScheduledTask, ScheduledTaskRun, TaskRevision)
-from server.services import background_jobs, runtime_messages
-from server.services.scheduler import CONVERSATION_DELETED
+from server.services import background_jobs, run_redact, runtime_messages
+from server.services.scheduler import CONVERSATION_DELETED, ONCE
 
 #: Tasks stop being interesting after this long (the policy also expires items).
 LOOKBACK = timedelta(days=7)
@@ -79,7 +79,7 @@ async def job_followups(ctx: Context) -> list[Found]:
             revision = await db.get(TaskRevision, (row.id, row.spec_revision))
             spec = (revision.spec if revision else None) or {}
             goal = " ".join(str(spec.get("instruction") or "").split())
-            if not goal:
+            if goal in ("", run_redact.ERASED):
                 continue
             reason = row.pause_reason if row.pause_reason in STOPPED_REASONS else (
                 "execution_failed" if row.phase == "failed" else "other")
@@ -103,7 +103,8 @@ async def scheduled_problems(ctx: Context) -> list[Found]:
         found = []
         for task in tasks:
             paused = bool(task.paused_reason)
-            failing = task.enabled and (task.consecutive_failures or 0) >= 2
+            # a one-time task's are tries to begin, told by the scheduler when they are used up
+            failing = task.enabled and task.schedule_kind != ONCE and (task.consecutive_failures or 0) >= 2
             if not (paused or failing):
                 continue
             runs = (await db.execute(select(ScheduledTaskRun).where(

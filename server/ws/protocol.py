@@ -1,7 +1,56 @@
 """Builders for WebSocket JSON messages (single source of truth for the wire format)."""
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
+
+
+#: The most places a message may have (the window's `MOST_PLACES`, web/src/lib/cameIn.ts).
+MOST_PLACES = 200
+#: Of a message's attached files: the most, the longest name, and how one can have been read when it wasn't read whole.
+MOST_ATTACHED, LONGEST_NAME = 20, 255
+ATTACHED_STATUS = ("truncated", "empty", "image_unavailable")
+_LINK = re.compile(r"(https?://)(?:[^/?#]*@)?([^?#]*)", re.IGNORECASE)
+
+
+def came_in(frame: dict[str, Any]) -> tuple[str | None, str | None]:
+    """How the user's message came in, as the client that sent this `user_message` says: `ArslanMessage.came_in` and
+    `pasted_at`. Only the exact known values are taken, and places only with "mixed", which needs them: sorted, none
+    over another, inside the text as it is stored (`_whole`: ws/arslan `_files_apart`). With places that don't fit, some
+    of it isn't the user's and it isn't clear which: "mixed" without them. Anything else, or nothing, is not known."""
+    said, places = frame.get("came_in"), frame.get("pasted_at")
+    if said != "mixed":
+        return (said if said in ("typed", "pasted", "spoken") and places is None else None), None
+    if not isinstance(places, list) or not 0 < len(places) <= MOST_PLACES:
+        return "mixed", None
+    last = 0
+    for place in places:
+        if not isinstance(place, list) or [type(n) for n in place] != [int, int] or not last <= place[0] < place[1]:
+            return "mixed", None
+        last = place[1]
+    fits = last <= len(str(frame.get("_whole") or frame.get("content") or ""))
+    return "mixed", json.dumps(places) if fits else None
+
+
+def attached(frame: dict[str, Any]) -> list[dict[str, str]]:
+    """The files the user attached to this `user_message`, in order, as the history row gives them back: each one's name,
+    or the link it was read from, on one line and never the path of a file, and `status` when it wasn't read whole. What
+    isn't a named file is left out, and a status that isn't known. A link goes without what can hold a key (its query, its
+    fragment, a sign-in before its host): the row stays when a run's details are erased."""
+    from server.services.phone_stats import clean_text
+    files = frame.get("attached")
+    out = []
+    for file in files if isinstance(files, list) else ():
+        name = file.get("name") if isinstance(file, dict) else None
+        if not isinstance(name, str):
+            continue
+        link = _LINK.match(name)
+        name = link[1] + link[2] if link else re.split(r"[/\\]", name)[-1]
+        if name := clean_text(name)[:LONGEST_NAME]:
+            status = file.get("status")
+            out.append({"name": name, **({"status": status} if status in ATTACHED_STATUS else {})})
+    return out[:MOST_ATTACHED]
 
 
 def stream_start(message_id: int, run_id: int | None = None) -> dict[str, Any]:
@@ -33,12 +82,13 @@ def ping(ts: int) -> dict[str, Any]:
     return {"type": "ping", "ts": ts}
 
 
-def run_in_progress(run_id: int) -> dict[str, Any]:
+def run_in_progress(run_id: int, age_ms: int) -> dict[str, Any]:
     """S3-M2 reattach: announces an in-flight run to a (re)connecting socket.
     The frames that follow are that run's journal REPLAY, after which the live
     stream continues on the same socket — the client flips straight back into
-    streaming state with run_id as its cancel handle."""
-    return {"type": "run_in_progress", "run_id": run_id}
+    streaming state with run_id as its cancel handle. `age_ms`: how long ago the
+    run began, so the window's timer goes on instead of starting again."""
+    return {"type": "run_in_progress", "run_id": run_id, "age_ms": age_ms}
 
 
 def stream_start_src(source: str, spawn_id: int | None = None,
@@ -52,12 +102,21 @@ def stream_start_src(source: str, spawn_id: int | None = None,
 
 
 def fact_saved(content: str, sensitive: bool, entry_id: str | None = None,
-               version: int | None = None, reply_message_id: int | None = None) -> dict[str, Any]:
+               version: int | None = None, reply_message_id: int | None = None, replaced: bool = False,
+               out_of_view: bool = False, taken_out: bool = False) -> dict[str, Any]:
     """D1 (0.1.55): carries the entry id and version, so the chat's quiet line can
     Undo exactly that entry (DELETE at the version it was created with). K2b: and the reply
     its turn ended with, so the window puts the line under it even once the next message is
-    in (facts are looked for after the turn). The window's frame only: the phone never gets it."""
+    in (facts are looked for after the turn). The window's frame only: the phone never gets it. `replaced`: it took an
+    older note's place, so the Undo puts that one back instead. `out_of_view`: they asked for it, and no turn sees it by itself.
+    `taken_out`: they asked to have it out of the set that every turn sees."""
     frame: dict[str, Any] = {"type": "fact_saved", "content": content, "sensitive": sensitive}
+    if replaced:
+        frame["replaced"] = True
+    if out_of_view:
+        frame["out_of_view"] = True
+    if taken_out:
+        frame["taken_out"] = True
     if entry_id:
         frame["entry_id"] = entry_id
     if version is not None:
@@ -79,8 +138,10 @@ def tool_call(tool: str, args_summary: str, call: int | None = None, why: str | 
 def tool_result(tool: str, ok: bool, summary: str, artifact: dict | None = None,
                 artifacts: list[dict] | None = None, *, call: int | None = None,
                 sandbox_denied: bool = False, exit_code: int | None = None,
-                pictures: list[dict] | None = None) -> dict[str, Any]:
+                pictures: list[dict] | None = None, refused: str | None = None) -> dict[str, Any]:
     frame: dict[str, Any] = {"type": "tool_result", "tool": tool, "ok": ok, "summary": summary}
+    if refused:
+        frame["refused"] = refused        # it never ran (a card's no or no answer, a gate): the refusal's code
     if isinstance(exit_code, int) and not isinstance(exit_code, bool):
         frame["exit_code"] = exit_code    # v0.1.66 reply area: the command ran (a card's No leaves none)
     if isinstance(call, int):
@@ -180,15 +241,18 @@ def card_resolved(call_id: str, outcome: str, by: str | None = None) -> dict[str
     return frame
 
 
-def propose_schedule(call_id: str, name: str, when: str, prompt: str = "") -> dict[str, Any]:
-    """Arslan asks to create a recurring task — once per session (裁决①).
+def propose_schedule(call_id: str, name: str, when: str, prompt: str = "", schedule: dict | None = None) -> dict[str, Any]:
+    """Arslan asks to create a scheduled task — once per session (裁决①).
     Emitting this schedules NOTHING; only `confirm_schedule {call_id}` does.
     The card shows the CADENCE, because that is what the cost depends on, and (S1, U14 d) the text the
     task runs each time. The phone's Bridge reads `name` and `when` only (FrameMapper, pinned by ①iOS's
-    test in #319); the tool loop refuses a prompt longer than DETAIL_MAX rather than cut it here."""
+    test in #319); the tool loop refuses a prompt longer than DETAIL_MAX rather than cut it here.
+    `when` is the harness's English words (`schedule_tools.describe`); `schedule`, the values the window words itself."""
     frame = {"type": "propose_schedule", "call_id": call_id, "name": name, "when": when}
     if prompt:
         frame["prompt"] = prompt[:DETAIL_MAX]
+    if schedule:
+        frame["schedule"] = schedule
     return frame
 
 

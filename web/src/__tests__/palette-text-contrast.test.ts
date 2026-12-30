@@ -14,13 +14,11 @@ import { PALETTE_TOKENS } from "../theme/palettes";
 const here = dirname(fileURLToPath(import.meta.url));
 const css = readFileSync(resolve(here, "..", "theme", "tokens.css"), "utf8");
 const AA_TEXT = 4.5;
-const PALETTES = ["current", "ember", "terminal", "nebula", "slate", "glacier"] as const;
+const PALETTES = ["current"] as const;
 
 // The --primary of each block before v0.1.66's text fix: buttons, borders and rings never moved.
 const PRIMARY: Record<string, string> = {
-  "current/light": "#D9741A", "current/dark": "#D9741A", "ember/light": "#C2410C", "ember/dark": "#F97316",
-  "terminal/light": "#15803D", "terminal/dark": "#22C55E", "nebula/light": "#6D28D9", "nebula/dark": "#8B5CF6",
-  "slate/light": "#1D4ED8", "slate/dark": "#3B82F6", "glacier/light": "#0E7490", "glacier/dark": "#06B6D4",
+  "current/light": "#D9741A", "current/dark": "#D9741A",
 };
 
 function block(palette: string, mode: "light" | "dark"): string {
@@ -61,6 +59,21 @@ describe.each(PALETTES)("%s", (palette) => {
       expect(mirror.background.toUpperCase()).toBe(token(src, "background"));
       expect(mirror.surface.toUpperCase()).toBe(token(src, "surface"));
     });
+  });
+});
+
+describe("the default palette's ground (v0.1.68)", () => {
+  const GROUND = ["background", "surface", "surface-raised", "sidebar"];
+
+  it.each(["light", "dark"] as const)("%s: ground, lines and text have no hue", (mode) => {
+    for (const name of [...GROUND, "border", "border-strong", "foreground", "muted-foreground", "subtle-foreground"])
+      expect(token(block("current", mode), name), name).toMatch(/^#(..)\1\1$/);
+  });
+
+  it.each(["light", "dark"] as const)("%s: body, secondary, red and blue text clear 4.5:1 on all of it", (mode) => {
+    const src = block("current", mode);
+    for (const text of ["foreground", "muted-foreground", "danger", "info"]) for (const ground of GROUND)
+      expect(contrastRatio(token(src, text), token(src, ground)), `${text} on ${ground}`).toBeGreaterThanOrEqual(AA_TEXT);
   });
 });
 

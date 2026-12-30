@@ -32,7 +32,6 @@ export function chatTaskErrorKey(code: string): string | null {
 
 export function taskErrorKey(code: string): string | null {
   if (code === "task_validation_failed") return "validation.failedReason";
-  if (code === "task_artifact_changed") return "validation.changedReason";
   if (code === "task_checks_not_run") return "validation.notRunReason";
   if (code === "process_interrupted") return "tasks.interrupted";
   if (code === "backup_restore_review_required") return "tasks.restored";
@@ -50,6 +49,6 @@ export function taskErrorKey(code: string): string | null {
   if (code === "conversation_deleted") return "tasks.conversationDeleted";   // SUB5a: e.g. deleted from the phone
   if (code === "execution_failed" || code === "task_execution_failed") return "tasks.executionFailed";
   if (code === "task_version_conflict" || code === "task_attempt_stale") return "companion.conflict";
-  if (code === "credentials_not_task_data" || code === "credentials_not_review_data") return "companion.credentialError";
+  if (code === "credentials_not_task_data") return "companion.credentialError";
   return null;
 }

@@ -205,7 +205,7 @@ async def test_it_is_a_read_the_model_finds_on_demand(client):
     from server.registry import tool_defs
     from server.services import task_service
     traits = tool_defs.TRAITS["progress_report"]
-    assert (traits.effect, traits.parallel, traits.outside, traits.saves) == ("read", True, False, False)
+    assert (traits.effect, traits.parallel, traits.outside, traits.saves) == ("read", True, "brought", False)
     assert "progress_report" in parallel_reads.READS and "progress_report" in task_service._READ_TOOLS
     assert await task_service.effect_of("progress_report", {}) == "read"
     shown = {t["key"] for t in await arslan._arslan_tools()}
@@ -265,7 +265,7 @@ async def test_a_cloud_model_with_memory_off_for_conversations_is_refused_as_con
         searched = await EXECUTORS["conversation_search"].execute({"query": "plan"})
     assert got == searched and got["ok"] is False and "Settings" in got["error"]
     for allowed in (dict(model_is_local=True), dict(model_is_local=False, cloud_memory_default=True),
-                    dict(model_is_local=False, cloud_memory_allowed=True)):
+                    dict(model_is_local=False, cloud_memory_default=True)):
         with pc.bind(ctx(**allowed)):
             assert _ids((await _tool())["running"]) == [("conversation", "chat-open")], allowed
 

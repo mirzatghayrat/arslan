@@ -19,6 +19,14 @@ markers = 3
 cases = 114
 xfail = 0
 
+# v0.1.68: an atomic save (a temporary file put in place of the old one) from a sandboxed command, online, offline, in a
+# sub-session and for git's own config (4 cases), in plan mode's temp folder, with the save folder out of sight, and with
+# only the saved file in the turn's changes. Counted by the macOS job of PR 1461 (run 51049517241).
+["server/sbx/test_atomic_saves.py"]
+markers = 4
+cases = 7
+xfail = 0
+
 # v0.1.66-beta.4 D3: a sandboxed command writes /tmp and /var/tmp, so a here-document works from a folder it can't write;
 # plan mode's read-only profile keeps /tmp closed and reports the here-document as failed. Seatbelt is macOS-only.
 ["server/sbx/test_cmdenv_seatbelt.py"]
@@ -159,11 +167,31 @@ markers = 8
 cases = 13
 xfail = 0
 
+# v0.1.68: the delete tool asks exactly where a sandboxed command can't move the same item, and the folders a command makes
+# itself, both in the commands preset. Four more: a work folder that couldn't be mapped whole.
+["server/sbx/test_move_to_trash_kernel.py"]
+markers = 3
+cases = 7
+xfail = 0
+
+# v0.1.69: a command outside the sandbox with the network off reaches nothing through macOS either, beside its online
+# control, and ordinary tools still work. Cases counted on a Mac here, not yet by the macOS job.
+["server/sbx/test_network_off_outside_0169.py"]
+markers = 18
+cases = 52
+xfail = 0
+
 # 0.1.66 #1214, a command reads another conversation's run token out of its process (KERN_PROCARGS2) and the proxy
 # refuses it (1 case); the CONTROL with `net_policy.owns` forced lets the same token through (1 case).
 ["server/sbx/test_procargs_token_1214.py"]
 markers = 2
 cases = 2
+xfail = 0
+
+# The protected places at home under the real commands profile: held each, opened by the click by its own name only.
+["server/sbx/test_protected_places_kernel.py"]
+markers = 17
+cases = 35
 xfail = 0
 
 # #1263 (v0.1.66-beta.3): a run's temp folder stays while a leftover that left its group (setsid, a double fork) is
@@ -373,6 +401,12 @@ markers = 9
 cases = 16
 xfail = 0
 
+# v0.1.69: the files that hold only sign-ins, closed to commands at any depth of the work folder. The macOS job confirms.
+["server/test_a_sign_in_in_the_folder_0169.py"]
+markers = 1
+cases = 2
+xfail = 0
+
 ["server/test_artifact_store.py"]
 markers = 1
 cases = 1
@@ -408,6 +442,13 @@ markers = 2
 cases = 2
 xfail = 0
 
+# v0.1.69: a command without network reaches no port opened beside it; one that Arslan can't read, with an app's folder
+# open to it, has nothing start beside it. On seatbelt.
+["server/test_beside_unread.py"]
+markers = 2
+cases = 3
+xfail = 0
+
 # v0.1.66 (#1156): no profile Arslan builds reaches a browser's control socket in its launch folder (connect, also
 # through a link, link, rename or unlink it, rename a folder above it, plant a link), one case per kind of profile, on
 # seatbelt.
@@ -438,10 +479,21 @@ markers = 7
 cases = 14
 xfail = 0
 
+# v0.1.69 (W7 6.3): setuid and setgid programs start under no profile, and one that only the sandbox refuses starts outside.
+["server/test_cant_leave_0169.py"]
+markers = 3
+cases = 8
+xfail = 0
+
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.
 ["server/test_cap10_verify.py"]
 markers = 2
 cases = 2
+xfail = 0
+
+["server/test_capability_handed_back.py"]
+markers = 1
+cases = 1
 xfail = 0
 
 # 2026-10-09 (0.1.57 P2): an installed capability's MCP server profile (deny by default):
@@ -512,6 +564,11 @@ markers = 12
 cases = 15
 xfail = 0
 
+["server/test_everyday_install_hints_0169.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 ["server/test_extract_api.py"]
 markers = 1
 cases = 1
@@ -521,6 +578,13 @@ xfail = 0
 ["server/test_file_tools_arslan_data_1131.py"]
 markers = 1
 cases = 3
+xfail = 0
+
+# v0.1.69: under the git settings permission, a script that calls git is refused and told the way, and a command
+# without git can't write the settings. On seatbelt.
+["server/test_git_grant_only_for_git_0169.py"]
+markers = 2
+cases = 2
 xfail = 0
 
 # v0.1.66 #1266 row 12, #1267: under real seatbelt: the kernel still refuses a hook and .git/config, and a hook a
@@ -572,6 +636,19 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.68: the delete tool on scratch disk images with no Trash it can use.
+["server/test_move_to_trash.py"]
+markers = 1
+cases = 2
+xfail = 0
+
+# v0.1.68: the delete tool's judge on the Mac's own disk: the working folder in another letter case is the same folder, and
+# a disk that can't refuse to replace an item is refused, and so is a folder with a (scratch) disk mounted in it.
+["server/test_move_to_trash_judge.py"]
+markers = 3
+cases = 3
+xfail = 0
+
 # v0.1.66 (#1161): Arslan's moves to the Trash rename once and never move back; the folder swaps, the races and the
 # disk images run under real seatbelt, renamex_np and hdiutil, which exist only on macOS.
 ["server/test_movers_once_1161.py"]
@@ -596,10 +673,8 @@ markers = 2
 cases = 2
 xfail = 0
 
-# v0.1.66 #1224 (#1152): a command whose work folder holds the page preview's folder writes into main's (/tmp) and is
-# refused by the sandbox in the server's temp area (2 cases).
-["server/test_preview_folder_1224.py"]
-markers = 1
+["server/test_pip_older_python_0168.py"]
+markers = 2
 cases = 2
 xfail = 0
 
@@ -641,6 +716,13 @@ markers = 8
 cases = 18
 xfail = 0
 
+# v0.1.69: read_file's document child on real seatbelt (the same text attached and read: 6 cases; slow, stopped, too large
+# in memory, damaged; nothing fetched, written, started or looked up; its answers checked). Counted on a Mac of our own.
+["server/test_read_documents.py"]
+markers = 28
+cases = 38
+xfail = 0
+
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
 # tests (an image and a text file each) run on both platforms; the macOS job runs them against O_NOFOLLOW_ANY and
 # F_GETPATH. An image in ~/.ARSLAN is Arslan's data only on a volume that folds letter case.
@@ -657,6 +739,19 @@ markers = 4
 cases = 5
 xfail = 0
 
+# The reader against the real /bin/bash 3.2: generated texts in six modes, a named command in many places, and four
+# readings that keep something back.
+["server/test_reader_vs_bash.py"]
+markers = 3
+cases = 13
+xfail = 0
+
+# v0.1.69 (W7 6.2): what is running, read by Arslan from libproc, against processes the test starts.
+["server/test_running_now_0169.py"]
+markers = 18
+cases = 30
+xfail = 0
+
 ["server/test_s2a1_sandbox.py"]
 markers = 5
 cases = 6
@@ -671,6 +766,24 @@ xfail = 0
 # 0.1.63 S3a: a checkpoint is a real clonefile(2) copy on APFS, and its folder carries the
 # Time Machine exclusion xattr. Linux takes the plain-copy path, which every other S3a test covers.
 ["server/test_s3a_checkpoint_save.py"]
+markers = 1
+cases = 1
+xfail = 0
+
+# v0.1.69: with the sandbox's start test still open, a command really runs in the sandbox.
+["server/test_sandbox_start_again.py"]
+markers = 1
+cases = 1
+xfail = 0
+
+# v0.1.69: a scan added to a project or a collection, a letter, a photo and an empty page, read by the real recogniser.
+["server/test_scans_read_here.py"]
+markers = 1
+cases = 1
+xfail = 0
+
+# v0.1.69: a folder kept only in the cloud (a macOS file flag) is named and not opened.
+["server/test_search_by_name.py"]
 markers = 1
 cases = 1
 xfail = 0
@@ -695,6 +808,19 @@ cases = 2
 xfail = 0
 
 ["server/test_skill_script_failclosed.py"]
+markers = 3
+cases = 3
+xfail = 0
+
+# v0.1.69 (slow commands, rule 3): a command Arslan can't read, handed back through its real gate and seatbelt.
+["server/test_slow_commands.py"]
+markers = 2
+cases = 2
+xfail = 0
+
+# v0.1.69 (slow commands, rule 6): a restart, with a command that outlived the server, one whose call still waited for
+# it, and one whose group id was reused.
+["server/test_slow_commands_restart.py"]
 markers = 3
 cases = 3
 xfail = 0
@@ -730,6 +856,12 @@ markers = 4
 cases = 4
 xfail = 0
 
+# v0.1.69: the user's Stop of a turn: which command listens on a port, and which process left its group, in real ones.
+["server/test_stop_ends_commands.py"]
+markers = 7
+cases = 17
+xfail = 0
+
 # 0.1.64 SUB5c: a sub-session's command, run by the job runner under the real seatbelt with an outside grant on
 # the sub-session, writes only in its own folder and still reads the workspace. Counted on this Mac; take the
 # runner's numbers if they differ.
@@ -759,6 +891,18 @@ xfail = 0
 ["server/test_trash_closed_1162.py"]
 markers = 2
 cases = 10
+xfail = 0
+
+# Undo works in the folder the turn was saved in, with a real sandboxed command (1). Counted on a Mac; the macOS job confirms.
+["server/test_undo_linked_above.py"]
+markers = 1
+cases = 1
+xfail = 0
+
+# v0.1.68: the name the disk has for a file is read on macOS only.
+["server/test_undo_no_secret_copy.py"]
+markers = 1
+cases = 1
 xfail = 0
 
 # v0.1.66 (#1104, the user's decision 2026-12-04): an unread command reaches a local service on 127.0.0.1 and
@@ -798,6 +942,12 @@ markers = 12
 cases = 21
 xfail = 0
 
+# v0.1.69 (slow commands, section 6): a handed-back check stopped, quit and swept after a crash, its copy with it.
+["server/test_verify_handed_back.py"]
+markers = 2
+cases = 4
+xfail = 0
+
 # v0.1.66 (#1182): the literal grant, measured on real seatbelt with a sandboxed attacker; mounts and hdiutil.
 ["server/test_verify_literal_grant_1182.py"]
 markers = 11
@@ -816,7 +966,40 @@ markers = 6
 cases = 17
 xfail = 0
 
+# v0.1.69: a sandboxed command's result says which closed place its words name; real seatbelt, a scratch home folder.
+["server/test_what_a_command_cannot_read.py"]
+markers = 4
+cases = 4
+xfail = 0
+
+# v0.1.69: a sub-session's command, which runs only in the sandbox, keeps its session's mark until the report is posted.
+["server/test_woken_turn_mark.py"]
+markers = 1
+cases = 2
+xfail = 0
+
 ["server/test_write_no_links.py"]
 markers = 1
 cases = 1
+xfail = 0
+
+# Voice: the sandbox of the program that makes Arslan's own voice, the real one of macOS, with a probe in the program's place.
+# Counted on a Mac; the macOS job has not run it yet.
+["server/voice/test_kokoro.py"]
+markers = 1
+cases = 1
+xfail = 0
+
+# Voice: the second ear, the real program in the real macOS sandbox with a stand-in for its library, and the call's side of it
+# compiled with its checks. One test has two cases.
+["server/voice/test_second_ear.py"]
+markers = 9
+cases = 10
+xfail = 0
+
+# Voice: the playing side of the call's helper, rendered into memory, the Mac's own voice made into memory, a fault that
+# the audio system raises, and the helper type-checked for the oldest macOS its build line names.
+["server/voice/test_voice_mouth.py"]
+markers = 4
+cases = 4
 xfail = 0

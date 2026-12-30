@@ -191,9 +191,6 @@ dev = [
     "ruff>=0.4",
     "asgi-lifespan>=2.1",
 ]
-embeddings = [
-    "fastembed>=0.3",
-]
 
 # The wheel content is pinned explicitly so the bundled non-.py package data can
 # never be silently dropped by a future default change. The ``arslan`` package

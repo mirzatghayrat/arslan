@@ -9,11 +9,11 @@ option before the subcommand (`aws --profile p s3 cp`) no longer hides it either
 A copy whose direction the text can't tell (`gsutil cp gs://b/f .`, `rclone copy remote:a b`) asks too: the rule
 reads the verb, not the direction, as `aws s3 cp` always has.
 """
-import time
 
 import pytest
 
 from server.services import card_purpose, shell_text, task_service, terminal_policy as tp
+from tests.server.conftest import computing
 
 
 @pytest.mark.parametrize("command", [
@@ -103,11 +103,10 @@ def test_a_run_of_options_with_no_values_stays_linear():
     """An option's value can't start with `-` (`_opts`'s lookahead). Without that each option could be read two ways,
     which grows the work about 1.6 times per option: a few seconds at this length, so it fails rather than hangs."""
     import re
-    import time
     rule = [re.compile(p, re.I) for key, p, _ in tp._ASK if key == "upload" and "gsutil" in p][0]
-    start = time.perf_counter()
-    assert rule.search("aws " + "-x " * 34 + "ls") is None
-    assert time.perf_counter() - start < 0.25
+    with computing() as took:
+        assert rule.search("aws " + "-x " * 34 + "ls") is None
+    assert took.seconds < 0.25
 
 
 @pytest.mark.parametrize("command", [
@@ -127,11 +126,10 @@ def test_the_cloud_rule_stays_linear_on_long_option_chains(command):
     word is read one way only. The pattern alone, on about 22 kB: a few ms here, over a second without the lookahead
     (quadratic); the 0.25 s bound leaves room for a loaded CI runner."""
     import re
-    import time
     rule = [re.compile(p, re.I) for key, p, _ in tp._ASK if key == "upload" and "gsutil" in p][0]
-    start = time.perf_counter()
-    assert rule.search(command) is None
-    assert time.perf_counter() - start < 0.25
+    with computing() as took:
+        assert rule.search(command) is None
+    assert took.seconds < 0.25
 
 
 @pytest.mark.parametrize("depth", [256, 1000, 2000])
@@ -161,9 +159,9 @@ def test_padding_that_only_normalizing_makes_substitutions_doesnt_switch_reading
                                      '"$(' * 1000 + "\n" + ')"' * 1000], ids=["balanced", "process", "quoted"])
 def test_balanced_nesting_reaches_a_card_too(command):
     """Each reader recursed by its own road: `card_purpose._parse`, and `other_osa_language` through the launcher args."""
-    start = time.perf_counter()
-    assert tp.assess(command).level == "ask"
-    assert time.perf_counter() - start < 5                  # past the limit nothing is read; it took 14 s reading on
+    with computing() as took:
+        assert tp.assess(command).level == "ask"
+    assert took.seconds < 5                  # past the limit nothing is read; it took 14 s reading on
     assert tp.other_osa_language(command) is False
     assert card_purpose.phrase(command, "")
 

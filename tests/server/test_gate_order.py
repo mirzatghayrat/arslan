@@ -13,6 +13,7 @@ one does (#761's review).
 import json
 import types
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 import pytest
@@ -26,6 +27,7 @@ from server.services import (
     approvals,
     command_sandbox,
     permission_store,
+    move_to_trash,
     permissions,
     task_service,
 )
@@ -102,6 +104,19 @@ def _plan(env):
     async def plan(_conversation_id):
         return "plan"
     env.monkeypatch.setattr(permissions, "_chosen", plan)
+
+
+def _every_step(env):
+    async def ask(_conversation_id):
+        return "ask"
+    env.monkeypatch.setattr(permissions, "_chosen", ask)
+
+
+def _every_step_of_a_file_that_is_there(env):
+    """The delete gate asks only about what would move. Nothing here does: the executor is a stand-in."""
+    _every_step(env)
+    env.monkeypatch.setattr(move_to_trash, "judge", lambda _paths, _work, _for_card=False: [
+        move_to_trash.Judged("a.md", move_to_trash.INSIDE, path=Path(__file__))])
 
 
 def _plan_command(env):
@@ -217,7 +232,7 @@ def _ssh_unreachable(env):
 
 BUDGET = Gate("budget", _spent, BudgetExceeded, before_frame=True)
 CREDENTIALS = Gate("credentials", _secret,
-                   "Credentials cannot be passed as ordinary tool arguments. Use an approved connection.",
+                   "This step did not run: its arguments hold what looks like a value in a field named like a password",
                    before_frame=True)
 UNAVAILABLE = Gate("unavailable", _not_live, "is not available to you; you may escalate a need instead")
 COMMON = [BUDGET, CREDENTIALS, UNAVAILABLE]
@@ -244,6 +259,9 @@ CHAINS = {
              "available on this channel"),
         WRITE_DECLINED]),
     "edit_file": ({"path": "a.md"}, [*COMMON, PLAN, WRITE_DECLINED]),
+    "move_to_trash": ({"paths": ["a.md"], "why": "x"}, [
+        *COMMON, PLAN,
+        Gate("every step asks", _every_step_of_a_file_that_is_there, "Nothing was moved. ")]),
     "schedule_task": ({"name": "n", "when": "every: 3600", "prompt": "p"}, [
         *COMMON, PLAN,
         Gate("no schedule card", _no_schedule_card, "scheduling needs your permission, which is not available on "
@@ -385,11 +403,11 @@ async def test_a_former_eval_id_gets_the_live_gates(monkeypatch):
     assert approved.cards == ["write"] and approved.ran == ["write_file"], outcome
 
 
-@pytest.mark.parametrize("gate,recorded_args,counted", [(CREDENTIALS, {}, 1), (UNAVAILABLE, {"q": 1}, 1)])
+@pytest.mark.parametrize("gate,recorded_args,counted", [(CREDENTIALS, {}, 0), (UNAVAILABLE, {"q": 1}, 1)])
 async def test_what_a_refusal_records(gate, recorded_args, counted, monkeypatch):
-    """A credentials refusal records no arguments, in the trace and in the call's own text. The rest record the call
-    as it came. Each counts against an MCP tool's streak. (The helpers' scope refusal, which recorded none and didn't
-    count, went with the helpers in v0.1.64 SUB6.)"""
+    """A credentials refusal records no arguments, in the trace and in the call's own text, and says it never ran, so
+    it isn't a failure of the MCP server. The rest record the call as it came and count against its streak. (The
+    helpers' scope refusal, which recorded none and didn't count, went with the helpers in v0.1.64 SUB6.)"""
     env = _Env("mcp_1__lookup", {"q": 1}, monkeypatch)
     gate.trip(env)
     await _outcome(env)
@@ -456,6 +474,82 @@ async def test_a_card_that_says_no_tells_the_model_what_it_said(chain, expired, 
                                "Don't retry it in this turn. Finish what you can and tell the user what is waiting."
                                if expired else NOTE)
     assert env.cards == [card] and env.ran == []
+
+
+@pytest.mark.parametrize("expired", [False, True], ids=["with the user's note", "nobody answered"])
+@pytest.mark.parametrize("chain", list(DECLINING))
+async def test_a_step_its_card_kept_from_running_is_recorded_as_never_run(chain, expired, monkeypatch):
+    """The step's row must not say it ran, nor that it ran and failed: the frame the window gets and the run's recorded
+    step both carry `refused`. Only a command did; a write, a schedule and a remote command read as ones that failed."""
+    from datetime import datetime
+
+    from server.orchestrator import run_trace
+    from server.services.run_recorder import RunRecorder
+    from server.ws.arslan import _to_frame
+    args, callback, card, _subject = DECLINING[chain]
+    env = _Env(chain.split("#")[0], args, monkeypatch)
+    if card == "write":
+        _ask_every_step(env)
+    setattr(env, callback, _declining(env, card, expired=expired))
+    recorder = RunRecorder(run_id=1, started_at=datetime(2026, 12, 2))
+    seen = env.frames
+    env.frames = types.SimpleNamespace(append=recorder.tee(seen.append))
+    with run_trace.collecting():
+        await env.run()
+        (step,) = [s for s in recorder._derive_steps("") if s["kind"] == "tool_call"]
+        recorder._merge_tool_trace([step])
+    why = "no_answer" if expired else "refused"        # nobody said no: its row says it didn't run, not "refused"
+    assert step["ref"]["refused"] == why
+    assert _to_frame(seen[-1])["refused"] == why
+
+
+async def test_a_remote_command_whose_computer_could_not_be_asked_reads_as_failed_not_as_refused(monkeypatch):
+    """The computer was tried before its card: nobody said no, so the row says it didn't work and the result says why."""
+    from server.ws.arslan import _to_frame
+    env = _Env("ssh_run", {"host": "10.0.0.2", "user": "me", "command": "uptime"}, monkeypatch)
+    _ssh_unreachable(env)
+    result = await env.run()
+    assert env.cards == [] and env.ran == []
+    assert result == {"ok": False, "error": "could not prepare it"} and "refused" not in _to_frame(env.frames[-1])
+
+
+NETWORK_AFTER_OUTSIDE = command_gate._network_after_outside_content
+#: The cards a gate asks itself, not through the turn's callbacks.
+OWN_CARDS = {
+    "git_config": lambda path: command_gate._git_config({"git_config": True, "why": "new repository"}, "c1", "git init"),
+    "git_refused": lambda path: command_gate._git_refused_card("git add .", "c1"),
+    "network": lambda path: NETWORK_AFTER_OUTSIDE("curl example.org", {}, sandbox_on=True, run_outside=True,
+                                                  unwrapped=False, conversation_id="c1"),
+    "network of a Shortcut": lambda path: NETWORK_AFTER_OUTSIDE('shortcuts run "Send"', {}, sandbox_on=True,
+                                                                run_outside=True, unwrapped=True, conversation_id="c1"),
+    "run_later": lambda path: tool_gates._run_later_card(path / "x.command", "c1"),
+}
+
+
+@pytest.mark.parametrize("by,code", [("user", None), ("expired", "no_answer")])
+@pytest.mark.parametrize("card", list(OWN_CARDS))
+async def test_a_card_nobody_answered_is_told_apart_from_a_no(card, by, code, monkeypatch, tmp_path):
+    async def decide(_request, _context):
+        return permissions._done(permissions.Decision(False, by, model_text="not now"))
+
+    async def asker(_frame):
+        raise AssertionError("decide is stubbed")
+    monkeypatch.setattr(permissions, "decide", decide)
+    monkeypatch.setattr(task_service, "bare_shortcut", lambda _command: True)
+    monkeypatch.setattr(command_sandbox, "GIT_REFUSED_IN", {"c1"})
+    with permissions.asking_with(asker):
+        result = await OWN_CARDS[card](tmp_path)
+    assert (result.get("error") or result.get("refused")) == "not now" and result.get("code") == code
+
+
+async def test_a_command_its_network_card_kept_from_running_passes_the_cards_answer_on(monkeypatch):
+    env = _env("run_command", monkeypatch)
+
+    async def unanswered(*_args, **_own):
+        return {"refused": "nobody answered", "code": "no_answer"}
+    monkeypatch.setattr(command_gate, "_network_after_outside_content", unanswered)
+    result = await env.run()
+    assert (result["error"], result["code"], result["executed"]) == ("nobody answered", "no_answer", False)
 
 
 async def _stored_grant():

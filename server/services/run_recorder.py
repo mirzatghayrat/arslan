@@ -19,7 +19,7 @@ from sqlalchemy import case, update
 from arslan.llm import usage_sink
 from server.db import session as db_session
 from server.db.models import ArslanMessage, Run, RunStep
-from server.services import memory_snapshot_guard
+from server.services import background_tasks, memory_snapshot_guard, opened_pages, run_redact
 
 RUN_RAW_CAP = 2000   # per-tool args_full / result_raw truncation cap
 RUN_ERR_CAP = 2000   # error_text truncation cap
@@ -58,6 +58,16 @@ def shown_text(events) -> str:
     return "".join(parts)
 
 
+def sites_reached(records: list[set] | None) -> dict:
+    """The sites a command reached (`run_trace.note_net`, `net_policy.record_of`): none is an answer too, no
+    record at all isn't, nor is one that failed (`run_trace.counting`)."""
+    from server.orchestrator import run_trace
+    from server.services import net_policy
+    with run_trace.counting():
+        return {"net_reached": net_policy.record_of(records)} if records else {}
+    return {}
+
+
 def _said(event: dict) -> dict:
     """The narration an escalation took with it (v0.1.66), as its step's detail carries it."""
     return {"narration": event["narration"]} if event.get("narration") else {}
@@ -86,6 +96,7 @@ class RunRecorder:
         self._finalizing = False
         self._finalized = False
         self._checkpoint_task: asyncio.Task | None = None
+        self.refused: Exception | None = None       # why its task didn't take it (stopped meanwhile): the run ends with it
 
     @classmethod
     async def start(
@@ -99,13 +110,6 @@ class RunRecorder:
         has_images: bool = False,
     ) -> "RunRecorder":
         started = datetime.utcnow()
-        from server.services.personal_context import current
-        privacy = current()
-        unscoped = privacy is None
-        # A local-model turn may contain local-only memory even when cloud use
-        # is enabled for other eligible entries. Detached judges cannot reuse it.
-        no_learning = unscoped or bool(privacy and (privacy.no_learning or privacy.temporary
-                                       or not privacy.cloud_memory_allowed or privacy.model_is_local))
         async with db_session.AsyncSessionLocal() as db:
             snapshot_token = await memory_snapshot_guard.capture(db)
             run = Run(
@@ -116,7 +120,6 @@ class RunRecorder:
                 # faithfully if it is True, and replay_gate.build_corpus keeps
                 # it out of the exam on exactly this fact.
                 has_images=has_images,
-                no_learning=no_learning,
                 started_at=started,
                 status="recording",
                 task_tokens=0,
@@ -136,9 +139,13 @@ class RunRecorder:
         if continuation:
             _continuation_run_ids.add(run_id)
         from server.services.task_service import current as current_task
+        recorder = cls(run_id, started, spawn_name, continuation, kind, snapshot_token)
         if current_task() is not None:
-            await current_task().link_run(run_id)
-        return cls(run_id, started, spawn_name, continuation, kind, snapshot_token)
+            try:
+                await current_task().link_run(run_id)
+            except Exception as exc:  # noqa: BLE001 — raised by `host_run.execute`, which writes the run's end first
+                recorder.refused = exc
+        return recorder
 
     def tee(self, emit: Callable[[dict], None]) -> Callable[[dict], None]:
         def _emit(ev: dict) -> None:
@@ -284,9 +291,11 @@ class RunRecorder:
             last_ts = self._events[-1][0] if self._events else call_ts
             add("tool_call",
                 {"tool": call_ev.get("tool"), "ok": False},
-                {"args_summary": call_ev.get("args_summary", ""), "summary": "",
+                # Its arguments never reached the trace: the summary is all there is, so it is what an erase takes away.
+                {"args_summary": call_ev.get("args_summary", ""), "args_full": call_ev.get("args_summary", ""), "summary": "",
                  **({"narration": call_ev["narration"]} if call_ev.get("narration") else {})},
                 call_ts, last_ts, call_idx, call=self._event_calls.get(call_idx))
+            self._cut_step = id(steps[-1])
 
         if pending_esc is not None:
             esc_ts, esc_ev, esc_idx = pending_esc
@@ -384,6 +393,10 @@ class RunRecorder:
                         # on kind=='live', so clobbering it back to 'live' here would leak those runs
                         # into the evolution corpus. The `or "live"` keeps the unset-column re-affirmation.
                         terminal = ("failed" if error_kind else "completed") if self.kind in {"host", "recipe", "recipe_step", "worker"} else "recorded"
+                        # A restart marked it while the old process was still ending it (`mark_interrupted_runs`): an
+                        # error there is the restart's doing, so it stays interrupted, as the turns that never ended.
+                        if error_kind and run.status == "interrupted":
+                            terminal = "interrupted"
                         run.status = status_override or ("replayed" if replay else terminal)
                         run.kind = "replay" if replay else (run.kind or "live")
                         run.epoch = 1
@@ -440,6 +453,11 @@ class RunRecorder:
                     # landed; re-entry short-circuits on _finalized. A run cancelled in that
                     # window keeps the status written above.
                     self._finalized = True
+                    await run_redact.ended(self.run_id)         # erased while it was going: what was written goes now
+                    from server.services import sub_sessions
+                    if run is not None and sub_sessions.deleted(run.conversation_id):       # and so with its conversation
+                        await opened_pages.forget(db, [self.run_id])
+                        await db.commit()
             except asyncio.CancelledError:
                 # Pre-commit cancel: the session __aexit__ rolled everything back —
                 # release the latch so the cancel handler's re-finalize is not blocked.
@@ -466,6 +484,9 @@ class RunRecorder:
                 if persist.done():
                     raise
                 cancelled_from_outside = True
+        if any((s.get("ref") or {}).get("unfinished") for s in steps):
+            # v0.1.69 (rule 6): one that ended while this was written is brought up to date, and the window told
+            await background_tasks.settle(self.run_id)
         if cancelled_from_outside:
             raise asyncio.CancelledError()
         from server.services.task_service import current as current_task
@@ -504,6 +525,14 @@ class RunRecorder:
             else:
                 at = next((i for i in unpaired if i not in taken), None)
             if at is None or at in taken:
+                if id(s) == getattr(self, "_cut_step", None) and s["ref"].get("tool") in run_trace.COMMAND_TOOLS:
+                    # v0.1.68: stopped while its program ran, or before it started one (run_trace.note_ran)
+                    ran_in = run_trace.ran_unrecorded()
+                    cut = run_trace.unfinished_unrecorded()
+                    s["ref"] = {**s["ref"], **({"ran_in": ran_in} if ran_in else {}),
+                                **({"unfinished": cut} if cut else {})}
+                    s["detail"] = {**s["detail"], **({} if ran_in else {"not_started": True}),
+                                   **sites_reached(run_trace.net_unrecorded())}
                 continue
             taken.add(at)
             entry = trace[at]
@@ -513,6 +542,8 @@ class RunRecorder:
                 s["detail"]["paths"] = entry["paths"]      # INB6: run_trace.record
             if entry.get("ran"):
                 s["detail"]["ran"] = entry["ran"]          # v0.1.66: the process's window, whatever result_raw kept
+            if entry.get("tool") == s["ref"].get("tool"):
+                s["detail"].update(sites_reached(entry.get("net_reached")))
             if entry.get("card_wait_ms") is not None and entry.get("tool") == s["ref"].get("tool"):
                 s["detail"]["card_wait_ms"] = entry["card_wait_ms"]   # v0.1.66: run_trace.note_card_wait
             # SBX-7: the denial code only lands on a step of the same tool (a guard from pairing by order).
@@ -527,6 +558,20 @@ class RunRecorder:
             sandboxed = bool(entry.get("sandbox_denied")) and same
             if sandboxed:
                 s["detail"]["sandbox_denied"] = True        # v0.1.66 reply area: run_trace.record
-            s["ref"] = {**s["ref"], "ok": entry["ok"], **({"denial": denial} if denial else {}),
+            if entry.get("code") == "time_limit" and same:
+                s["detail"]["time_limit"] = True            # whole, like the exit code below: an erase keeps them
+            if entry.get("exit_code") is not None and same:
+                s["detail"]["exit_code"] = entry["exit_code"]
+            ran_in = entry.get("ran_in") if same else None
+            if same and not ran_in and entry.get("unfinished"):
+                ran_in = background_tasks.started_in(self.run_id, entry["unfinished"])
+            if entry.get("not_started") and same and not ran_in:
+                s["detail"]["not_started"] = True           # v0.1.68: run_trace.record
+            # v0.1.69 (slow commands, rule 6): as the command is now, which may have ended since its call returned
+            unfinished = (background_tasks.as_now(self.run_id, entry["unfinished"])
+                          if same and entry.get("unfinished") else None)
+            s["ref"] = {**s["ref"], "ok": entry["ok"], **({"ran_in": ran_in} if ran_in else {}), **({"denial": denial} if denial else {}),
                         **({"sandbox_denied": True} if sandboxed else {}),
-                        **({"offline": offline} if offline else {}), **({"refused": refused} if refused else {})}
+                        **({"offline": offline} if offline else {}), **({"refused": refused} if refused else {}),
+                        **({"unfinished": unfinished} if unfinished else {}),
+                        **({"page": entry["page"]} if entry.get("page") else {})}

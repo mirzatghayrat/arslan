@@ -118,9 +118,8 @@ describe("settings clarity", () => {
     const advanced = screen.getByTestId("provider-config-advanced-0");
     expect(advanced).not.toHaveAttribute("open");
     expect(advanced).toContainElement(screen.getByTestId("provider-config-baseurl-0"));
-    expect(screen.getByTestId("provider-config-key-0")).toBeVisible();
+    expect(screen.getByTestId("provider-config-key-0-masked")).toBeVisible();
     expect(screen.getByTestId("provider-config-model-0")).toBeVisible();
-    expect(screen.getByText("settings.providerLabel")).toBeVisible();
     expect(screen.getByText("settings.modelLabel")).toBeVisible();
   });
 });
@@ -141,85 +140,28 @@ beforeEach(() => {
   mockSetPrimaryProviderConfig.mockResolvedValue({ ok: true });
 });
 
-describe("(E) Test all batch button", () => {
-  it("shows a single 'Test all' button when there are saved configs", () => {
-    render(
-      <ProviderConfigList
-        llmProviders={providers}
-        providerConfigs={twoConfigs}
-        onConfigsChange={vi.fn()}
-      />
-    );
-
-    expect(screen.getByTestId("provider-test-all")).toBeInTheDocument();
+describe("(E) each model is checked on its own", () => {
+  it("has no button that checks all of them: the start of the app and every change do", () => {
+    render(<ProviderConfigList llmProviders={providers} providerConfigs={twoConfigs} onConfigsChange={vi.fn()} />);
+    expect(screen.queryByTestId("provider-test-all")).toBeNull();
   });
 
-  it("puts the one Test button on the selected card only", () => {
-    render(
-      <ProviderConfigList
-        llmProviders={providers}
-        providerConfigs={twoConfigs}
-        onConfigsChange={vi.fn()}
-      />
-    );
-
-    // The selected card carries the one Test button (there is no longer a
-    // lesser "connection" test to distinguish it from). Collapsed cards carry
-    // none — their status pill already says what the last test found, so a row
-    // of buttons would just be noise.
+  it("puts the one check button in the opened row only", () => {
+    render(<ProviderConfigList llmProviders={providers} providerConfigs={twoConfigs} onConfigsChange={vi.fn()} />);
     expect(screen.getByTestId("provider-config-test-0")).toBeInTheDocument();
     expect(screen.queryByTestId("provider-config-test-1")).toBeNull();
   });
 
-  it("clicking Test all calls testProviderConfig for each config and shows ok indicators", async () => {
-    mockTestProviderConfig.mockResolvedValue({ ok: true, latency_ms: 200 });
-
-    render(
-      <ProviderConfigList
-        llmProviders={providers}
-        providerConfigs={twoConfigs}
-        onConfigsChange={vi.fn()}
-      />
-    );
-
-    const testAllBtn = screen.getByTestId("provider-test-all");
-    fireEvent.click(testAllBtn);
-
-    await waitFor(() => {
-      expect(mockTestProviderConfig).toHaveBeenCalledWith(1);
-      expect(mockTestProviderConfig).toHaveBeenCalledWith(2);
-    });
-
-    await waitFor(() => {
-      // Every card's pill flips to "working" — the one vocabulary, everywhere.
-      expect(screen.getByTestId("provider-status-0")).toHaveAttribute("data-status", "ok");
-      expect(screen.getByTestId("provider-status-1")).toHaveAttribute("data-status", "ok");
-      expect(screen.getByTestId("provider-default-summary")).toHaveTextContent("settings.statusOk");
-    });
-  });
-
-  it("shows failure indicators for failed tests after Test all", async () => {
-    mockTestProviderConfig.mockResolvedValueOnce({ ok: false, error: "Invalid API key" });
-    mockTestProviderConfig.mockResolvedValueOnce({ ok: true, latency_ms: 100 });
-
-    render(
-      <ProviderConfigList
-        llmProviders={providers}
-        providerConfigs={twoConfigs}
-        onConfigsChange={vi.fn()}
-      />
-    );
-
-    fireEvent.click(screen.getByTestId("provider-test-all"));
-
-    await waitFor(() => {
-      // The reason is on the card itself, collapsed or not: someone scanning to
-      // find out why nothing works should not have to open each one.
-      expect(screen.getAllByText(/Invalid API key/).length).toBeGreaterThanOrEqual(1);
-      expect(screen.getByTestId("provider-status-0")).toHaveAttribute("data-status", "failed");
-      expect(screen.getByTestId("provider-default-summary")).toHaveTextContent("settings.statusFailed");
-      expect(screen.getByText("settings.statusOk")).toBeInTheDocument();
-    });
+  it("the list says which model does not work; why is in the opened row", async () => {
+    render(<ProviderConfigList startCollapsed llmProviders={providers} providerConfigs={[
+      { ...twoConfigs[0], last_health: "ok" },
+      { ...twoConfigs[1], last_health: "failed", last_health_detail: "Invalid API key" },
+    ]} onConfigsChange={vi.fn()} />);
+    expect(screen.getByTestId("provider-status-0")).toHaveTextContent("modelKeys.works");
+    expect(screen.getByTestId("provider-status-1")).toHaveTextContent("modelKeys.notWorking");
+    expect(screen.queryByText(/Invalid API key/)).toBeNull();
+    fireEvent.click(screen.getByTestId("provider-card-row-1"));
+    expect(screen.getByTestId("provider-reason-1")).toHaveTextContent("Invalid API key");
   });
 });
 
@@ -243,7 +185,7 @@ describe("(F) Test latency wiring", () => {
 
     await waitFor(() => {
       expect(mockTestProviderConfig).toHaveBeenCalledWith(1);
-      expect(screen.getByText(/· 150ms/)).toBeInTheDocument();
+      expect(screen.getByText("modelKeys.checkedTook")).toBeInTheDocument();
     });
   });
 });

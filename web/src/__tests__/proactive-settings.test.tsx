@@ -52,11 +52,10 @@ describe("settings", () => {
     expect(api.saveConfig.mock.calls.map(([patch]) => patch)).toEqual([{ quiet_start: "23:15" }]);
   });
 
-  it("offers no morning brief any more (the user's Q9: the setting goes), and keeps the pointer to the diagnosis limit", async () => {
+  it("offers no morning brief any more (the user's Q9: the setting goes)", async () => {
     await ready();
     expect(screen.queryByTestId("proactive-toggle-brief")).toBeNull();
     expect(screen.queryByTestId("proactive-brief-time")).toBeNull();
-    expect(screen.getByText("Guessing causes uses a model and costs money, so its daily limit sits under Automation.")).toBeTruthy();
   });
 
   it("a refused save puts the switch back and says why", async () => {
@@ -75,10 +74,9 @@ describe("settings", () => {
     expect(screen.getByTestId("proactive-source-job_followups")).toBeDisabled();
   });
 
-  it("the free section says nothing runs without the user, and points to where spending is set", async () => {
+  it("the free section says nothing runs without the user, and has no control that spends", async () => {
     await ready();
     expect(screen.getByText(/nothing runs until you choose Do it/)).toBeTruthy();
-    expect(screen.getByText(/its daily limit sits under Automation/)).toBeTruthy();
     expect(screen.queryByTestId("proactive-diagnosis-limit")).toBeNull();
   });
 });
@@ -170,7 +168,7 @@ describe("the cause-guess limit", () => {
     const select = await screen.findByTestId("proactive-diagnosis-limit") as HTMLSelectElement;
     await waitFor(() => expect(select.disabled).toBe(false));
     expect(select.value).toBe("0");
-    expect([...select.options].map((o) => o.text)).toEqual(["Off", "$0.25", "$0.50", "$1.00", "$2.00", "$5.00"]);
+    expect([...select.options].map((o) => o.text)).toEqual(["Off", "Up to $0.25 a day", "Up to $0.50 a day", "Up to $1.00 a day", "Up to $2.00 a day", "Up to $5.00 a day"]);
     expect(screen.getByTestId("proactive-diagnosis-spend-note").textContent).toMatch(/never for a model whose price Arslan does not know/);
     fireEvent.change(select, { target: { value: "0.5" } });
     await waitFor(() => expect(api.saveConfig).toHaveBeenCalledWith({ diagnosis_daily_usd: 0.5 }));

@@ -5,12 +5,12 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import Field, model_validator
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import select, update
 
 from arslan.companion.contracts import Contract
 from arslan.companion.memory import MemoryActor, MemoryError, MemoryScope, MemoryWrite
 from server.auth import require_auth
-from server.db.models import Collection, ConversationContext, MemoryEntry, MemoryProposal, Project
+from server.db.models import ConversationContext, MemoryEntry, MemoryProposal, Project
 from server.services.memory_repository import repository
 
 router = APIRouter(dependencies=[Depends(require_auth)])
@@ -54,7 +54,6 @@ class ProjectInput(Contract):
     kind: Literal["general", "software", "research", "design"] = "general"
     summary: Annotated[str, Field(max_length=10000)] = ""
     workspace_ref: Annotated[str, Field(max_length=200)] | None = None
-    collection_ids: tuple[Annotated[int, Field(gt=0, strict=True)], ...] = ()
     app_binding: AppBinding | None = None
     # 0.1.56: the project's type (its level template) and what "done" means, in one sentence.
     template: Literal["game", "app", "website", "research", "writing", "video", "skill", "trip", "job",
@@ -77,10 +76,9 @@ class ProjectEdit(Contract):
 
 def _project(row):
     return {"id": row.id, "name": row.name, "kind": row.kind, "summary": row.summary,
-            "workspace_ref": row.workspace_ref, "collection_ids": row.collection_ids,
-            "app_binding": row.app_binding, "status": row.status, "version": row.version,
+            "workspace_ref": row.workspace_ref, "app_binding": row.app_binding, "status": row.status, "version": row.version,
             "template": row.template, "finish_line": row.finish_line, "stage": row.stage or "idea",
-            "paused": bool(row.paused),
+            "paused": bool(row.paused), "materials_notice": bool(row.materials_notice),
             "created_at": row.created_at.isoformat() + "Z", "updated_at": row.updated_at.isoformat() + "Z"}
 
 
@@ -90,13 +88,6 @@ def _project_values(body):
         raise HTTPException(422, detail={"code": "project_name_required"})
     data["name"] = data["name"].strip()
     return data
-
-
-async def _validate_collections(repo, identifiers):
-    if identifiers:
-        existing = set((await repo.db.execute(select(Collection.id).where(Collection.id.in_(identifiers)))).scalars())
-        if existing != set(identifiers):
-            raise HTTPException(422, detail={"code": "project_collection_not_found"})
 
 
 @router.get("/connections/app-store-connect/capabilities")
@@ -123,7 +114,6 @@ async def list_projects(include_archived: bool = False, repo=Depends(_repository
 
 @router.post("/projects", status_code=201)
 async def create_project(body: ProjectInput, repo=Depends(_repository, scope="function")):
-    await _validate_collections(repo, body.collection_ids)
     row = Project(id=str(uuid4()), owner_id=USER.owner_id, **_project_values(body))
     repo.db.add(row)
     await repo.db.flush()
@@ -145,7 +135,6 @@ async def edit_project(project_id: str, body: ProjectEdit, repo=Depends(_reposit
     row = await repo.db.get(Project, project_id)
     if row is None or row.owner_id != USER.owner_id:
         raise MemoryError("project_not_available")
-    await _validate_collections(repo, body.project.collection_ids)
     typed = (body.project.workspace_ref or "").strip() != (row.workspace_ref or "").strip()
     result = await repo.db.execute(update(Project).where(
         Project.id == project_id, Project.owner_id == USER.owner_id, Project.version == body.expected_version,
@@ -165,16 +154,14 @@ class ConversationSettings(Contract):
     no_memory: bool = False
     no_learning: bool = False
     temporary: bool = False
-    cloud_memory_allowed: bool = False
 
 
 def _conversation(row, conversation_id, memory_by_default: bool = False):
     return {"conversation_id": conversation_id, "version": row.version if row else 0,
             "project_id": row.project_id if row else None,
             **{key: bool(getattr(row, key, False)) for key in (
-                "no_memory", "no_learning", "temporary", "cloud_memory_allowed")},
-            # 0.1.52 (D1): read-only — "Remember me and use it in conversations" is on, so
-            # normal memory is used here without the per-conversation cloud switch.
+                "no_memory", "no_learning", "temporary")},
+            # 0.1.52 (D1): read-only — "Remember what I say and use it in chats" is on, so normal memory is used here.
             "memory_by_default": memory_by_default}
 
 
@@ -191,78 +178,6 @@ async def conversation_context(conversation_id: str, repo=Depends(_repository, s
     return _conversation(row, conversation_id, await _memory_by_default(repo.db))
 
 
-# DELETE-BY: v0.1.68 — this and `receipt_memory` below: their window (what a turn's memory was) went in v0.1.67, nothing
-# calls them.
-@router.get("/conversations/{conversation_id}/context/receipts")
-async def context_receipts(conversation_id: str, limit: int = Query(20, ge=1, le=100),
-                           task_id: str | None = Query(None, min_length=1, max_length=200),
-                           before_id: str | None = Query(None, min_length=1, max_length=200),
-                           repo=Depends(_repository, scope="function")):
-    from server.db.models import ContextReceiptRecord
-    statement = select(ContextReceiptRecord).where(
-        ContextReceiptRecord.owner_id == USER.owner_id, ContextReceiptRecord.conversation_id == conversation_id,
-    )
-    if task_id is not None:
-        statement = statement.where(ContextReceiptRecord.task_id == task_id)
-    if before_id is not None:
-        cursor = await repo.db.scalar(statement.where(ContextReceiptRecord.id == before_id))
-        if cursor is None:
-            raise HTTPException(404, detail={"code": "context_receipt_not_found"})
-        statement = statement.where(or_(ContextReceiptRecord.created_at < cursor.created_at,
-            and_(ContextReceiptRecord.created_at == cursor.created_at, ContextReceiptRecord.id < cursor.id)))
-    rows = (await repo.db.execute(statement.order_by(
-        ContextReceiptRecord.created_at.desc(), ContextReceiptRecord.id.desc()).limit(limit))).scalars().all()
-    result = []
-    for row in rows:
-        receipt = dict(row.receipt) if isinstance(row.receipt, dict) else {}
-        receipt.pop("requests", None)       # the host's own record of the turn's model requests: never served
-        receipt.pop("stopped", None)        # nor which repeat ended it
-        # Old/foreign producers may have attached titles to memory references.
-        # Resolve text only via the deletion-aware, version-bound review route.
-        if isinstance(receipt.get("used"), list):
-            receipt["used"] = [
-                {key: item[key] for key in ("id", "kind", "revision") if key in item}
-                if isinstance(item, dict) and item.get("kind") == "memory" else item
-                for item in receipt["used"]]
-        result.append({"id": row.id, "receipt": receipt, "created_at": row.created_at.isoformat() + "Z"})
-    return result
-
-
-@router.get("/conversations/{conversation_id}/context/receipts/{receipt_id}/memories/{entry_id}")
-async def receipt_memory(conversation_id: str, receipt_id: str, entry_id: str, repo=Depends(_repository, scope="function")):
-    """Resolve the recorded version on explicit review, never from a cached title.
-
-    The receipt stays metadata-only. Deletion or a missing/cross-owner revision
-    wins over any historical reference; no content is reconstructed from it.
-    """
-    from server.db.models import ContextReceiptRecord, MemoryRevision
-    row = await repo.db.scalar(select(ContextReceiptRecord).where(
-        ContextReceiptRecord.id == receipt_id, ContextReceiptRecord.owner_id == USER.owner_id,
-        ContextReceiptRecord.conversation_id == conversation_id))
-    if row is None:
-        raise HTTPException(404, detail={"code": "context_receipt_not_found"})
-    refs = row.receipt.get("used", []) if isinstance(row.receipt, dict) else []
-    refs = refs if isinstance(refs, list) else []
-    ref = next((item for item in refs if isinstance(item, dict)
-                and item.get("kind") == "memory" and item.get("id") == entry_id), None)
-    if ref is None or type(ref.get("revision")) is not int or ref["revision"] < 1:
-        raise HTTPException(404, detail={"code": "context_memory_not_found"})
-    entry = await repo.db.scalar(select(MemoryEntry).where(
-        MemoryEntry.id == entry_id, MemoryEntry.owner_id == USER.owner_id))
-    result = {"id": entry_id, "recorded_version": ref["revision"], "current_version": None,
-              "entry_status": None, "status": "unavailable", "content": None}
-    if entry is None:
-        return result
-    result.update(current_version=entry.version, entry_status=entry.status)
-    if entry.status == "deleted":
-        return {**result, "status": "deleted"}
-    revision = await repo.db.scalar(select(MemoryRevision).where(
-        MemoryRevision.entry_id == entry_id, MemoryRevision.version == ref["revision"]))
-    if revision is None or revision.content is None:
-        return result
-    return {**result, "status": "available", "content": revision.content}
-
-
 async def _conversation_lock(conversation_id: str):
     """#490 recheck, follow-up: the context PUT holds the conversation's turn lock from its check until its write is
     committed, so a turn that arrives meanwhile waits and loads the switches as written. A turn holds it from before
@@ -274,8 +189,13 @@ async def _conversation_lock(conversation_id: str):
     lock = ws_arslan._turn_lock(conversation_id)
     if lock.locked():
         raise HTTPException(409, detail={"code": "conversation_running"})
+    others: list = []          # held until the write is committed too: what a move takes along (update_conversation_context)
     async with lock:
-        yield
+        try:
+            yield others
+        finally:
+            for other in others:
+                other.release()
 
 
 class ConversationPin(Contract):
@@ -306,7 +226,7 @@ async def pin_conversation(conversation_id: str, body: ConversationPin, repo=Dep
 
 @router.put("/conversations/{conversation_id}/context")
 async def update_conversation_context(conversation_id: str, body: ConversationSettings,
-                                      _lock=Depends(_conversation_lock, scope="function"),
+                                      held=Depends(_conversation_lock, scope="function"),
                                       repo=Depends(_repository, scope="function")):
     from server.services import conversation_busy, phone_ids
     # A job or task may run on after a turn (#490 recheck).
@@ -327,8 +247,10 @@ async def update_conversation_context(conversation_id: str, body: ConversationSe
         # #490 review, 5: a quick question learns nothing until the user turns it into a chat (phone.py, Q1 #3).
         # Read as every turn reads it (#486 review, G1): one the phone made with no kind stored counts as one.
         raise HTTPException(409, detail={"code": "quick_question_learns_nothing"})
+    if row and row.project_id != body.project_id and not await conversation_busy.hold_below(repo.db, conversation_id, held):
+        # #1378: its sub-sessions and side chats go along, so one of them running refuses the move as its own turn does.
+        raise HTTPException(409, detail={"code": "conversation_running"})
     if row and row.kind == "sub":
-        from server.services import sub_sessions
         # SUB2: a sub-session can be stricter than the conversation that started it, never looser.
         if await sub_sessions.looser_than_chain(repo.db, row, body.model_dump()):
             raise HTTPException(422, detail={"code": "sub_session_inherits"})
@@ -337,6 +259,8 @@ async def update_conversation_context(conversation_id: str, body: ConversationSe
         if await repo.db.scalar(select(ArslanMessage.id).where(
                 ArslanMessage.conversation_id == conversation_id).limit(1)):
             raise HTTPException(409, detail={"code": "temporary_requires_new_conversation"})
+        from server.services import conversation_titles
+        await conversation_titles.forget(repo.db, [conversation_id])          # one he named before
     values = body.model_dump(exclude={"schema_version", "expected_version"})
     if row is None:
         if body.expected_version != 0:
@@ -355,13 +279,11 @@ async def update_conversation_context(conversation_id: str, body: ConversationSe
           .execution_options(synchronize_session=False))
     if result.rowcount != 1:
         raise HTTPException(409, detail={"code": "conversation_version_conflict"})
-    if body.no_learning or body.temporary or not body.cloud_memory_allowed:
-        from server.db.models import Run
-        await repo.db.execute(update(Run).where(Run.conversation_id == conversation_id)
-                              .values(no_learning=True))
+    if row and (row.no_learning or row.no_memory) and not (body.no_learning or body.no_memory):
+        from server.services import memory_history
+        await memory_history.pass_over(repo.db, conversation_id)      # what was said while it was off stays unread
     if row and row.project_id != body.project_id:
         # SUB2: a sub-session follows the conversation that started it into a project.
-        from server.services import sub_sessions
         below = [cid for cid in await sub_sessions.tree(repo.db, conversation_id) if cid != conversation_id]
         if below:
             await repo.db.execute(update(ConversationContext).where(ConversationContext.id.in_(below))
@@ -376,13 +298,22 @@ async def update_conversation_context(conversation_id: str, body: ConversationSe
 
 @router.get("/memory/entries")
 async def list_memory(scope_kind: str | None = None, scope_id: str | None = None,
-                      include_deleted: bool = False, limit: int = Query(200, ge=1, le=500),
-                      offset: int = Query(0, ge=0), repo=Depends(_repository, scope="function")):
+                      include_deleted: bool = False, brought_back: bool = False, in_view: bool = False,
+                      limit: int = Query(200, ge=1, le=500), offset: int = Query(0, ge=0), repo=Depends(_repository, scope="function")):
+    """`brought_back`: only the notes the v0.1.68 upgrade put back in use (0112) and nothing has changed since.
+    `in_view`: only those always in view."""
     try:
         scope = MemoryScope(kind=scope_kind, id=scope_id) if scope_kind else None
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "invalid_memory_scope"}) from exc
-    return await repo.list_entries(scope=scope, include_deleted=include_deleted, limit=limit, offset=offset)
+    return await repo.list_entries(scope=scope, include_deleted=include_deleted, limit=limit, offset=offset,
+                                   brought_back=brought_back, in_view=in_view)
+
+
+@router.post("/memory/brought-back/keep")
+async def keep_brought_back(repo=Depends(_repository, scope="function")):
+    """"Keep all": the page no longer sets them apart. The notes stay as they are."""
+    return await repo.keep_brought_back()
 
 
 @router.get("/memory/stats")
@@ -439,6 +370,13 @@ async def edit_memory(entry_id: str, body: MemoryEdit, repo=Depends(_repository,
                              confirm_scope_change=body.confirm_scope_change)
 
 
+@router.post("/memory/entries/{entry_id}/put-back")
+async def put_back_memory(entry_id: str, expected_version: int = Query(..., ge=1),
+                          repo=Depends(_repository, scope="function")):
+    """The chat line's Undo on a note that took an older one's place: that one is in effect again."""
+    return await repo.put_back(entry_id, expected_version, USER)
+
+
 class MemoryStatus(Contract):
     expected_version: Annotated[int, Field(gt=0, strict=True)]
     status: Literal["active", "paused"]
@@ -451,10 +389,28 @@ async def memory_status(entry_id: str, body: MemoryStatus, repo=Depends(_reposit
 
 @router.delete("/memory/entries/{entry_id}")
 async def delete_memory(entry_id: str, expected_version: int = Query(..., ge=1),
-                        expected_copies: int = Query(1, ge=1), repo=Depends(_repository, scope="function")):
+                        expected_copies: int | None = Query(None, ge=1),
+                        repo=Depends(_repository, scope="function")):
     # I5: how many entries the user was told go (the Memory row's `copies`); a caller naming none deletes one entry
     # only, or is refused, so the chat line's Undo never takes a copy it didn't make.
     return await repo.delete_entry(entry_id, expected_version, USER, expected_copies=expected_copies)
+
+
+class ShownMemory(Contract):
+    """A row of the Memory page as the user saw it."""
+    id: Annotated[str, Field(min_length=1, max_length=100)]
+    expected_version: Annotated[int, Field(gt=0, strict=True)]
+    expected_copies: Annotated[int, Field(gt=0, strict=True)] = 1
+
+
+class ShownMemories(Contract):
+    entries: Annotated[list[ShownMemory], Field(min_length=1, max_length=500)]
+
+
+@router.post("/memory/entries/delete")
+async def delete_memories(body: ShownMemories, repo=Depends(_repository, scope="function")):
+    """Each as DELETE takes one. Answers the ids that are gone and those `left`: changed or kept since the page showed them, or unknown."""
+    return await repo.delete_entries([(row.id, row.expected_version, row.expected_copies) for row in body.entries], USER)
 
 
 @router.get("/memory/entries/{entry_id}/history")

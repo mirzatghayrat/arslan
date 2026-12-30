@@ -105,6 +105,8 @@ export interface ProjectEvent {
   outcome: string | null;
   created_at: string;
 }
+/** One thing he fed. `type`: the collection it is filed in (PDF, Word, …). */
+export interface Material { id: number; name: string; type: string; added_at: string | null }
 export interface TemplateInfo { key: ProjectTemplate; levels: { name: string; band: Band }[] }
 
 const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
@@ -140,6 +142,19 @@ export const projectsApi = {
   undo: (projectId: string, eventId: string) => request<Plan>(`/projects/${id(projectId)}/events/${id(eventId)}/undo`, { method: "POST" }),
   stage: (projectId: string, body: { stage?: "active" | "done" | "dropped"; paused?: boolean }) =>
     request<Plan>(`/projects/${id(projectId)}/stage`, json("PUT", body)),
+  /** #1378: every material, newest first; two files of one name are two rows, told apart by `added_at`. */
+  allMaterials: () => request<Material[]>("/materials"),
+  /** The ones this project holds: its conversations may use them, and no others. */
+  materials: (projectId: string) => request<Material[]>(`/projects/${id(projectId)}/materials`),
+  /** Both succeed however often they are asked. Taking one out deletes nothing; a turn running in the project stops,
+   *  also on its last request, and putting it back doesn't start that turn again. `stopped`: the conversations with work running
+   *  in the project at that moment. */
+  putMaterial: (projectId: string, materialId: number) =>
+    request<void>(`/projects/${id(projectId)}/materials/${materialId}`, { method: "PUT" }),
+  takeMaterialOut: (projectId: string, materialId: number) =>
+    request<{ stopped: { conversation_id: string; title: string }[] }>(`/projects/${id(projectId)}/materials/${materialId}`, { method: "DELETE" }),
+  /** #1378: the page has said once what the project holds since the update. */
+  materialsNoticeShown: (projectId: string) => request<void>(`/projects/${id(projectId)}/materials-notice-shown`, { method: "POST" }),
   events: (projectId: string, limit = 20) => request<ProjectEvent[]>(`/projects/${id(projectId)}/events?limit=${limit}`),
   conversations: (projectId: string) =>
     request<{ conversation_id: string; messages: number; last_at: string | null; opening: string | null; parent_id?: string | null }[]>(`/projects/${id(projectId)}/conversations`),

@@ -315,7 +315,36 @@ def _lazy_resource_probes():
               and net_policy.listable("www.ck") and net_policy.listable("example.co.uk"))
         return ok, "github.io, and the *.ck wildcard and its exception, read from the list"
 
+    def document_child():
+        # read_file reads a PDF or an Office file in this same program, started again in a sandbox that opens only the
+        # program's own files: a file it needs outside them fails there and nowhere else.
+        if sys.platform != "darwin":
+            return True, "macOS only"
+        import asyncio
+        import io
+        import zipfile
+
+        from server.services import document_reader
+
+        word = io.BytesIO()
+        with zipfile.ZipFile(word, "w") as archive:
+            archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                             'wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Packaged words</w:t></w:r></w:p>'
+                             '</w:body></w:document>')
+        from pypdf import PdfWriter
+        writer, pdf = PdfWriter(), io.BytesIO()
+        writer.add_blank_page(200, 200)
+        writer.write(pdf)
+
+        async def both():
+            return [await document_reader.read(kind, data.getvalue(), ui_language="en", ocr_languages=None)
+                    for kind, data in (("docx", word), ("pdf", pdf))]
+
+        text, blank = asyncio.run(both())
+        return "Packaged words" in text.text and blank.pages == 1, "a Word document and a PDF read in the child"
+
     return [
+        ("document reader", document_child, "read_file can't read a PDF or an Office file"),
         ("webpage extraction data", webpage_extraction_data,
          "jusText stoplists are missing, so URL attachments fail after download"),
         ("certifi CA bundle", certifi_ca,
@@ -581,6 +610,9 @@ def main() -> int:
     if arguments[:1] == ["--restore-offline"]:
         from server.services.recovery_cli import main as restore_offline
         return restore_offline(arguments[1:])
+    if arguments == ["--read-document"]:           # started by this server itself, sandboxed (`document_reader`)
+        from server.document_reader_entry import run as read_document
+        return read_document()
     if arguments == ["--activation-trial"]:
         from server.activation_trial_entry import run as trial
         return trial(_sanitize_env)

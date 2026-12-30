@@ -27,12 +27,14 @@ const link = "ml-2 underline underline-offset-2 hover:text-foreground disabled:o
 
 /** D1 (0.1.55): what Arslan remembered after a turn — quiet lines, never a reply. "Remembered: A · B [Undo]"
  *  for facts that took effect; Undo deletes exactly the entries this turn created, at the version they were
- *  created with. INB2 (v0.1.64): a sensitive one from the user's own present, clean turn asks once, with two
+ *  created with; where one took an older note's place, it puts that one back. The newest goes first: a turn can
+ *  change one entry twice. INB2 (v0.1.64): a sensitive one from the user's own present, clean turn asks once, with two
  *  buttons bound to its proposal; any other that waits says why and points to Memory's "To sort" list. */
 export default function RememberedLine({ facts }: { facts: RememberedFact[] }) {
   const { t } = useTranslation();
   const [state, setState] = useState<"idle" | "busy" | "undone" | "changed">("idle");
   const active = facts.filter((f) => f.status === "active");
+  const [out, kept] = [active.filter((f) => f.takenOut), active.filter((f) => !f.takenOut)];
   const asks = facts.filter((f): f is Asked => f.status === "proposed" && f.reason === "sensitive" && f.proposalId != null);
   const waiting = facts.filter((f) => f.status === "proposed" && !asks.includes(f as Asked));
   const undoable = active.filter((f) => f.entryId && f.version);
@@ -40,9 +42,12 @@ export default function RememberedLine({ facts }: { facts: RememberedFact[] }) {
   async function undo() {
     setState("busy");
     try {
-      for (const f of undoable) {
-        await request(`/memory/entries/${encodeURIComponent(f.entryId!)}?expected_version=${f.version}`,
-          { method: "DELETE" });
+      const now = new Map<string, number>();
+      for (const f of [...undoable].reverse()) {
+        const at = `/memory/entries/${encodeURIComponent(f.entryId!)}`;
+        const version = `?expected_version=${now.get(f.entryId!) ?? f.version}`;
+        if (f.replaced) now.set(f.entryId!, (await request<{ version: number }>(`${at}/put-back${version}`, { method: "POST" })).version);
+        else await request(at + version, { method: "DELETE" });
       }
       setState("undone");
     } catch {
@@ -54,11 +59,16 @@ export default function RememberedLine({ facts }: { facts: RememberedFact[] }) {
   return (
     <div data-testid="remembered-line" className="py-0.5 text-center text-[11px] text-muted-foreground">
       {active.length > 0 && <p>
-        <span>{t("chat.remembered", { text: join(active) })}</span>
+        {kept.length > 0 && <span>{t("chat.remembered", { text: join(kept) })}</span>}
+        {out.length > 0 && <span className={kept.length > 0 ? "ml-2" : undefined}>{t("chat.memoryTakenOut", { text: join(out) })}</span>}
         {state === "undone" ? <span className="ml-2">{t("chat.rememberedUndone")}</span>
           : state === "changed" ? <button type="button" className={link} onClick={() => openSection("brain")}>{t("chat.rememberedChanged")}</button>
           : undoable.length > 0 && <button type="button" className={link} disabled={state === "busy"}
               onClick={() => void undo()}>{t("chat.rememberedUndo")}</button>}
+      </p>}
+      {state !== "undone" && active.some((f) => f.outOfView) && <p data-testid="memory-out-of-view">
+        <span>{t("chat.memoryOutOfView")}</span>
+        <button type="button" className={link} onClick={() => openSection("brain")}>{t("chat.memorySeeInMemory")}</button>
       </p>}
       {asks.map((f) => <Ask key={f.proposalId} fact={f} />)}
       {[...new Set(waiting.map(whyOf))].map((why) => <p key={why} data-testid="memory-waits">

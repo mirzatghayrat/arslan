@@ -830,11 +830,12 @@ def args_summary(args, limit: int = 200) -> str:
     Every value passes as given (the user's decision, 2026-12-01, after #1042): a list of the keys whose value runs
     can't be complete (an MCP tool's own keys, a nested argument, a file's content), and scrubbing a value that runs
     by a url heuristic let whoever wrote it pick the host the record showed. Not covered: credentials in a tool's
-    arguments the credential screen doesn't recognise (a url's userinfo) show as typed, as before v0.1.66. On
-    `tool_loop`'s path `contains_secret_data` refuses a call with a recognised secret before its event is emitted;
-    `tool_batch`'s four sites emit before `_admit` and have no such check, so there any credential shows. Follow-up: over every value of a record, it never names a host the
-    command doesn't contact, and credentials in it are hidden."""
-    return json.dumps(args, ensure_ascii=False)[:limit]
+    arguments the credential screen doesn't recognise (a url's userinfo) show as typed, as before v0.1.66. A call with
+    a secret the screen does recognise is refused before its line is made (`tool_loop._start_call`, the one place that
+    makes it), and a write to a credential file comes here without its text (`tool_review.shown_args`). Follow-up: over
+    every value of a record, it never names a host the command doesn't contact, and credentials in it are hidden.
+    Half a character pair, which no window's frame can carry, is a question mark."""
+    return json.dumps(args, ensure_ascii=False)[:limit].encode("utf-8", "replace").decode()
 
 
 def shown_label_name(text, limit: int) -> str:
@@ -866,13 +867,17 @@ def summarize(text: str, *, outside: bool = False) -> dict:
     return shown(_summary(text, outside))
 
 
+_FIRST_COMMENTS = re.compile(r"\A(?:[ \t\n]*#[^\n]*(?:\n|\Z))+")       # comment lines before the first command
+
+
 def _summary(text: str, outside: bool) -> dict:
-    """`summarize`'s reading, before `shown`."""
-    program = _base((text.strip().split() or [""])[0])
+    """`summarize`'s reading, before `shown`. A comment before the first command is no part of it."""
+    line = _FIRST_COMMENTS.sub("", text)
+    program = _base((line.strip().split() or [""])[0])
     try:
         r = _read_understood(text, outside)
         if r is None:
-            r = _read(text)
+            r = _read(line)
     except _TooDeep:
         return {"purpose": {"key": "notAllRead", "params": {"program": program}}, "touches": [], "more": 0,
                 "unsure": True}
@@ -1065,7 +1070,8 @@ def phrase(shell: str, why: str = "", *, lang: str = "en",
 
 def _run_later_fact(lang: str, shell: str, targets) -> list[str]:
     """HR-3 part 1: the card's one line for a write into a file that runs later: the file, else the git setting, else
-    (a line the reader understood) that it may; none for a line it doesn't understand, whose card says so already.
+    (a line the reader understood) that it may; for a line it doesn't understand only what that line names, since
+    its card says already that Arslan can't read it.
     The file or setting is named through `shown`, before it is cut to fit."""
     file = terminal_policy.run_later_file(targets)
     if file:
@@ -1095,6 +1101,12 @@ def launch_agent(targets, lang: str = "en") -> str:
         return ""
     key, params = found
     return _say(lang, "fact", key, {k: untrusted.clean_name(shown(v), 80) for k, v in params.items()})
+
+
+def opens(places, lang: str = "en") -> str:
+    """The line in `lang` on the card of a command that writes protected places in the sandbox: each path the user's click
+    opens for it, whole."""
+    return _say(lang, "fact", "opensOnce", {"places": ", ".join(untrusted.clean_name(shown(p), 1000) for p in places)})
 
 
 def frame_reading(frame: dict | None, shell: str) -> dict | None:

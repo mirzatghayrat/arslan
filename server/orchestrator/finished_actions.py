@@ -23,13 +23,14 @@ _BRACKETS = str.maketrans("<>", "‹›")
 _ASKS_ONLY = frozenset({"ask_user_choice"})
 
 
-def _line(tool: str, args: dict) -> str:
+def _line(tool: str, args: dict, result: dict | None = None) -> str:
     """One call, as its step shows it (`card_purpose.args_summary`), cleaned before it is cut."""
     from arslan.companion.content_policy import contains_secret_data
-    from server.services import card_purpose
+    from server.services import card_purpose, tool_review
     if contains_secret_data(args):
         return f"{tool} (arguments left out: they look like they hold a secret)"
-    said = untrusted.clean_name(card_purpose.args_summary(args, 2_000), 2_000).translate(_BRACKETS)
+    shown = tool_review.shown_args(tool, args, result)
+    said = untrusted.clean_name(card_purpose.args_summary(shown, 2_000), 2_000).translate(_BRACKETS)
     return f"{tool} {said[:ARGS_MAX] + '…' if len(said) > ARGS_MAX else said}"
 
 
@@ -42,7 +43,8 @@ async def _read_trace(state: TurnState) -> list[tuple[str, str]]:
     new, state.finished_seen = state.tool_trace[state.finished_seen:], len(state.tool_trace)
     for step in new:
         tool, args = str(step.get("tool")), step.get("args") or {}
-        if (step.get("result") or {}).get("ok") is not True or tool in _LOOKS_ONLY | _ASKS_ONLY:
+        result = step.get("result") or {}
+        if result.get("ok") is not True or False in (result.get("stored"), result.get("changed")) or tool in _LOOKS_ONLY | _ASKS_ONLY:
             continue
         try:
             effect = await task_service.effect_of(tool, args)
@@ -50,7 +52,7 @@ async def _read_trace(state: TurnState) -> list[tuple[str, str]]:
             effect = "external_write"
         if effect != "read":
             name = tool_names.wire(tool)           # letters, digits, `_` and `-`, whatever the server called it
-            state.finished.append((name, _line(name, args)))
+            state.finished.append((name, _line(name, args, step["result"])))
     return state.finished
 
 

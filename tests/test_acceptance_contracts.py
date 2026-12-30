@@ -5,11 +5,11 @@ from pathlib import Path
 from scripts.acceptance_contracts import CASES, summarize
 
 
-def test_catalog_has_twenty_five_unique_stable_contracts():
-    # 30 until C7b-3 (v0.1.63) removed recipes and its five contracts.
-    assert len(CASES) == 25
-    assert len({c[0] for c in CASES}) == 25
-    assert len({c[1:] for c in CASES}) == 25
+def test_catalog_has_twenty_three_unique_stable_contracts():
+    # 30 until C7b-3 (v0.1.63) removed recipes and its five contracts; 25 until the static page preview went.
+    assert len(CASES) == 23
+    assert len({c[0] for c in CASES}) == 23
+    assert len({c[1:] for c in CASES}) == 23
 
 
 def test_every_contract_names_a_test_that_exists():

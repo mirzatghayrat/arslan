@@ -11,6 +11,7 @@ import sys
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+import server.main  # noqa: F401 -- first: its `app` keeps the settings of its import, and these tests change them
 from tests.server.test_token_bootstrap import _app_after_bootstrap, _reset_bootstrap_token  # noqa: F401
 
 _ENV = ("ARSLAN_ENV", "ARSLAN_SECRET_KEY", "ARSLAN_API_TOKEN", "ARSLAN_PACKAGED", "ARSLAN_ALLOWED_ORIGINS", "ARSLAN_ALLOWED_HOSTS",

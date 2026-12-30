@@ -256,6 +256,7 @@ final class ConversationLinksTests: XCTestCase {
         XCTAssertTrue(got.allSatisfy { body($0)["conversation_id"] as? String == "task-ab12" && body($0)["client_task_id"] as? String == "t1" })
         XCTAssertEqual(backend.posted.count, 1, "but only one task started")
         XCTAssertEqual(backend.posted[0].1["criteria"] as? [String], ["每张一行"])
+        XCTAssertNotNil(ISO8601DateFormatter().date(from: backend.posted[0].1["sent_at"] as? String ?? ""), "when the phone sent it")
         let conversation = try XCTUnwrap(channels.opened["task-ab12"], "linked, so its job events reach the phone")
         await conversation.onFrame(["type": "job_update", "job_id": "job-1", "conversation_id": "task-ab12", "goal": "把发票整理成表",
                                     "phase": "running", "step": "read_file 发票-08.pdf", "run_id": 91, "origin": "phone", "criteria": []])

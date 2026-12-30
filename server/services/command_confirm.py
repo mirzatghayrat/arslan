@@ -72,19 +72,22 @@ class Confirmations:
         return decision.allowed
 
     async def schedule(self, name: str, when: str, prompt: str = "") -> bool:
-        """S1 (U14 d): the card shows the task's prompt."""
+        """S1 (U14 d): the card shows the task's prompt. When it runs is said from the parsed value, not the model's text."""
+        from server.registry import schedule_tools
         from server.services import permissions
+        said, schedule = schedule_tools.for_card(when)
         with self._surface():
             decision = await permissions.decide(permissions.Request(
-                kind="schedule", target="*", title=f"Schedule “{name}”?", detail=when,
-                frame=protocol.propose_schedule(uuid.uuid4().hex, name, when, prompt)),
+                kind="schedule", target="*", title=f"Schedule “{name}”?", detail=said,
+                frame=protocol.propose_schedule(uuid.uuid4().hex, name, said, prompt, schedule)),
                 self._context())
         return decision.allowed
 
     async def command(self, command: str, argv: list, *, remote_host: str | None = None,
                       fingerprints: list | None = None, sandbox: str | None = None, why: str = "",
                       network: bool = False, host: str | None = None, delete: str = "", outside: bool = False,
-                      run_later=(), once: bool = False, let_out: bool = False) -> bool:
+                      run_later=(), once: bool = False, let_out: bool = False, opens=(),
+                      push_opens: tuple[str, str] | None = None) -> bool:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
@@ -93,7 +96,10 @@ class Confirmations:
         `run_later` (HR-3 part 1): what it writes that runs later, where the kernel's hold doesn't stand (the gate's
         click-lift rule): the outside card names it, and the command's own card is this time only
         (`approvals._command_request`). `once` (S1-R1): the gate routed a rule to the card that leaves the sandbox, so
-        it offers this time only, no wider than that rule's own card: never "In this conversation" (S4a's grant)."""
+        it offers this time only, no wider than that rule's own card: never "In this conversation" (S4a's grant).
+        `opens`: the protected places a click opens for this command in the sandbox, named on the card.
+        `push_opens` (v0.1.69): the site a push that isn't alone in its line goes to, which this card asks for too
+        (`net_policy.asked_with_a_push`), and the address its remote is set to now, "" for more than one."""
         from server.services import approvals, permissions, terminal_policy
         from server.ws.arslan import effective_risk
         from server.services import card_purpose
@@ -120,8 +126,9 @@ class Confirmations:
             rules = rules | {terminal_policy.UNREADABLE}
         rules = sorted(rules)
         unreadable = UNREADABLE.get(verdict.reason, "") if verdict.rule == terminal_policy.UNREADABLE else ""
-        pushed = await _pushed_ci(shell, cwd) if lists_push(rules, remote_host) else []     # HR-2b
-        outcome = consequence_line(shell, rules, remote_host=remote_host, run_later=run_later, lang=lang)
+        pushed = (_later_push(*push_opens, lang) if push_opens else
+                  await _pushed_ci(shell, cwd) if lists_push(rules, remote_host) else [])     # HR-2b
+        outcome = consequence_line(shell, rules, remote_host=remote_host, run_later=run_later, opens=opens, lang=lang)
         net = " It will use the network, this time." if network else ""      # the model's own text keeps the command
         from server.services import delete_to_trash
         deletes = delete_to_trash.card_note(delete)       # SMART-8: how allow deletes, in the model's English text
@@ -145,7 +152,8 @@ class Confirmations:
                     reading=card_purpose.frame_reading(frame, shell),     # the frame's reading, not a second one
                     run_later=run_later),
                 model_title=f"Run `{shell[:80]}` outside the sandbox?{net}", detail=shell,
-                why=why, frame=frame, **({"conversation_ok": False, "once_only": True} if once else {}))
+                why=why, frame=frame, mark_only=False,       # by the command, as in `approvals._command_request`
+                **({"conversation_ok": False, "once_only": True} if once else {}))
         elif remote_host:
             # A remote command takes none of the shortcuts: the local risk grade describes a binary on THIS
             # machine, and `git` over there is not the same program (P3b 裁决③). `remote` is answered this
@@ -159,7 +167,7 @@ class Confirmations:
                 title=card_purpose.phrase(shell, lang=lang, host=remote_host,
                                           reading=card_purpose.frame_reading(frame, shell)),
                 model_title=f"Run `{shell[:80]}` on {remote_host}?",
-                detail=shell,
+                detail=shell, mark_only=False,
                 frame=frame)
         else:
             request = None
@@ -198,6 +206,10 @@ class Confirmations:
                                              delete_mode=delete, run_later=run_later)
         if deletes:     # the model's English text; the title and the card word `delete_mode` themselves
             request = dataclasses.replace(request, model_title=f"{request.title_for_model} {deletes}")
+        if opens:
+            request = dataclasses.replace(request, never_joined=True)       # one click opens them for one command
+        if push_opens:
+            request = dataclasses.replace(request, also_grants=(("network", f"network:{push_opens[0]}"),))
         if not unsandboxed and not remote_host:
             from server.orchestrator.command_gate import _work_folder_holds_home
             if await _work_folder_holds_home():
@@ -219,15 +231,16 @@ class Confirmations:
 CONSEQUENCE_RULES = frozenset({"publish", "secret-write"})
 
 
-def consequence_line(shell: str, rules, *, remote_host=None, run_later=(), lang: str = "en") -> str:
+def consequence_line(shell: str, rules, *, remote_host=None, run_later=(), opens=(), lang: str = "en") -> str:
     """The line `with_consequence` puts on a command card: a publish, deploy or secret-write card's consequence, else
-    what keeps starting at every login for a LaunchAgent's indirect writer (`brew services start`); "" for none, and
-    always for another machine. `approvals._window_lines` asks the same question for the phone (#1333)."""
+    what keeps starting at every login for a LaunchAgent's indirect writer (`brew services start`), and the protected
+    places a click `opens`; "" for none, and always for another machine. `approvals._window_lines` asks the same question for the phone (#1333)."""
     if remote_host:
         return ""
     from server.services import card_purpose
     outcome = card_purpose.consequence(shell, lang) if CONSEQUENCE_RULES & set(rules) else ""
-    return outcome or (card_purpose.launch_agent(run_later, lang) if run_later else "")
+    outcome = outcome or (card_purpose.launch_agent(run_later, lang) if run_later else "")
+    return "; ".join(filter(None, (outcome, card_purpose.opens(opens, lang) if opens else "")))
 
 
 def lists_push(rules, remote_host=None) -> bool:
@@ -259,6 +272,17 @@ async def _pushed_ci(shell: str, cwd) -> list[str]:
     urls, found = await read(git_read.push_destination), await read(git_read.outgoing_ci)
     return ([f"Push destination: {url}" for url in urls] if urls else [PUSH_UNKNOWN]) + (
         [PUSH_UNLISTED] if found is None else [f"CI file: {name}" for name in found])
+
+
+def _later_push(key: str, url: str, lang: str) -> list[str]:
+    """v0.1.69: the lines of a push's card that asks for the push's site too, in place of `_pushed_ci`'s: why nothing is
+    listed yet, what the remote is set to now, and what the yes opens for the conversation, in the site's own card's words
+    (`net_policy.signin_words`)."""
+    from server.services import card_purpose, net_policy
+    host, _ = net_policy.split_folder(key)
+    return [card_purpose._say(lang, "card", "pushLater", {}),
+            *([card_purpose._say(lang, "card", "pushNow", {"url": url})] if url else []),
+            card_purpose._say(lang, "card", "pushOpens", {"host": host}), net_policy.signin_words(key)]
 
 
 def _with_ci(frame: dict, lines: list[str]) -> None:

@@ -4,19 +4,19 @@ import importlib
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from server import auth, config, main
+
+
+def _set_token(monkeypatch, token: str) -> None:
+    """`server.auth` reads the token at each call. It is not reloaded: the routes built already keep its functions."""
+    monkeypatch.setenv("ARSLAN_API_TOKEN", token)
+    monkeypatch.setattr(auth, "_bootstrapped_token", None)
+    importlib.reload(config)
+
 
 def _make_client(monkeypatch, token: str):
     """Build a client whose app sees ARSLAN_API_TOKEN=token."""
-    monkeypatch.setenv("ARSLAN_API_TOKEN", token)
-    import server.config as config
-
-    importlib.reload(config)
-    import server.auth as auth
-
-    importlib.reload(auth)
-    import server.main as main
-
-    importlib.reload(main)
+    _set_token(monkeypatch, token)
     app = main.create_app()
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
@@ -47,13 +47,7 @@ async def test_auth_disabled_when_token_unset(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_validate_ws_token_logic(monkeypatch):
-    monkeypatch.setenv("ARSLAN_API_TOKEN", "tok")
-    import server.config as config
-
-    importlib.reload(config)
-    import server.auth as auth
-
-    importlib.reload(auth)
+    _set_token(monkeypatch, "tok")
     assert auth.is_ws_token_valid("tok") is True
     assert auth.is_ws_token_valid("nope") is False
     assert auth.is_ws_token_valid(None) is False
@@ -61,12 +55,6 @@ async def test_validate_ws_token_logic(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_ws_token_valid_when_auth_disabled(monkeypatch):
-    monkeypatch.setenv("ARSLAN_API_TOKEN", "")
-    import server.config as config
-
-    importlib.reload(config)
-    import server.auth as auth
-
-    importlib.reload(auth)
+    _set_token(monkeypatch, "")
     assert auth.is_ws_token_valid(None) is True
     assert auth.is_ws_token_valid("anything") is True

@@ -81,12 +81,12 @@ describe("the field", () => {
     composer.remove();
   });
 
-  it("⌘K shows a hidden sidebar and focuses the field", async () => {
-    useSidebar.setState({ collapsed: true });
+  it("⌘K brings the conversation list out and focuses the field", async () => {
     render(<Sidebar {...props} />);
-    expect(screen.queryByTestId("sidebar-search")).toBeNull();
+    expect(screen.getByTestId("rail-panel").dataset.open).toBe("false");
     fireEvent.keyDown(window, { key: "k", code: "KeyK", metaKey: true });
     await waitFor(() => expect(document.activeElement).toBe(field()));
+    expect(screen.getByTestId("rail-panel").dataset.open).toBe("true");
   });
 
   it("Esc clears it and the usual list comes back", () => {

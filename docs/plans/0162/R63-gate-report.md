@@ -1,5 +1,11 @@
 # R63 门槛报告：v0.1.63 候选版，预期 vs 实际（2026-10-24）
 
+> **Correction (2026-12-22):** in this round the bench started Claude Code with `--bare` (known from the runner's code; the
+> logs are gone): 3 tools and a 415-character prompt, where the ordinary one offers 20 tools and about 6,200
+> characters. So "17 of 24 against 17 of 24, gap closed" compares Arslan with
+> a cut-down Claude Code, and that gate's conclusion is not known. See section 7 of
+> [`docs/specs/2026-12-22-0167-results-0168-decisions.md`](../../specs/2026-12-22-0167-results-0168-decisions.md).
+
 R63 第 3 步「最后一轮 M1」的结果，按用户 2026-10-24 的要求写成一张「预期 vs 实际」。先给用户看，用户看完才定试用天数、才打 tag。⓪Plan 跑的、⓪Plan 写的。
 
 ## 怎么跑的

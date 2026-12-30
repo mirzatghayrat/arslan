@@ -10,20 +10,17 @@ import RunCommandCard from "./RunCommandCard";
 import ScheduleGrantCard from "./ScheduleGrantCard";
 import SkillSaveCard from "./capabilities/SkillSaveCard";
 import WorkspaceWriteCard from "./WorkspaceWriteCard";
-import { AnswerGuardScope, CARD_MS, Notice, scopeToSend, sentScope } from "./kit";
+import { AnswerGuardScope, Notice, scopeToSend, sentScope } from "./kit";
 import { cardDrafts } from "./kit/cardLook";
 import { CardHostsProvider, FoldedCardRow, PlacedCards, WaitingJump, useCardHosts, type PlacedCard } from "./cards/placement";
 import { recordCardEnd } from "../stores/arslanStore";
 import { turnsIn, useCardRecords } from "../stores/cardRecords";
 import { useQueueGuard } from "./kit/guard";
+import { useWorkbench } from "../stores/workbenchStore";
+import { EXPIRE_GRACE_MS, expires } from "../lib/cardExpiry";
 
-/** A window's own card gets no word from the server when it runs out; it leaves this slot
- *  this long after its expiry, so the server has closed it first. */
-const EXPIRE_GRACE_MS = 2_000;
-
-/** An expires_at more than this long before the card arrived is not a time (a duration sent as an epoch, `1800`): it counts
- *  as none. One a little in the past is a real time that has gone by — a card the server has already closed. */
-const MAX_PAST_MS = 86_400_000;
+/** The cards that waited in this slot when it was last drawn. Kept outside it: a card can end while another section is open. */
+let waitedHere = new Set<string>();
 
 /** The chat's message box (OrchestratorChat): the one under an open conversation, or the first-run one. */
 function focusComposer() {
@@ -93,17 +90,9 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
   const turns = useArslanStore((s) => turnsIn(s.items));
   const hostsApi = useCardHosts();
   const hosted = hostsApi !== null;
+  // The keys are one card's in the whole window: not this list's while a side chat's card has them (workbench/SideCards).
+  const sideHasKeys = useWorkbench((s) => s.sideHasKeys);
 
-  // 0.1.61 §A4: the countdown is the server's own expiry (the frame's expires_at, so a reload
-  // shows the time really left). A frame without one waits approvals.TIMEOUT_S like every card
-  // the Mac waits on: its arrival + 30 minutes.
-  // Capped at arrival + 30 minutes (what the Mac waits): a frame's far-off or zero expires_at must neither overflow
-  // setTimeout (> 24.8 days fires at once) nor close the card at once.
-  const expires = (p: { receivedAt?: number; expiresAt?: number }) => {
-    const wait = p.receivedAt ? p.receivedAt + CARD_MS : null;
-    const own = p.expiresAt && p.expiresAt > 0 && (!p.receivedAt || p.expiresAt >= p.receivedAt - MAX_PAST_MS) ? p.expiresAt : null;
-    return own === null ? wait : wait === null ? own : Math.min(own, wait);
-  };
   // Every card here runs out on its own clock (the Mac waits 30 minutes: approvals.TIMEOUT_S; a proposal to enrol a
   // machine is held as long). The soonest to run out leaves the slot then.
   const next = [...pendingCommands, ...pendingEnrollNodes, ...pendingWorkspaceWrites, ...pendingSchedules, ...pendingActions,
@@ -160,12 +149,12 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
     ...pendingActions.map((a) => ({ seq: a.seq ?? 0, key: `act:${a.callId}`, callId: a.callId, background: a.background, render: (queue: undefined) => (
       <ActionApprovalCard kind={a.kind} target={a.target} detail={a.detail}
         options={a.options} alwaysLabel={a.alwaysLabel} title={a.title} why={a.why}
-        permKind={a.permKind} preselect={a.preselect} serverName={a.serverName} stillAsks={a.stillAsks} runsCode={a.runsCode} background={a.background} subSession={a.subSession}
+        permKind={a.permKind} preselect={a.preselect} serverName={a.serverName} stillAsks={a.stillAsks} runsCode={a.runsCode} items={a.items} background={a.background} subSession={a.subSession}
         expiresAt={expires(a)} queue={queue}
         onConfirm={(scope) => { yes('confirm_action', a.callId, a, scope); clearPendingAction(a.callId); }}
         onCancel={(note) => { no('cancel_action', a.callId, note); clearPendingAction(a.callId); }} />) })),
     ...pendingSchedules.map((s) => ({ seq: s.seq ?? 0, key: `sched:${s.callId}`, callId: s.callId, background: s.background, render: (queue: undefined) => (
-      <ScheduleGrantCard callId={s.callId} name={s.name} when={s.when} prompt={s.prompt}
+      <ScheduleGrantCard callId={s.callId} name={s.name} when={s.when} schedule={s.schedule} prompt={s.prompt}
         background={s.background} options={s.options} alwaysLabel={s.alwaysLabel} subSession={s.subSession}
         expiresAt={expires(s)} queue={queue}
         onConfirm={(callId, scope) => { yes('confirm_schedule', callId, s, scope); clearPendingSchedule(s.callId); }}
@@ -208,7 +197,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
   const cards: PlacedCard[] = placedOrder.map((item, i) => {
     const record = records[item.callId];
     return {
-      key: item.key, callId: item.callId, seq: item.seq, stepKey: record?.stepKey, keys: i === 0,
+      key: item.key, callId: item.callId, seq: item.seq, stepKey: record?.stepKey, keys: i === 0 && !sideHasKeys,
       tag: item.background ? t("kit.step.fromJob") : undefined,
       noteScope: (words: string) => { scopeWords.current.set(item.callId, words); },
       noteDrawn: (options: string[]) => { drawnScopes.current.set(item.callId, options); },
@@ -217,9 +206,10 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
     };
   });
   const waiting = new Set(items.map((item) => item.callId));
-  // What was typed or ticked on a card is kept while it waits (it may be drawn again elsewhere), and dropped when it ends.
+  // What was typed or ticked on a card is kept while it waits (it may be drawn again elsewhere), and dropped when it ends. Only of
+  // cards that waited here: a side chat's are its own (hooks/useSideChat).
   const waitingIds = [...waiting].sort().join(" ");
-  useEffect(() => { for (const id of [...cardDrafts.keys()]) if (!waiting.has(id)) cardDrafts.delete(id); }, [waitingIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { for (const id of waitedHere) if (!waiting.has(id)) cardDrafts.delete(id); waitedHere = waiting; }, [waitingIds]); // eslint-disable-line react-hooks/exhaustive-deps
   const folded = hosted ? Object.values(records)
     .filter((r) => r.outcome && !waiting.has(r.callId) && r.placedAt === "end" && r.conversationId === openConversation)
     .filter((r) => r.turn === undefined || r.turn >= turns)   // #1369: an earlier turn's row stays in that turn (cards/placement `rowsBeforeMessages`)
@@ -229,7 +219,8 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
     {expiredNotice}
   </> : null;
   // Where each card is drawn now: the off-screen line looks at the cards again whenever one is mounted somewhere else.
-  const placementKey = cards.map((c) => `${c.callId}@${c.stepKey && hostsApi?.hosts.steps.get(c.stepKey)?.length ? c.stepKey : "end"}`).join("|");
+  const front = hostsApi?.hosts.front;
+  const placementKey = cards.map((c) => `${c.callId}@${front ? "front" : c.stepKey && hostsApi?.hosts.steps.get(c.stepKey)?.length ? c.stepKey : "end"}`).join("|");
   if (!cards.length && !endExtra) return null;
   return (
     <>

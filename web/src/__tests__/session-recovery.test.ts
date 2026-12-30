@@ -4,8 +4,8 @@
  * localStorage was the only record of which conversations existed, and in the
  * packaged app it is wiped on every launch (ephemeral sidecar port → new
  * origin → fresh partition). The rows were never lost; nothing could name them.
- * `mergeServerConversations` is the recovery: the server supplies the SET,
- * localStorage supplies titles the user has seen before.
+ * `mergeServerConversations` is the recovery: the server supplies the SET, and
+ * since v0.1.69 the titles, a rename included; localStorage's stay where it has none.
  */
 import { describe, it, expect } from "vitest";
 
@@ -26,11 +26,11 @@ describe("mergeServerConversations", () => {
     expect(out.find((t) => t.id === "thread-999")?.title).toBe("chart the payment platforms");
   });
 
-  it("keeps the title the user already knows", () => {
-    // Discriminating: taking the server title unconditionally would silently
-    // rename every thread the user has open the first time this ships.
-    const out = mergeServerConversations(stored, server);
-    expect(out.find((t) => t.id === "thread-100")?.title).toBe("Renamed by the user");
+  it("takes the server's title over the local one, and keeps the local one where the server has none", () => {
+    // The names the window kept before are handed over first (server-titles.test.tsx), so nothing is renamed by this.
+    const title = (rows: typeof server) => mergeServerConversations(stored, rows).find((t) => t.id === "thread-100")?.title;
+    expect(title(server)).toBe("raw opening line");
+    expect(title([{ ...server[0], title: "" }])).toBe("Renamed by the user");
   });
 
   it("never drops a stored thread the server has not seen", () => {
@@ -70,4 +70,11 @@ describe("mergeServerConversations", () => {
     // "you have no conversations".
     expect(mergeServerConversations(stored, [])).toEqual(stored);
   });
+});
+
+it("a scheduled task's conversation takes the name the server lists, whatever it was stored under", () => {
+  const stored = [{ id: "scheduled-1a", title: "New Session", history: [] }, { id: "scheduled-2b", title: "My prices", history: [] },
+    { id: "thread-1", title: "New Session", history: [] }];
+  const server = stored.map((t, i) => ({ conversation_id: t.id, title: "Check the ticket price", message_count: 1, last_at: `2031-01-0${3 - i}T00:00:00` }));
+  expect(mergeServerConversations(stored, server).map((t) => t.title)).toEqual(["Check the ticket price", "Check the ticket price", "Check the ticket price"]);
 });

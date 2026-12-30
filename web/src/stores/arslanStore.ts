@@ -3,15 +3,15 @@ import { request } from "../api/client";
 import { announceProactiveChange } from "../api/proactive";
 import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
-import { createSpeaker } from "../lib/speech";
 import { soleRunningStepKey, stepAtKey, turnsIn, useCardRecords, type CardOutcome } from "./cardRecords";
-import type { ActionKind, ArslanServerMessage, BackgroundEnd, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, PastedPicture, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep } from "../api/client.types";
-import type { MessageAttachment } from "../types";
+import type { ActionKind, ArslanServerMessage, BackgroundEnd, UnfinishedCommand, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, OpenedPage, PastedPicture, ProcessSummary, SandboxCardItem, ScheduleParts, StoredArtifact, ToolStep, TrashItem } from "../api/client.types";
+import type { AttachedFile, MessageAttachment } from "../types";
 
 let _cardSeq = 0;
-/** Where a card arrived: the clock (its expiry counts from it) and its place in line, exact even for two cards that arrive in
- *  the same millisecond, whatever their kinds (`seq` rises with every card, a card sent again included). */
-const _arrived = () => ({ receivedAt: Date.now(), seq: ++_cardSeq });
+/** Where a card arrived: the clock (its expiry counts from it), when it was first shown anywhere (`firstAt`: its wait counts
+ *  from it, so "Waited N s" goes on over a reload or a reconnect), and its place in line, exact even for two cards that arrive
+ *  in the same millisecond, whatever their kinds (`seq` rises with every card, a card sent again included). */
+const _arrived = (firstAt: number) => ({ receivedAt: Date.now(), firstAt, seq: ++_cardSeq });
 
 /** A card waiting on the user in this window, by kind (0.1.61 §A4). Each kind is a list, oldest first, keyed by `callId`: a
  *  second card of a kind (a window's own run-command card and a job's) waits behind the first and never replaces it. */
@@ -24,7 +24,7 @@ export type PendingEnrollNode = { callId: string; name: string; host: string; us
 export type PendingWorkspaceWrite = { callId: string; workspace: string; action: string; path: string; background?: boolean;
   /** #1266: it replaces this file where undo can't put it back. */
   noUndo?: boolean; receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
-export type PendingSchedule = { callId: string; name: string; when: string; prompt?: string; background?: boolean; receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
+export type PendingSchedule = { callId: string; name: string; when: string; schedule?: ScheduleParts; prompt?: string; background?: boolean; receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
 export type PendingCapability = { callId: string; receivedAt?: number; firstAt?: number; seq?: number }
   & (import("../api/client.types").CapabilityCard | import("../api/client.types").AuthoredSkillCard
      | import("../api/client.types").MemoryImportCard);
@@ -38,7 +38,10 @@ export type CardApply = { busy: boolean; error?: string;
   /** The person hid the card while the apply was in flight (`hideCard`): it goes on with no card, and the chat says how it ended. */
   hidden?: boolean };
 
-interface ArslanState {
+/** A message this window sent, by the id it went out with (`user_message.client_id`). */
+type Sent = { id: string; text: string };
+
+export interface ArslanState {
   items: ArslanThreadItem[];
   /** #1266 (audit P2 on #1270): the server said mid-turn that undo is off (or back) for this conversation; `n` is new
    *  each time, so the mode strip shows it before the change it was learnt for (`usePermissionMode`). */
@@ -52,6 +55,11 @@ interface ArslanState {
   errorTranslations: RuntimeErrorTranslations | null;
   /** SMART-3: which call the error came from, when the server said (the banner names it and offers the way out). */
   errorCall: ModelCall | null;
+  /** The message whose turn the error ended, as sent (`user_message.client_id`); null: none of this window's. Not there:
+   * the server didn't say. */
+  errorMessage?: Sent | null;
+  /** What this window sent in this conversation, in order. Apart from `items`, which a reconnect's history replaces. */
+  sent: Sent[];
   lastMessageId: number;
   pending: boolean;
   // Live tool-loop steps for the in-flight turn, paired from
@@ -64,9 +72,6 @@ interface ArslanState {
   // 0.1.42 background jobs in this conversation, keyed by job id. Each has a
   // `kind: "job"` item in `items` marking where its live card sits.
   jobs: Record<string, JobCard>;
-  // The latest job that finished or began waiting on a card — the chat view turns
-  // it into one spoken line while voice conversation is on. `seq` makes repeats distinct.
-  jobNotice: { seq: number; jobId: string; kind: "finished" | "needs_approval"; outcome: JobOutcome | null; goal: string } | null;
   // P3c: Arslan asks to enrol a machine. The card WRITES NOTHING over the socket —
   // its button calls the REST endpoint, which is what makes enrolment a human act.
   // 0.1.55: receivedAt drives the asking card's countdown; 0.1.61: a card waits 30 minutes, and counts down
@@ -114,14 +119,14 @@ interface ArslanState {
   activeRunId: number | null;
   // L7-5h: `/goal` is drafting its checks; `runId` is the run to stop for Cancel. Cleared when anything answers.
   goalDrafting: { runId: number | null } | null;
+  /** v0.1.69: by run, its unfinished commands as last sent; a run not here shows what its history row says. */
+  unfinishedCommands: Record<number, UnfinishedCommand[]>;
   taskState: import("../api/tasks").TaskFrame | null;
   taskSequences: Record<string, number>;
-  // The Web Speech speaker owes the engine at least one utterance end. Conversation
-  // mode mutes the microphone while this is true.
-  speaking: boolean;
 
   setThinking: (v: boolean) => void;
-  addUserMessage: (content: string, attachments?: MessageAttachment[]) => void;
+  addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) => void;
+  lastSentAheadOfHistory: () => void;
   handleFrame: (frame: ArslanServerMessage) => void;
   // PA-3: flip a clarify card to its answered (disabled) state once the user picked
   // an option — a stale re-click can never send a second user_message.
@@ -129,10 +134,6 @@ interface ArslanState {
   /** SBX settings: how the sandbox card `cardId` stands in this window (trusted, put away). */
   setSandboxCardState: (cardId: string, state: SandboxCardItem["state"]) => void;
   clearPendingCommand: (callId: string) => void;
-  setVoice: (v: { enabled: boolean; lang: string }) => void;
-  /** Say one line aloud (a background job finished, or is waiting on a card).
-   *  Never interrupts a reply being read; the line is dropped instead. */
-  speakLine: (text: string, lang: string) => void;
   clearPendingEnrollNode: (callId: string) => void;
   clearPendingWorkspaceWrite: (callId: string) => void;
   clearPendingSchedule: (callId: string) => void;
@@ -176,34 +177,17 @@ const nextClientId = () => clientSeq--;
 // Data-only initial state. Actions are attached separately and merged in so a
 // `setState(initialArslanState(), true)` full-replace (used by tests) keeps the
 // action methods intact.
-// Voice output (V1). A single module-level speaker: the reply streams, and we
-// speak it sentence by sentence. Module-level rather than store state because a
-// speech synthesizer is a singleton device, not serializable UI state.
-let _speaker: ReturnType<typeof createSpeaker> | null = null;
-let _voiceEnabled = false;
-let _voiceLang = "en-US";
-
-function _voiceStart() {
-  if (_speaker) _speaker.cancel();
-  _speaker = _voiceEnabled
-    ? createSpeaker(_voiceLang, { onActive: (a) => useArslanStore.setState({ speaking: a }) })
-    : null;
-}
-function _voiceFeed(text: string) { _speaker?.feed(text); }
-function _voiceEnd() { _speaker?.end(); }
-function _voiceStop() { _speaker?.cancel(); _speaker = null; }
-
-
 /** 0.1.61 §A4: what a card from the permission layer adds to a pending card. */
 type CardV2 = { options?: string[]; alwaysLabel?: string; title?: string; permKind?: string; why?: string; expiresAt?: number;
-                subSession?: boolean; preselect?: "conversation"; serverName?: string; stillAsks?: string; runsCode?: boolean };
+                subSession?: boolean; preselect?: "conversation"; serverName?: string; stillAsks?: string; runsCode?: boolean;
+                items?: TrashItem[] };
 
 /** The v2 fields of a card frame (permissions._ask): its choices, its literal "Always" scope, its
  *  question (the server's English title, and the model's own why when it gave one: that is the question,
  *  §A4), its permission kind and the server's own expiry (Unix s → ms). An old frame has none and is
  *  shown and answered exactly as before. */
-function _cardV2(frame: { options?: unknown; always_label?: unknown; title?: unknown; perm_kind?: unknown; why?: unknown; expires_at?: unknown;
-                          sub_session?: unknown; preselect?: unknown; server_name?: unknown; still_asks?: unknown; runs_code?: unknown }): CardV2 {
+export function _cardV2(frame: { options?: unknown; always_label?: unknown; title?: unknown; perm_kind?: unknown; why?: unknown; expires_at?: unknown;
+                          sub_session?: unknown; preselect?: unknown; server_name?: unknown; still_asks?: unknown; runs_code?: unknown; items?: unknown }): CardV2 {
   const options = Array.isArray(frame.options) ? frame.options.filter((o): o is string => typeof o === "string") : [];
   return {
     ...(options.length ? { options } : {}),
@@ -218,6 +202,9 @@ function _cardV2(frame: { options?: unknown; always_label?: unknown; title?: unk
     ...(typeof frame.server_name === "string" && frame.server_name.trim() ? { serverName: frame.server_name.trim() } : {}),
     ...(typeof frame.still_asks === "string" && frame.still_asks.trim() ? { stillAsks: frame.still_asks.trim() } : {}),
     ...(frame.runs_code === true ? { runsCode: true } : {}),
+    // One line it can't draw, and the card has no list at all: it then offers no yes.
+    ...(Array.isArray(frame.items) && frame.items.every((i) => typeof i?.path === "string" && typeof i.size === "string" && typeof i.date === "string")
+      ? { items: frame.items as TrashItem[] } : {}),
   };
 }
 
@@ -227,22 +214,7 @@ const CARD_LISTS = ["pendingCommands", "pendingEnrollNodes", "pendingWorkspaceWr
 type CardLists = Pick<ArslanState, typeof CARD_LISTS[number]>;
 
 /** The list with `card` added at the end — the newest — replacing the card of the same call id if it is sent again. */
-/** v0.1.66 reply area: when each card id first arrived (`firstAt`). A card replayed to a socket that re-attaches keeps
- *  it, so "已等 N 秒" does not start again at 0; its countdown still restarts from `receivedAt`, as before. Bounded: the
- *  oldest ids are forgotten. */
-const _firstSeen = new Map<string, number>();
-const FIRST_SEEN_MAX = 500;
-
-function _added<T extends { callId: string; receivedAt?: number; firstAt?: number }>(list: T[], card: T): T[] {
-  if (typeof card.receivedAt === "number") {
-    let first = _firstSeen.get(card.callId);
-    if (first === undefined) {
-      first = card.receivedAt;
-      _firstSeen.set(card.callId, first);
-      if (_firstSeen.size > FIRST_SEEN_MAX) _firstSeen.delete(_firstSeen.keys().next().value!);
-    }
-    card = { ...card, firstAt: first };
-  }
+function _added<T extends { callId: string }>(list: T[], card: T): T[] {
   return [...list.filter((c) => c.callId !== card.callId), card];
 }
 
@@ -366,14 +338,6 @@ function _beginReplay(get: GetState, set: SetState) {
   }).catch(fail);
 }
 
-// A background job's card is waiting: which job is not in the frame, so the
-// notice names the running one when there is exactly one.
-function _approvalNotice(state: { jobs: Record<string, JobCard>; jobNotice: { seq: number } | null }) {
-  const running = Object.values(state.jobs).filter((j) => j.phase !== "finished" && j.goalState?.status !== "not_started");
-  return { jobNotice: { seq: (state.jobNotice?.seq ?? 0) + 1, jobId: running.length === 1 ? running[0].jobId : "",
-                        kind: "needs_approval" as const, outcome: null, goal: running.length === 1 ? running[0].goal : "" } };
-}
-
 const JOB_TOOLS = new Set(["start_background_work", "background_status", "stop_background_work"]);
 
 let _undoOffPushes = 0;
@@ -389,12 +353,13 @@ function initialData() {
     error: null as string | null,
     errorTranslations: null as RuntimeErrorTranslations | null,
     errorCall: null as ModelCall | null,
+    errorMessage: undefined as ArslanState["errorMessage"],
+    sent: [] as Sent[],
     lastMessageId: 0,
     pending: false,
     activitySteps: [] as ToolStep[],
     pendingCommands: [] as PendingCommand[],
     jobs: {} as Record<string, JobCard>,
-    jobNotice: null as { seq: number; jobId: string; kind: "finished" | "needs_approval"; outcome: JobOutcome | null; goal: string } | null,
     pendingEnrollNodes: [] as PendingEnrollNode[],
     pendingWorkspaceWrites: [] as PendingWorkspaceWrite[],
     pendingCapabilities: [] as PendingCapability[],
@@ -413,9 +378,9 @@ function initialData() {
     cardExpiredKind: null as "ask" | "enroll" | null,
     activeRunId: null as number | null,
     goalDrafting: null as { runId: number | null } | null,
+    unfinishedCommands: {} as Record<number, UnfinishedCommand[]>,
     taskState: null as import("../api/tasks").TaskFrame | null,
     taskSequences: {} as Record<string, number>,
-    speaking: false,
   };
 }
 
@@ -436,9 +401,10 @@ function makeActions(set: SetState, get: GetState) {
 
     // attachments = session-only display echo (image thumbnails via object-URL, doc chips);
     // never persisted — history-restored items simply won't carry them.
-    addUserMessage: (content: string, attachments?: MessageAttachment[]) =>
+    addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) =>
       set({
         items: [...get().items, { id: nextClientId(), kind: "message", role: "user", content, ...(attachments?.length ? { attachments } : {}) }],
+        ...(clientId ? { sent: [...get().sent, { id: clientId, text: content }] } : {}),
         pending: true,
         cardExpired: false,               // the user is back: the "waiting for you" line has done its job
         cardExpiredKind: null,
@@ -447,6 +413,13 @@ function makeActions(set: SetState, get: GetState) {
         lastStepAt: Date.now(),
         stalled: false,
       }),
+
+    /** The message just added waits for a connection and its history (`ReconnectingSocket.send` said false). */
+    lastSentAheadOfHistory: () => {
+      const items = get().items;
+      const at = items.map((it) => it.kind === "message" && it.role === "user").lastIndexOf(true);
+      set({ items: items.map((it, i) => (i === at ? { ...it, aheadOfHistory: true } : it)) });
+    },
 
     markClarifyAnswered: (itemId: number) =>
       set({
@@ -461,16 +434,6 @@ function makeActions(set: SetState, get: GetState) {
           it.sandboxCard?.cardId === cardId ? { ...it, sandboxCard: { ...it.sandboxCard, state } } : it),
       }),
     clearPendingCommand: (callId: string) => set({ pendingCommands: get().pendingCommands.filter((c) => c.callId !== callId) }),
-    setVoice: ({ enabled, lang }) => {
-      _voiceEnabled = enabled;
-      _voiceLang = lang;
-      if (!enabled) _voiceStop();     // turning it off mid-reply stops at once
-    },
-    speakLine: (text, lang) => {
-      if (!text || get().speaking || get().streaming) return;
-      const speaker = createSpeaker(lang, { onActive: (a) => useArslanStore.setState({ speaking: a }) });
-      void speaker.feed(text).then(() => speaker.end());
-    },
     clearPendingEnrollNode: (callId: string) => set({ pendingEnrollNodes: get().pendingEnrollNodes.filter((c) => c.callId !== callId), ..._dropApply(get(), [callId]) }),
     clearPendingWorkspaceWrite: (callId: string) => set({ pendingWorkspaceWrites: get().pendingWorkspaceWrites.filter((c) => c.callId !== callId) }),
     clearPendingSchedule: (callId: string) => set({ pendingSchedules: get().pendingSchedules.filter((c) => c.callId !== callId) }),
@@ -504,12 +467,12 @@ function makeActions(set: SetState, get: GetState) {
       if (_shows(s, callId)) { set({ ..._withoutCard(s, callId), ..._ranOut(s, callId) }); recordCardEnd(callId, "expired"); }
     },
     dismissCardExpired: () => set({ cardExpired: false, cardExpiredKind: null }),
-    clearError: () => set({ error: null, errorTranslations: null, errorCall: null }),
+    clearError: () => set({ error: null, errorTranslations: null, errorCall: null, errorMessage: undefined }),
 
     // Clear all conversation state so the incoming `history` frame for the new
     // conversation_id repopulates from scratch with no stale carry-over.
     resetForNewConversation: () => {
-      _voiceStop(); _stopReplay();
+      _stopReplay();
       // The cards on screen leave with the conversation (a replay brings back what still waits): none of them waits at a step now.
       const s = get();
       useCardRecords.getState().gone(CARD_LISTS.flatMap((k) => s[k].map((c) => c.callId)));
@@ -535,13 +498,18 @@ function makeActions(set: SetState, get: GetState) {
       // Every incoming frame proves the server is alive: refresh the watchdog
       // baseline and un-stall. stream_end/error additionally clear the activity
       // flags below, ending the turn entirely. 0.1.59: the server's "working" beat
-      // (every 15 s of a turn) is alive but not a step — it never resets lastStepAt.
+      // (every 15 s of a turn) is alive but not a step — it never resets lastStepAt. Nor does a background job's card or
+      // progress: it isn't this turn's.
       const now = Date.now();
+      // When it happened, on this window's clock. What a reload or a reconnect brings back (the running turn's frames, its
+      // cards) says how long ago that was; an age, not a time, so a clock that differs from the Mac's changes nothing.
+      const at = now - ((frame as { age_ms?: number }).age_ms ?? 0);
       // The replay lists a card by proposing it again: it is no longer at stake (see _beginReplay).
       if (_replay && REPLAYED.has(frame.type)) _replay.stale.delete((frame as { call_id?: string }).call_id ?? "");
-      set(frame.type === "working" || frame.type === "queued"
+      set(frame.type === "working" || frame.type === "queued" || frame.type === "job_update"
+        || (frame as { background?: boolean }).background
         ? { lastFrameAt: now, stalled: false }
-        : { lastFrameAt: now, lastStepAt: now, stalled: false });
+        : { lastFrameAt: now, lastStepAt: Math.max(state.lastStepAt ?? 0, at), stalled: false });   // an old card is no step back
       // Clear thinking on the first frame that signals Arslan is responding with
       // real content or a card. Otherwise thinking persists and clears in
       // stream_chunk (first real token) or on card frames below.
@@ -570,7 +538,10 @@ function makeActions(set: SetState, get: GetState) {
         process?: ProcessSummary;
         files?: StoredArtifact[];
         pictures?: StoredArtifact[];
+        opened_pages?: OpenedPage[];
+        attached?: AttachedFile[];
         pasted?: PastedPicture[];
+        turn_failed?: ArslanThreadItem["turnFailed"];
       }): ArslanThreadItem => {
         // C7c-5c: migration 0103 turned the old experts' `spawn_summary` rows into plain `arslan` replies.
         const reply = row.role === "arslan";
@@ -583,10 +554,13 @@ function makeActions(set: SetState, get: GetState) {
           ...(row.process && reply ? { processSummary: row.process } : {}),
           ...(row.files?.length && reply ? { files: row.files } : {}),
           ...(row.pictures?.length && reply ? { pictures: row.pictures } : {}),
+          ...(row.opened_pages?.length && reply ? { openedPages: row.opened_pages } : {}),
           // 0.1.42: a background job's result keeps its label across reloads.
           ...(row.job_outcome ? { jobId: `message-${row.message_id}`, jobOutcome: row.job_outcome } : {}),
           ...(row.role === "user" && row.source === "phone" ? { fromPhone: true } : {}),
+          ...(row.role === "user" && row.attached?.length ? { attached: row.attached } : {}),
           ...(row.role === "user" && row.pasted?.length ? { pasted: row.pasted } : {}),
+          ...(row.turn_failed ? { turnFailed: row.turn_failed } : {}),
           // 0110: a background command's end is one quiet line, also after a reload.
           ...(row.background_end && reply ? { backgroundEnd: row.background_end } : {}),
         };
@@ -601,15 +575,18 @@ function makeActions(set: SetState, get: GetState) {
           const lastId = items.reduce((max, it) => (it.id > max ? it.id : max), 0);
           // A reconnect replays history; the live job cards are not in it.
           items.push(...state.items.filter((it) => it.kind === "job"));
+          // Nor is what was sent while there was no connection: it goes out now. When its turn, or one that still runs, began: its frames say.
+          const ahead = state.items.filter((it) => it.aheadOfHistory).map(({ aheadOfHistory: _, ...it }) => it);
+          items.push(...ahead);
+          const waits = ahead.length > 0;
           // 0.1.59: history is the truth; a run still in flight is rebuilt by the replay that
           // follows it (run_in_progress + its journal). A live stream left over from before the
           // socket dropped — a replay cut by a second drop — used to survive here as a frozen
           // half copy of the answer plus a "working" row whose timer never stopped.
-          if (state.streaming) _voiceStop();
           set({
-            items, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null,
-            streaming: false, streamingText: "", streamingDrafts: [], thinking: false, workStartedAt: null, queued: false,
-            inserted: false, streamSource: null,
+            items, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null, unfinishedCommands: {},
+            streaming: false, streamingText: "", streamingDrafts: [], thinking: waits, workStartedAt: null,
+            lastStepAt: null, queued: false, inserted: false, streamSource: null,
           });
           _beginReplay(get, set);
           break;
@@ -637,13 +614,12 @@ function makeActions(set: SetState, get: GetState) {
           });
           break;
         }
-        case "job_spoken":
-          set({ jobNotice: { seq: (state.jobNotice?.seq ?? 0) + 1, jobId: frame.job_id,
-                             kind: "finished", outcome: frame.outcome, goal: frame.goal } });
-          break;
         case "goal_drafting":
           set({ goalDrafting: { runId: frame.run_id ?? null }, thinking: true,
-                workStartedAt: state.workStartedAt ?? Date.now(), activeRunId: frame.run_id ?? state.activeRunId });
+                workStartedAt: state.workStartedAt ?? at, activeRunId: frame.run_id ?? state.activeRunId });
+          break;
+        case "unfinished_commands":
+          set({ unfinishedCommands: { ...state.unfinishedCommands, [frame.run_id]: frame.commands } });
           break;
         case "run_in_progress":
           // S3-M2 reattach: the server announces an in-flight run right after the
@@ -653,18 +629,17 @@ function makeActions(set: SetState, get: GetState) {
           // the existing cases below.
           set({
             thinking: true,
-            workStartedAt: state.workStartedAt ?? Date.now(),
+            workStartedAt: state.workStartedAt ?? at,
             activeRunId: frame.run_id,
           });
           break;
         case "stream_start":
-          if (frame.temporary) _voiceStop(); else _voiceStart();
           set({
             pending: false,
             streaming: true,
             streamingText: "", streamingDrafts: [],
             // 0.1.58 §1: a turn the window did not start (a fire, a reconnect) still gets its length.
-            workStartedAt: state.workStartedAt ?? Date.now(),
+            workStartedAt: state.workStartedAt ?? at,
             // C1c-2: every live stream is Arslan's own; no expert streams to the chat any more.
             streamSource: "arslan",
             // S3-M1: recorded runs carry their run id — the cancel target.
@@ -675,7 +650,6 @@ function makeActions(set: SetState, get: GetState) {
           if (!state.streaming) break;
           // First real content arrived — clear thinking so the indicator hands
           // off seamlessly to the streaming bubble (no blank gap).
-          _voiceFeed(frame.content);
           set({ thinking: false, streamingText: state.streamingText + frame.content });
           break;
         case "stream_restart": {
@@ -698,7 +672,6 @@ function makeActions(set: SetState, get: GetState) {
         case "stream_end": {
           if (state.inserted) set({ inserted: false });     // K9b: the turn it was added to has ended
           if (!state.streaming) break;
-          _voiceEnd();
           // A stream can end without persisting a message: the server sends
           // message_id: null and no reply text. With nothing to show, just reset
           // the streaming state — appending an item would create a ghost entry
@@ -729,6 +702,7 @@ function makeActions(set: SetState, get: GetState) {
             // on the created item so the bubble can render its usage chip.
             // (run_cancelled finalization deliberately never sets this.)
             ...(frame.usage ? { usage: frame.usage } : {}),
+            ...(frame.opened_pages?.length ? { openedPages: frame.opened_pages } : {}),
             // 🔒 SECURITY: artifactHtml comes ONLY from the backend stream_end frame's
             // artifact (HX-2 HTML deliverable channel — sniffed/stored server-side),
             // NEVER from LLM message text. Same invariant as artifactSvg/Chart/Pptx.
@@ -810,7 +784,7 @@ function makeActions(set: SetState, get: GetState) {
           set({
             activitySteps: [
               ...state.activitySteps,
-              { tool: frame.tool, argsSummary: frame.args_summary, status: "running", startedAt: Date.now(),
+              { tool: frame.tool, argsSummary: frame.args_summary, status: "running", startedAt: at,
                 ...(typeof frame.call === "number" ? { call: frame.call } : {}),
                 ...(typeof frame.why === "string" && frame.why ? { why: frame.why } : {}) },
             ],
@@ -832,8 +806,9 @@ function makeActions(set: SetState, get: GetState) {
               steps[i] = {
                 ...steps[i],
                 ...(frame.sandbox_denied ? { sandboxDenied: true } : {}),
+                ...(frame.refused ? { refused: frame.refused } : {}),
                 ...(typeof frame.exit_code === "number" ? { exitCode: frame.exit_code } : {}),
-                ...(steps[i].startedAt ? { ms: Date.now() - steps[i].startedAt! } : {}),
+                ...(steps[i].startedAt ? { ms: at - steps[i].startedAt! } : {}),
                 status: frame.ok ? "ok" : "error",
                 resultSummary: frame.summary,
                 ...(Array.isArray(frame.plan) ? { plan: frame.plan } : {}),
@@ -892,6 +867,9 @@ function makeActions(set: SetState, get: GetState) {
             content: frame.content, sensitive: frame.sensitive,
             entryId: frame.entry_id ?? null, version: frame.version ?? null,
             status: frame.type === "memory_proposed" ? "proposed" as const : "active" as const,
+            ...(frame.type === "fact_saved" && frame.replaced ? { replaced: true } : {}),
+            ...(frame.type === "fact_saved" && frame.out_of_view ? { outOfView: true } : {}),
+            ...(frame.type === "fact_saved" && frame.taken_out ? { takenOut: true } : {}),
             // INB2: which proposal it waits as, and why, so the line asks about exactly that one.
             ...(frame.type === "memory_proposed" ? { proposalId: frame.proposal_id ?? null, reason: frame.reason ?? null,
               waitsBecause: (frame as { waits_because?: string | null }).waits_because ?? null } : {}),
@@ -971,8 +949,7 @@ function makeActions(set: SetState, get: GetState) {
                                   network: frame.network === true,
                                   unsandboxed: frame.unsandboxed === true,
                                   ..._cardV2(frame),
-                                  ..._arrived() }),
-               ...(frame.background ? _approvalNotice(state) : {}) });
+                                  ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
         case "propose_enroll_node":
@@ -982,20 +959,19 @@ function makeActions(set: SetState, get: GetState) {
           set({ pendingEnrollNodes: _added(state.pendingEnrollNodes, { callId: frame.call_id, name: frame.name,
                                      host: frame.host, user: frame.user,
                                      fingerprints: frame.fingerprints || [], background: frame.background === true,
-                                     ..._arrived() }) });
+                                     ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
         case "propose_schedule":
           set({ pendingSchedules: _added(state.pendingSchedules, { callId: frame.call_id, name: frame.name,
-                                   when: frame.when, prompt: frame.prompt, background: frame.background === true, ..._cardV2(frame),
-                                   ..._arrived() }),
-               ...(frame.background ? _approvalNotice(state) : {}) });
+                                   when: frame.when, schedule: frame.schedule, prompt: frame.prompt, background: frame.background === true, ..._cardV2(frame),
+                                   ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
         case "propose_capability": {
           const { type: _t, call_id, ...card } = frame;
           void _t;
-          set({ pendingCapabilities: _added(state.pendingCapabilities, { callId: call_id, ...card, ..._arrived() }) });
+          set({ pendingCapabilities: _added(state.pendingCapabilities, { callId: call_id, ...card, ..._arrived(at) }) });
           _place(state, call_id, {});
           break;
         }
@@ -1008,8 +984,7 @@ function makeActions(set: SetState, get: GetState) {
           break;
         case "propose_action":
           set({ pendingActions: _added(state.pendingActions, { callId: frame.call_id, kind: frame.kind, target: frame.target, detail: frame.detail,
-                                 background: frame.background === true, ..._cardV2(frame), ..._arrived() }),
-                ..._approvalNotice(state) });
+                                 background: frame.background === true, ..._cardV2(frame), ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
         case "card_resolved": {
@@ -1029,8 +1004,7 @@ function makeActions(set: SetState, get: GetState) {
             callId: frame.call_id, workspace: frame.workspace,
             action: frame.action, path: frame.path, background: frame.background === true,
             ...(frame.no_undo === true ? { noUndo: true } : {}), ..._cardV2(frame),
-            ..._arrived() }),
-               ...(frame.background ? _approvalNotice(state) : {}) });
+            ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
         case "error":
@@ -1038,6 +1012,7 @@ function makeActions(set: SetState, get: GetState) {
             error: frame.message,
             errorTranslations: runtimeErrorTranslations(frame.message_i18n),
             errorCall: frame.call ?? null,
+            errorMessage: frame.answers === undefined ? undefined : state.sent.find((it) => it.id === frame.answers) ?? null,
             pending: false,
             streaming: false,
             streamingText: "", streamingDrafts: [],
@@ -1058,7 +1033,7 @@ function makeActions(set: SetState, get: GetState) {
         case "dequeued":
           // K9b: added to the turn that is running — that turn goes on, timer and all.
           if (frame.inserted) {
-            set({ queued: false, inserted: true });
+            set({ queued: false, inserted: true, pending: false });     // no `stream_start` of its own will say so
             break;
           }
           set({ queued: false, thinking: true, workStartedAt: Date.now(), lastStepAt: Date.now() });

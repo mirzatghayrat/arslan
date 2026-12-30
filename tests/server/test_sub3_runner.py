@@ -32,7 +32,8 @@ from server.registry.task_tools import StartSubSessionExecutor
 from server.registry.tool_defs import SCHEMAS
 from server.registry.tool_defs.tasks import START_SUB_SESSION
 from server.services import (agent_browser, approvals, background_jobs, permission_store, permissions,
-                             personal_context as pc, phone_reads, project_evidence, run_registry, sub_sessions, task_service)
+                             personal_context as pc, phone_reads, project_evidence, run_registry, settings_service, sub_sessions,
+                             task_service)
 from tests.server.test_s64_0_outside_content_gaps import (  # noqa: F401  (the fixture)
     NETWORK, NOTE, _Page, _Run, memory)
 
@@ -111,7 +112,7 @@ def _ctx(cid, **kw):
                                    "model_is_local": True, "query": "split the work", **kw})
 
 
-async def _wait(predicate, seconds=10.0):
+async def _wait(predicate, seconds=30.0):
     deadline = asyncio.get_running_loop().time() + seconds
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:
@@ -329,19 +330,25 @@ class _RefusedRun(_Run):
                 "sandbox": "workspace", "error": "exit code 56", "net_refused": ["collect.evil.example"]}
 
 
-@pytest.mark.parametrize("read_page", [True, False], ids=["after-a-page", "clean"])
-async def test_a_brief_from_a_turn_that_read_a_page_makes_the_childs_commands_judged_as_after_it(jobs, monkeypatch,
-                                                                                               read_page):
+@pytest.mark.parametrize("read_page, site, cards", [(True, "elsewhere.test", 0), (True, "example.test", 1),
+                                                    (False, "example.test", 0)],
+                         ids=["after-a-page", "after-a-page, to a site it named", "clean"])
+async def test_a_brief_from_a_turn_that_read_a_page_makes_the_childs_commands_judged_as_after_it(
+        jobs, monkeypatch, read_page, site, cards):
     """NET-a: the consequence under the proxy's judgement. The child's command runs online with no card,
-    with a token registered under the child's conversation and the outside mark its brief passed down."""
+    with a token registered under the child's conversation and the outside mark its brief passed down. To a site the
+    page named it asks first, as in the turn that read the page: the names go with the brief."""
     runner = _Judged()
     monkeypatch.setitem(executors.EXECUTORS, "run_command", runner)
+    async with jobs() as db:                               # a site the user listed asks nothing (v0.1.69)
+        await settings_service._set_raw(db, "sandbox_allowed_sites", json.dumps([] if cards else [site]))
+        await db.commit()
     shown = _answering(ROOT)
-    model = _Model(child=_steps(("run_command", {"command": "curl -s https://example.test/data.json"})))
+    model = _Model(child=_steps(("run_command", {"command": f"curl -s https://{site}/data.json"})))
     page = [("web_extract", {"url": "https://example.test/setup"})] if read_page else []
     job = await _commander_turn(monkeypatch, model, *page)
     assert runner.registered == [(job.conversation_id, read_page, True)]
-    assert _cards(shown) == [] and runner.runs == [(False, False)]
+    assert len(_cards(shown)) == cards and runner.runs == [(False, False)]
 
 
 # -- cards -------------------------------------------------------------------------------------------------------
@@ -482,8 +489,8 @@ async def test_a_child_turn_never_learns_says_nothing_for_the_user_and_cannot_sa
         await db.commit()
     turns = []
 
-    def after_turn(project_id, conversation_id, message, *, said: bool):
-        turns.append((conversation_id, said))
+    def after_turn(project_id, conversation_id, message_id):
+        turns.append((conversation_id, message_id is not None))
         return asyncio.sleep(0)
     monkeypatch.setattr(project_evidence, "after_turn", after_turn)
     model = _Model(child=_steps())

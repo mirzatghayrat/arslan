@@ -21,7 +21,6 @@ const LINES = [
   ["plan", en.modes.planLine],
   ["askRisky", en.modes.askRiskyLine],
   ["fullAccess", en.modes.fullAccessLine],
-  ["ask", en.modes.askLine],          // listed only while it is the stored mode (v0.1.67)
 ] as const;
 
 let i18n: I18n;
@@ -34,9 +33,8 @@ beforeEach(async () => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-function renderPill(key?: string) {
-  const chosen = key === "ask" ? "ask" : "ask_risky";
-  const state: ModeState = { own: null, chosen, mode: chosen, fallback: "", previous: null };
+function renderPill() {
+  const state: ModeState = { own: null, chosen: "ask_risky", mode: "ask_risky", fallback: "", previous: null };
   const pm = { state, defaultMode: "ask", saveFailed: false, inherited: false, pick, start: vi.fn() } as
     unknown as PermissionModeControl;
   render(<I18nextProvider i18n={i18n}><PermissionModePill pm={pm} /></I18nextProvider>);
@@ -66,7 +64,7 @@ describe("mode menu descriptions behind an info button", () => {
   it.each(LINES)("%s: hovering the info button shows the full, unchanged description; leaving hides it",
     (key, line) => {
       vi.useFakeTimers();
-      renderPill(key);
+      renderPill();
       const button = info(en.modes[key]);
       fireEvent.mouseEnter(button);
       expect(screen.getByRole("tooltip").textContent).toBe(line);
@@ -213,7 +211,7 @@ describe("round 1", () => {
 // Cloud audit of 46e65acb7.
 describe("audit", () => {
   it.each(LINES)("%s: the row itself is described by the mode's line", (key, line) => {
-    renderPill(key);
+    renderPill();
     expect(screen.getByRole("menuitemradio", { name: new RegExp(`^${en.modes[key]}\\b`) }))
       .toHaveAccessibleDescription(line);
   });
@@ -245,7 +243,7 @@ describe("the info button's margin", () => {
 
   it.each(LINES)("%s: a press on the margin round the info button shows the description and never switches the mode",
     (key, line) => {
-      renderPill(key);
+      renderPill();
       const zone = margin(en.modes[key]);
       expect(zone).toHaveClass("pointer-events-auto");
       expect(zone.className).toMatch(/(^| )-ml-1 .*pl-1/);                // a 4px reach left: the gap to the name

@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 
 import httpx
 from arslan.aio import within
+from server.orchestrator.llm_errors import SPEND_LIMIT
 
 # Injectable for tests (fake clock / no real waiting).
 sleep = asyncio.sleep
@@ -97,7 +98,7 @@ def classify(exc: BaseException) -> tuple[str, int | None] | None:
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
         text = str(exc)
-        if status == 402 or _BALANCE.search(text):
+        if status == 402 or _BALANCE.search(text) or SPEND_LIMIT.search(text):   # waiting seconds opens neither
             return "balance", status
         if status in (401, 403):
             return "auth", status

@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { X } from "lucide-react";
+import { Plug, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Escaped, isolate } from "../../lib/outsideText";
 import type { CapabilityCard } from "../../api/client.types";
 import { AskCard, type AskQueuePosition } from "../kit";
+import { useCardLook } from "../kit/cardLook";
 import { HooksRow } from "./HooksRow";
 import { PluginContains } from "./PluginContains";
 import { SecurityRow, ownVulnerable } from "./SecurityRow";
@@ -13,8 +14,10 @@ const host = (url: string | null) => {
 };
 
 export function Row({ label, children, testId }: { label: string; children: React.ReactNode; testId?: string }) {
+  // No rules between the rows of a card in the conversation.
+  const ground = useCardLook().look === "step" ? "gap-3.5 py-1 leading-5" : "gap-2.5 border-b border-border py-2 leading-snug last:border-b-0";
   return (
-    <div className="grid grid-cols-[64px_1fr] gap-2.5 border-b border-border py-2 text-[13px] leading-snug last:border-b-0" data-testid={testId}>
+    <div className={`grid grid-cols-[64px_1fr] text-[13px] ${ground}`} data-testid={testId}>
       <span className="text-muted-foreground">{label}</span><span className="min-w-0">{children}</span>
     </div>
   );
@@ -33,6 +36,7 @@ export default function CapabilityProposeCard({ card, callId, expiresAt, queue, 
   onCancel: (callId: string) => void;
 }) {
   const { t } = useTranslation();
+  const step = useCardLook().look === "step";
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [folders, setFolders] = useState<string[]>(card.folders);
   const missing = card.keys.filter(k => k.required && !(keys[k.name] ?? "").trim());
@@ -55,7 +59,7 @@ export default function CapabilityProposeCard({ card, callId, expiresAt, queue, 
         {plugin && card.commit && <span className="text-muted-foreground"> · {t("discover.source_commit", { sha: card.commit.slice(0, 12) })}</span>}
       </Row>
       <Row label={t("discover.card_license")} testId="capability-card-license">
-        <span className="rounded-full bg-success/10 px-[7px] py-0.5 text-[11px] text-success">{card.license.spdx}</span>
+        <span className={step ? "" : "rounded-full bg-success/10 px-[7px] py-0.5 text-[11px] text-success"}>{card.license.spdx}</span>
         {card.license.read_from && <span className="text-muted-foreground"> {t("discover.lic_readFrom")}</span>}
       </Row>
       {plugin && <Row label={t("discover.card_contains")} testId="capability-card-contains"><PluginContains card={card} /></Row>}
@@ -100,7 +104,7 @@ export default function CapabilityProposeCard({ card, callId, expiresAt, queue, 
     </div>
   );
   return (
-    <AskCard testId="capability-card" who={t("discover.card_who")}
+    <AskCard testId="capability-card" icon={Plug} who={t("discover.card_who")}
       title={t(card.kind === "skill" ? "discover.card_titleSkill" : plugin ? "discover.card_titlePlugin" : "discover.card_title",
         { name: isolate(card.name) })}
       said={card.why || null} detail={detail}

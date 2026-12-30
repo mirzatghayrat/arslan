@@ -1,6 +1,7 @@
 """FastAPI application factory."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from contextlib import asynccontextmanager
@@ -260,8 +261,6 @@ async def _prune_forgotten() -> None:
     """A deleted server's folder kept under `<data>/mcp/.forgotten/` goes to the user's Trash after
     30 days — off the event loop, behind boot (a move across volumes copies); a failure is logged,
     never raised, and the folders wait for the next boot."""
-    import asyncio
-
     from server.mcp import session as mcp_session
 
     try:
@@ -283,8 +282,6 @@ async def _start_mcp_supervisor() -> bool:
     starts anyway — each plan writes its server's state as it starts — and the reset is retried in
     the background for the rows nothing in this process has written yet. The `.forgotten` prune
     runs in the background too: boot never waits for it (Task 6 fix round 1, F5)."""
-    import asyncio
-
     from server.mcp import supervisor as mcp_supervisor
 
     if not mcp_supervisor.switched_on():
@@ -376,6 +373,22 @@ async def lifespan(app: FastAPI):
     from server.services.storage_boot import initialize
     await initialize(engine)
 
+    try:
+        from server.services import upgrade_backup
+
+        async with AsyncSessionLocal() as version_session:
+            await upgrade_backup.note_version(version_session)
+    except Exception as exc:  # noqa: BLE001 — must never block boot: the next upgrade's backup only names one version
+        logger.warning("the running version was not noted (non-fatal): %s", exc)
+
+    from server.services import app_events
+    await app_events.start()        # the butler's records: before anything below asks, works or is told of
+    from server.services import ledger_clearing
+    try:
+        await ledger_clearing.start()       # as early, and for the same reason; its work goes on in the background
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("the permission ledger's old rows were not looked at (non-fatal): %s", type(exc).__name__)
+
     # #1193: each active project's folder recorded under the rule before any command, request or MCP server starts (a
     # record a project no longer matches is removed). Best-effort: a failure leaves folders unrecorded, so not reopened.
     try:
@@ -391,6 +404,11 @@ async def lifespan(app: FastAPI):
 
     async with AsyncSessionLocal() as native_locale_session:
         await native_locale.sync(native_locale_session)
+
+    # Whether macOS's sandbox starts here, tested off the loop; the windows hear when what they show about it changes.
+    from server.services import command_sandbox, permissions as _permissions
+    loop = asyncio.get_running_loop()
+    command_sandbox.start_asking(lambda: loop.call_soon_threadsafe(_permissions.ask_windows_again))
 
     # Repair a crash between a committed deletion and its independent file
     # mirror, before requests/background work. Never overwrite a newer ledger.
@@ -471,19 +489,6 @@ async def lifespan(app: FastAPI):
 
     # 0.1.48: the built-in example experts are no longer seeded — one Arslan does the work.
 
-    # Privacy retention sweep: redact sensitive/bulky run debug detail
-    # (system_prompt, injected_kb, per-step args_full/result_raw) for runs older
-    # than the configured retention window (default 30 days). Best-effort — a
-    # sweep failure must never block boot.
-    try:
-        from server.services import run_redact, settings_service
-
-        async with AsyncSessionLocal() as db:
-            retention_days = await settings_service.run_debug_retention_days(db)
-        await run_redact.sweep(retention_days)
-    except Exception as exc:  # noqa: BLE001 — retention sweep must never block boot
-        logger.warning("run debug retention sweep failed (non-fatal): %s", exc)
-
     # 0.1.52 S2: keep the judgment ledger bounded (90 days, 20k rows). Best-effort.
     try:
         from server.services import judgment
@@ -503,6 +508,28 @@ async def lifespan(app: FastAPI):
         await background_jobs.report_interrupted()
     except Exception as exc:  # noqa: BLE001 — reaper must never block boot
         logger.warning("run reaper failed (non-fatal): %s", exc)
+
+    # v0.1.69 (slow commands, rule 6): the background commands the last start left behind are told in their
+    # conversations. Before the sweep below, which finishes waiting erases and takes the marks this reads.
+    try:
+        from server.services import background_tasks
+        await background_tasks.tell_left()
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("commands of the last start were not told at boot (non-fatal): %s", exc)
+
+    # Privacy retention sweep: redact sensitive/bulky run debug detail
+    # (system_prompt, injected_kb, per-step args_full/result_raw) for runs older
+    # than the configured retention window (default 30 days). Best-effort — a
+    # sweep failure must never block boot. After the reaper: no run is recording any more.
+    try:
+        from server.services import run_redact, settings_service
+
+        async with AsyncSessionLocal() as db:
+            retention_days = await settings_service.run_debug_retention_days(db)
+        await run_redact.tidy()         # first the erases that waited, while their marks stand
+        await run_redact.sweep(retention_days)
+    except Exception as exc:  # noqa: BLE001 — retention sweep must never block boot
+        logger.warning("run debug retention sweep failed (non-fatal): %s", exc)
 
     # Undecryptable-key canary: if any stored BYOK provider key can't be decrypted, the
     # ARSLAN_SECRET_KEY differs from the one that stored it — EVERY such key silently reads
@@ -543,6 +570,11 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 — scheduler start must never block boot
         logger.warning("scheduler start failed (non-fatal): %s", exc)
 
+    # 0117: the materials' index is filled from their stored texts, after an update or a restore. In the background: a
+    # search before it is done waits for the rest itself.
+    from server.services import material_index
+
+    material_index.start()
 
     # 0.1.47 proactivity: a fourth supervised loop (10 min pass, first pass after 60 s).
     # Detectors are deterministic and free; it only stores inbox items, and never
@@ -557,7 +589,6 @@ async def lifespan(app: FastAPI):
     # CAP5b (#606 review F2, F5): a one-click install's leftover download cache, and the caches every
     # install shared before CAP5b. In a thread, since a cache can be large; never blocks boot.
     try:
-        import asyncio
 
         from server.services import capability_install
 
@@ -580,7 +611,12 @@ async def lifespan(app: FastAPI):
 async def _shutdown_services(app: FastAPI) -> None:
     """A recovery stop is confirmed only after every tracked cleanup succeeds."""
     app.state.shutdown_complete = False
+    from server.services import app_events, ledger_clearing
+    await app_events.stop()
+    await ledger_clearing.stop()
     cleanup_complete = True
+    from server.services import command_sandbox
+    command_sandbox.stop_asking()
     try:
         from server.services import scheduler as _scheduler
 
@@ -590,6 +626,9 @@ async def _shutdown_services(app: FastAPI) -> None:
         logger.warning("scheduler stop failed (non-fatal): %s", exc)
 
 
+    from server.services import material_index as _material_index
+    await _material_index.stop()                 # what is missing is added at the next start
+
     try:
         from server.services import proactive_service as _proactive
 
@@ -597,6 +636,15 @@ async def _shutdown_services(app: FastAPI) -> None:
     except Exception as exc:  # noqa: BLE001 — proactive stop must never block shutdown
         cleanup_complete = False
         logger.warning("proactive loop stop failed (non-fatal): %s", exc)
+
+    try:
+        from server.services import background_tasks as _background_tasks
+
+        await _background_tasks.stop_all()      # L6 (#1266): before the proxy they reach out through, and
+        #   before the supervisor, or a server on trial would seem to have failed it
+    except Exception as exc:  # noqa: BLE001 — must never block shutdown
+        cleanup_complete = False
+        logger.warning("background commands not stopped (non-fatal): %s", exc)
 
     try:
         from server.mcp.supervisor import supervisor as _mcp_supervisor
@@ -608,13 +656,6 @@ async def _shutdown_services(app: FastAPI) -> None:
 
     from server.api import browser as _browser_api
     await _browser_api.shutdown()
-    try:
-        from server.services import background_tasks as _background_tasks
-
-        await _background_tasks.stop_all()      # L6 (#1266): before the proxy they reach out through
-    except Exception as exc:  # noqa: BLE001 — must never block shutdown
-        cleanup_complete = False
-        logger.warning("background commands not stopped (non-fatal): %s", exc)
     from server.services import sandbox_proxy as _sandbox_proxy
     await _sandbox_proxy.shutdown()          # SBX-6: the commands' local proxy
     from server.mcp.session import manager as _mcp_manager
@@ -692,15 +733,13 @@ def create_app() -> FastAPI:
 
     app.include_router(registry_api.router, prefix="/api/v1")
 
-    from server.api import orchestrator as orchestrator_api
-
-    app.include_router(orchestrator_api.router, prefix="/api/v1")
-
     from server.api import background_tasks as background_tasks_api
     app.include_router(background_tasks_api.router, prefix="/api/v1")      # L6 (#1266)
     from server.api import runs as runs_api
 
     app.include_router(runs_api.router, prefix="/api/v1")
+    from server.api import progress as progress_api
+    app.include_router(progress_api.router, prefix="/api/v1")
     from server.api import desktop as desktop_api
     app.include_router(desktop_api.router, prefix="/api/v1")
     from server.api import approvals as approvals_api
@@ -711,6 +750,8 @@ def create_app() -> FastAPI:
     app.include_router(capabilities_api.router, prefix="/api/v1")
     from server.api import judgments as judgments_api
     app.include_router(judgments_api.router, prefix="/api/v1")
+    from server.api import voice as voice_api
+    app.include_router(voice_api.router, prefix="/api/v1")
     from server.api import lessons as lessons_api
     app.include_router(lessons_api.router, prefix="/api/v1")
     from server.api import phone as phone_api
@@ -728,10 +769,6 @@ def create_app() -> FastAPI:
     from server.api import files as files_api
 
     app.include_router(files_api.router, prefix="/api/v1")
-
-    from server.api import usage as usage_api
-
-    app.include_router(usage_api.router, prefix="/api/v1")
 
     from server.api import scheduled_tasks as scheduled_tasks_api
 
@@ -761,10 +798,6 @@ def create_app() -> FastAPI:
     from server.api import notes as notes_api
 
     app.include_router(notes_api.router, prefix="/api/v1")
-
-    from server.api import embedding as embedding_api
-
-    app.include_router(embedding_api.router, prefix="/api/v1")
 
     from server.api.extract import router as extract_router
 

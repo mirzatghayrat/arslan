@@ -5,6 +5,7 @@ import { filesApi, type Folder, type FolderEntry } from "../../api/files";
 import { useDismissable } from "../../hooks/useDismissable";
 import { formatUiDateTime } from "../../lib/localeFormatting";
 import { useWorkbench } from "../../stores/workbenchStore";
+import { openFile } from "../look/look";
 import FileIcon from "./FileIcon";
 import { COMPOSER_INSERT_EVENT } from "./Reader";
 
@@ -47,7 +48,6 @@ export default function FilesTab({ home, touched }: { home: string | null; touch
   const { t, i18n } = useTranslation();
   const folder = useWorkbench((s) => s.folder) ?? home;
   const browse = useWorkbench((s) => s.browse);
-  const openReader = useWorkbench((s) => s.openReader);
   const [data, setData] = useState<Folder | null>(null);
   const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState("");
@@ -66,6 +66,10 @@ export default function FilesTab({ home, touched }: { home: string | null; touch
     const q = filter.trim().toLowerCase();
     return q ? all.filter((e) => e.name.toLowerCase().includes(q)) : all;
   }, [data, extra, filter]);
+  const read = (e: FolderEntry, from: HTMLElement | null) => {
+    const files = entries.filter((x) => !x.is_dir).map((x) => ({ kind: "path" as const, path: x.path }));
+    openFile(files.find((x) => x.path === e.path) ?? { kind: "path", path: e.path }, files, from);
+  };
   const isTouched = (e: FolderEntry) => !e.is_dir && [...touched].some((p) => e.path.endsWith(`/${p}`) || e.path === p);
 
   if (!folder) return <p className="p-4 text-[13px] text-muted-foreground">{t("workbench.unreadable")}</p>;
@@ -98,13 +102,13 @@ export default function FilesTab({ home, touched }: { home: string | null; touch
             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${isTouched(e) ? "bg-info" : "bg-transparent"}`}
               data-touched={isTouched(e) || undefined} aria-hidden />
             <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left"
-              onClick={() => (e.is_dir ? browse(e.path) : openReader({ kind: "path", path: e.path }))}>
+              onClick={(press) => (e.is_dir ? browse(e.path) : read(e, press.currentTarget))}>
               <FileIcon name={e.name} folder={e.is_dir} size={13} />
               <span className="min-w-0 flex-1 truncate text-[13px]">{e.name}</span>
               <span className="shrink-0 text-[11px] text-subtle-foreground">
                 {e.bytes != null ? `${Math.max(1, Math.ceil(e.bytes / 1024))} KB · ` : ""}{formatUiDateTime(e.modified, i18n.language)}</span>
             </button>
-            <RowMenu entry={e} onRead={() => openReader({ kind: "path", path: e.path })} />
+            <RowMenu entry={e} onRead={() => read(e, null)} />
           </li>
         ))}
       </ul>

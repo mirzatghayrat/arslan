@@ -93,6 +93,12 @@ describe("reads and searches fold into one line", () => {
     expect(groupWords((items[0] as Folded).entries, t)).toBe('process.group_read:{"count":3}');
   });
 
+  it("names what a file search looked for, a text or a name", () => {
+    const search = (args: object) => stepWords({ tool: "search_files", status: "ok", argsSummary: JSON.stringify(args) }, t);
+    expect(search({ glob: "Q3 deck" })).toBe('process.t_search_files_x:{"x":"Q3 deck"}');
+    expect(search({ query: "total", glob: "*.py" })).toBe('process.t_search_files_x:{"x":"total"}');
+  });
+
   it("never folds a failed step away", () => {
     const items = group([{ kind: "tool", tool: "read_file", status: "ok" }, { kind: "tool", tool: "read_file", status: "error" },
       { kind: "tool", tool: "read_file", status: "ok" }]);

@@ -103,6 +103,58 @@ SANDBOX_OSA_COMPILE_HINT = (
     "script may fail to compile here. A real typo prints the same error.")
 
 
+# v0.1.68: SwiftPM in the command sandbox. It reads `Package.swift` in a sandbox of its own, which can't start in this
+# one, and its default build system (swift-build) stops at the first property list or product it makes. With both
+# options below build, test and run pass (probed on macOS 27.2.1, Swift 6.4). Only SwiftPM's own lines are matched, on
+# either stream and at any exit code: `swift build 2>&1 | tail` exits 0.
+# Each alternative is two lines, or one line anchored to its own start, so a lone `error: permissionDenied` echoed from
+# a file or a page is not enough: the link failure needs the `error: Ld ` line under it, the one a stopped SwiftPM
+# build prints. `foo: error: permissionDenied` is not at a line start, so it is out too. xcodebuild stops on the same
+# `permissionDenied` and the same `mkdtemp`, but its lines differ (`xcodebuild: error: Could not resolve package
+# dependencies:` under the first; the target's name after `(1)` on the second) and `--disable-sandbox` is not its
+# option, so it gets no note. The result carries no command text, so the hint is not gated on the program being
+# `swift`; the two-line shapes stand in for that. A read-only (plan-mode) run gets no note: there the command can
+# neither leave the sandbox nor reach the network, so `--disable-sandbox` can't help.
+# LOOK AGAIN when SwiftPM removes `--build-system native`, which it calls deprecated (Swift 6.4): this note, and the
+# choice behind it (the profile opens nothing in the per-user temp folder for swift-build).
+_SANDBOX_SWIFT_PACKAGE = re.compile(
+    r"^error: '[^'\n]*': Invalid manifest \([^\n]*\nsandbox-exec: sandbox_apply: Operation not permitted$"
+    r"|^error: permissionDenied\nerror: Ld "
+    r"|^error: mkdtemp\([^\n]*/swbuild\.tmp\.\w+\): Operation not permitted \(1\)$", re.M)
+SANDBOX_SWIFT_PACKAGE_HINT = (
+    "Run it again here with `--disable-sandbox --build-system native` (also `swift test`, `swift run`). "
+    "Outside this sandbox, leave out `--disable-sandbox`.")
+# v0.1.69: SwiftPM looks for a sign-in in the keychain before some downloads, also where none is needed (a package with
+# macros asks download.swift.org for a prebuilt swift-syntax), and the sandbox closes the keychain: SwiftPM then ends on
+# this line of its own. Its option for that is one of `swift build`, `test`, `run` and `package` alike (Swift 6.4.4's
+# help; of `package` itself, not of what follows it). As above: only that line, on either stream, at any exit code.
+_SANDBOX_SWIFT_KEYCHAIN = re.compile(r"^error: Failed to find credentials for '[^'\n]*' in keychain: status -?\d+$", re.M)
+SANDBOX_SWIFT_KEYCHAIN_HINT = (
+    "SwiftPM looked for a sign-in in the keychain, which the sandbox closes. Public packages need none: run it again "
+    "with `--disable-keychain` added right after `swift build`, `swift test`, `swift run` or `swift package`, and keep "
+    "its other options.")
+SANDBOX_SWIFT_KEYCHAIN_OUTSIDE = (
+    "Only if a private source needs a sign-in kept in the keychain, run it again with outside_sandbox: true and a short "
+    "why, which the user reads before deciding.")
+_SANDBOX_SWIFT = ((_SANDBOX_SWIFT_PACKAGE, SANDBOX_SWIFT_PACKAGE_HINT),
+                  (_SANDBOX_SWIFT_KEYCHAIN, f"{SANDBOX_SWIFT_KEYCHAIN_HINT} {SANDBOX_SWIFT_KEYCHAIN_OUTSIDE}"))
+
+
+# v0.1.69: asking macOS who the user is fails in the command sandbox (`sandbox_profile`: the account lookup is closed), in
+# words that name neither a refusal nor the sandbox: node's `os.userInfo()` and Python's `pwd.getpwuid()`, as printed
+# under the real sandbox on macOS 27.2. Only these lines, on either stream and at any exit code (`… 2>&1 | tail` exits
+# 0). Python's `getpwnam` isn't one: a name can really be missing.
+_SANDBOX_ACCOUNT_LOOKUP = re.compile(r"\buv_os_get_passwd returned ENOENT\b|^\s*syscall: 'uv_os_get_passwd'"
+                                     r"|^KeyError: ['\"]getpwuid\(\): uid not found: \d+['\"]", re.M)
+ACCOUNT_LOOKUP_HINT = (
+    "The sandbox closes macOS's account lookup, so asking it who the user is fails here (node's `os.userInfo()`, "
+    "Python's `pwd.getpwuid()`); the project isn't at fault. Stay in the sandbox if there is a way: HOME, USER and "
+    "LOGNAME are set, and many tools take the user or their own folder from a variable or an option. In your own code "
+    "use `os.homedir()` and `process.env.USER`, or `Path.home()` and `getpass.getuser()`.")
+ACCOUNT_LOOKUP_OUTSIDE = ("Only if the tool can't do without the lookup itself, run it again with outside_sandbox: true "
+                          "and a short why, which the user reads before deciding.")
+
+
 # An MCP result whose text says an image file was saved and that returned no picture (server/mcp/pictures.py), from a
 # tool known to just read. Arslan's own words: they quote nothing of the server's, and ask for no call again (the
 # text could be anyone's, about anything).
@@ -120,9 +172,18 @@ MCP_OUTSIDE_ROOTS_HINT = (
 
 
 def hint_for(tool_key: str, result: dict) -> str | None:
-    """A trusted recovery hint for a failed tool result (or an MCP result whose picture went to a file), or None."""
+    """A trusted recovery hint for a failed tool result (or an MCP result whose picture went to a file, or a Swift
+    package's build or fetch, or an account lookup, that a pipe hid the failure of), or None."""
     if tool_key.startswith("mcp_") and result.get("ok") and result.get("image_saved") is True:
         return MCP_IMAGE_SAVED_HINT
+    if result.get("sandbox") == "workspace" and not result.get("read_only"):
+        swift = [hint for pattern, hint in _SANDBOX_SWIFT
+                 if any(pattern.search(str(result.get(stream) or "")) for stream in ("stderr", "stdout"))]
+        if swift:
+            return " ".join(swift)
+    if result.get("sandbox") == "workspace" and any(
+            _SANDBOX_ACCOUNT_LOOKUP.search(str(result.get(stream) or "")) for stream in ("stderr", "stdout")):
+        return ACCOUNT_LOOKUP_HINT if result.get("read_only") else f"{ACCOUNT_LOOKUP_HINT} {ACCOUNT_LOOKUP_OUTSIDE}"
     if result.get("ok"):
         return None
     if tool_key.startswith("mcp_") and _MCP_OUTSIDE_ROOTS.search(str(result.get("error") or "")):
@@ -156,6 +217,9 @@ def hint_for(tool_key: str, result: dict) -> str | None:
         if re.search(r"\b(401|403|429|451)\b|blocked|forbidden|rejected|paywall", text, re.I):
             return _WEB_BLOCKED
         return None
+    from server.services import command_sandbox
+    if tool_key == "run_command" and command_sandbox.only_cant_start(result):
+        return None                     # v0.1.69: a program macOS doesn't start, not a location; the note says so
     for pattern, hint in _HINTS:
         if pattern.search(text):
             return hint

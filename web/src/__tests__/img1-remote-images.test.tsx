@@ -145,7 +145,7 @@ describe("A: every user of Markdown", () => {
   });
 
   it("the reader, for a Markdown file", async () => {
-    render(<Reader source={{ kind: "text", name: "AGENTS.md", text: "# Rules\n\n![x](https://h.example/p?d=1)" }} onBack={() => {}} />);
+    render(<Reader source={{ kind: "text", name: "AGENTS.md", text: "# Rules\n\n![x](https://h.example/p?d=1)" }} />);
     const body = await screen.findByTestId("reader-markdown");
     expectChipNoImage(body);
   });
@@ -239,13 +239,13 @@ describe("C: frames drop resource hints and block subresource loads", () => {
   });
 
   it("the reader's HTML frame", async () => {
-    render(<Reader source={{ kind: "text", name: "page.html", text: `<!doctype html>${HINTS}<img src="https://h.example/p">` }} onBack={() => {}} />);
+    render(<Reader source={{ kind: "text", name: "page.html", text: `<!doctype html>${HINTS}<img src="https://h.example/p">` }} />);
     expectCspFirst((await screen.findByTestId("reader-html")).getAttribute("srcdoc"));
   });
 
   it("the reader's Word frame", async () => {
     files.html.mockResolvedValue({ html: `<html><head>${HINTS}</head><body><img src="https://h.example/p"></body></html>` });
-    render(<Reader source={{ kind: "path", path: "/tmp/letter.docx" }} onBack={() => {}} />);
+    render(<Reader source={{ kind: "path", path: "/tmp/letter.docx" }} />);
     expectCspFirst((await screen.findByTestId("reader-doc")).getAttribute("srcdoc"));
   });
 

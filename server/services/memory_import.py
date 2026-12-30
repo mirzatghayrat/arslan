@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from dataclasses import replace
 
 from sqlalchemy import select
 
@@ -25,7 +26,7 @@ from server.db import session as db_session
 from server.db.companion_models import ConversationContext, MemoryEntry, MemoryRevision
 from server.db.models import ArslanMessage
 from server.orchestrator import untrusted
-from server.services import memory_merge, turn_facts
+from server.services import memory_merge, turn_facts, whose_words
 from server.services import personal_context as pc
 from server.services.memory_repository import repository
 
@@ -65,14 +66,20 @@ def split(text: str | None) -> list[tuple[str, bool]]:
     return [(line, True) for line, _ in lines] if len(lines) > 1 else []
 
 
-async def _this_turns_message(conversation_id: str | None, message_id: int | None) -> tuple[str, str | None]:
-    """(its text, where it was typed), by the id the turn stored it under: a steer is a newer row, and a resumed task has
+async def _this_turns_message(conversation_id: str | None, message_id: int | None) -> tuple[str, str | None, str]:
+    """(its text, where it was typed, the user's own part of it), by the id the turn stored it under: a steer is a newer row, and a resumed task has
     no message of its own."""
+    from server.orchestrator.arslan import typed_text
+    from server.orchestrator.memory import not_taken_back
     async with db_session.AsyncSessionLocal() as db:
-        row = (await db.execute(select(ArslanMessage.content, ArslanMessage.source).where(
+        row = (await db.execute(select(ArslanMessage.content, ArslanMessage.source, ArslanMessage.came_in,
+                                        ArslanMessage.pasted_at).where(
             ArslanMessage.id == message_id, ArslanMessage.conversation_id == conversation_id,
-            ArslanMessage.role == "user"))).first()
-    return (row.content, row.source) if row else ("", None)
+            ArslanMessage.role == "user", not_taken_back()))).first()
+    if row is None:
+        return "", None, ""
+    text = typed_text(row.content)
+    return text, row.source, whose_words.part(row.content, row.came_in, row.pasted_at, row.source)[:len(text)]
 
 
 async def _out_of_learning(conversation_id: str, message_id: int) -> None:
@@ -167,12 +174,12 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
                 "note": "Nobody to ask here (a background job or a scheduled run), so nothing was read or stored. "
                         "Offer to import them when the user is in the conversation."}
     actor = ctx.actor("user")
-    text, typed_on = await _this_turns_message(conversation_id, ctx.source_message_id)
+    text, typed_on, his = await _this_turns_message(conversation_id, ctx.source_message_id)
     from server.services.side_chats import BACK_SOURCE
     if typed_on == BACK_SOURCE:     # SIDE-2: a side chat's reply brought back carrying outside content is no paste
         return {"ok": False, "nothing_to_import": True, "from_side_chat": True,
-                "note": "This message brings back a side chat's reply, and that side chat read outside content, so "
-                        "nothing in it can be imported. The user can paste the lines in a message of their own."}
+                "note": "This message brings back a side chat's reply, whose words or sites come from what that chat was shown, "
+                        "so nothing in it can be imported. The user can paste the lines in a message of their own."}
     entries, left_out, too_many = await _sort(text, actor)
     if not entries:
         return {"ok": False, "nothing_to_import": True, "left_out": len(left_out) + too_many,
@@ -186,13 +193,10 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
     await _mark_the_same(entries, ctx)
     card = {"kind": KIND, "name": "memories", "why": why, "entries": entries, "left_out": left_out,
             "too_many": too_many, "lines": len(text.splitlines()), "keys": [], "folders": []}
-    approvals.LAST_OUTCOME.set(None)          # only this card's own outcome may read as expired
-    decision = await ask(card)
-    await permissions.record_card_outcome(request, context, approved=bool(decision.get("approved")),
-                                          expired=approvals.LAST_OUTCOME.get() == "expired")
+    decision = await permissions.ask_card(ask, card, request, context)
     if not decision.get("approved"):
         outcome = approvals.LAST_OUTCOME.get() or "declined"
-        return {"ok": False, "declined": True,
+        return {"ok": False, "declined": True, "executed": False, **approvals.unanswered(),
                 "note": f"The user did not import them ({outcome}), and nothing was stored. Do not propose it again now."}
     kept = set(decision.get("kept") or [])
     saved = not_saved = 0
@@ -201,12 +205,12 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
             continue
         # On the card, read and kept: that's the user's yes for a sensitive line too. A cloud model is shown what
         # "Remember me" allows, as for a noticed fact (decide_write), and never a sensitive line.
-        cloud = ctx.cloud_memory_effective and not sensitive_words(entry["text"])
+        cloud = ctx.cloud_memory_default and not sensitive_words(entry["text"])
         write = MemoryWrite(content=entry["text"], kind="preference", scope=MemoryScope(kind="global"),
                             use_policy="cloud_allowed" if cloud else "local_only", sensitive_acknowledged=True)
         try:
             async with repository() as repo:
-                await repo.create(write, actor)
+                await repo.create(write, replace(actor, words_from=None if entry["text"] in his else "kept"))    # a yes to a paste, not their words
             saved += 1
         except Exception as exc:  # noqa: BLE001 — the lines before it are in: the counts stay true, and the rest go on
             logger.warning("memory import: a kept line wasn't stored: %s", type(exc).__name__)   # an error can hold the line

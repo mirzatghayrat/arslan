@@ -11,7 +11,6 @@ import {
 import { useTranslation } from 'react-i18next';
 import JobCard, { JobResultLabel } from './JobCard';
 import { GoalChip, GoalDraftingChip } from './GoalCard';
-import { BackgroundProcesses } from './BackgroundProcesses';
 import RememberedLine from './RememberedLine';
 import BackgroundEndLine from './BackgroundEndLine';
 import CapabilityResultLine from './capabilities/CapabilityResultLine';
@@ -31,6 +30,7 @@ import PermissionModePill from './modes/PermissionModePill';
 import ModeStrip from './modes/ModeStrip';
 import { usePermissionMode } from './modes/usePermissionMode';
 import { lastSend, rememberSend } from '../lib/lastSend';
+import { noteInput, notePutBack, noteSpoken, putBefore, takeCameIn } from '../lib/cameIn';
 import { useProfileStore } from '../stores/profileStore';
 import SFSymbol from './SFSymbol';
 import { SpawnAvatar } from './SpawnAvatar';
@@ -39,6 +39,7 @@ import CopyButton from './CopyButton';
 import LiveActivity, { turnWaitingSince } from './LiveActivity';
 import ReplyArtifacts from './reply/ReplyArtifacts';
 import ReplyFooter from './reply/ReplyFooter';
+import TurnFailed from './reply/TurnFailed';
 import { COMPOSER_INSERT_EVENT } from './workbench/Reader';
 import SelectionBar from './SelectionBar';
 import { MAIN_QUOTE_EVENT, addQuote, noteBroughtBack, takeBroughtBack, type MainQuote, type SendOpts } from '../lib/quote';
@@ -53,16 +54,22 @@ import NoModelHint from './NoModelHint';
 import { readFirstTasks, clearFirstTasks, FIRST_TASKS_EVENT, type FirstTasks } from '../lib/firstRun';
 import RunReplay from './RunReplay';
 import PushToTalk from './PushToTalk';
-import ConversationToggle from './ConversationToggle';
-import { useConversationMode } from '../hooks/useConversationMode';
-import { preferredVoiceLocale } from '../lib/speech';
+import CallEnded from '../call/CallEnded';
+import { CallStrip, CallWindow } from '../call/CallWindow';
+import { useCall } from '../call/store';
+import { useFollowEnd } from '../hooks/useFollowEnd';
+import { callLocale, preferredVoiceLocale } from '../lib/speech';
 import PastedPictures, { pastedPictures } from './PastedPictures';
-import { useComposerAttach, AttachChips, AttachControl, SentAttachments, attachmentImages, attachmentDelivery, attachmentImageBudgetExceeded } from './ComposerAttach';
+import { useComposerAttach, AttachChips, AttachControl, SentAttachments, attachedEarlier, attachmentImages, attachmentDelivery, attachmentImageBudgetExceeded } from './ComposerAttach';
 import { ComposerInput } from './ComposerInput';
 import { composerDrafts, getAttachmentDraft, discardComposerDraft } from '../lib/composerDrafts';
 import { rowsBeforeMessages, withRowsBefore } from './cards/placement';
 import { useCardRecords } from '../stores/cardRecords';
 import ClarifyOptionsCard from './ClarifyOptionsCard';
+import { CardLookScope, type CardLook } from './kit/cardLook';
+
+/** A card that is a message of the conversation, in the conversation's card shape; its keys are as they were. */
+const CHAT_CARD: CardLook = { look: 'step', keys: true };
 
 /** A message that renders as an Arslan reply with its footer row; the other Arslan entries return a card or a line. */
 const hasReplyFooter = (m: Message) => m.sender === 'arslan' && !!m.process && m.id !== '__streaming__'
@@ -128,9 +135,9 @@ interface OrchestratorChatProps {
   chatHistory: Message[];
   setChatHistory: React.Dispatch<React.SetStateAction<Message[]>>;
   /** When provided, user prompts are sent via this callback (live WS) instead of the mock simulation.
-   *  `display` echoes ALL attachments into the sent bubble (session-only); `context`/`names`
-   *  carry only the text-bearing ones to the backend. */
-  onSendMessage?: (text: string, attached?: { context: string; names: string[]; display?: MessageAttachment[]; images?: ImagePayload[] }, opts?: SendOpts) => void;
+   *  `display` echoes ALL attachments into the sent bubble (session-only); `context`
+   *  carries the text of the text-bearing ones to the backend. */
+  onSendMessage?: (text: string, attached?: { context: string; display?: MessageAttachment[]; images?: ImagePayload[] }, opts?: SendOpts) => void;
   /** Not read since C1c-2: its last use was the routing brief's @-mention chips. Dropping it touches every
    *  caller (App and the tests), so that is left to a follow-up. */
   spawns: Spawn[];
@@ -178,7 +185,8 @@ export default function OrchestratorChat({
   // retry on another model resends the newest message, never an older one.
   const sendMessage: OrchestratorChatProps['onSendMessage'] = onSendMessage
     ? (text, attached, opts) => {
-        rememberSend(conversationId ?? 'main', text, attached);
+        rememberSend(conversationId ?? 'main', text, attached, opts?.cameIn);
+        useCall.getState().forget();                              // he goes on by typing: the line about the call has done its work
         // SIDE-2 follow-up: a send holding a quote brought back from a side chat names it (PR 952's from_side_chat).
         const fromSideChat = takeBroughtBack(conversationId ?? 'main', text);
         if (fromSideChat) opts = { ...opts, fromSideChat };
@@ -193,59 +201,22 @@ export default function OrchestratorChat({
   // voice Chinese sentences.
   const voiceLocale = preferredVoiceLocale(settings?.voice_input_locale, settings?.language);
   const [voiceError, setVoiceError] = useState<string | null>(null);
-  // Which microphone control the composer shows. The setting is the user's
-  // choice; the toggle below is per session — an app must not start
-  // listening because a setting was flipped last week.
-  const voiceMode = settings?.voice_mode === 'off' || settings?.voice_mode === 'conversation' ? settings.voice_mode : 'push_to_talk';
-  const [conversationOn, setConversationOn] = useState(false);
-  const conversation = useConversationMode({
-    enabled: voiceMode === 'conversation' && conversationOn,
-    locale: voiceLocale,
-    silenceMs: clampEndpointSilenceMs(settings?.voice_endpoint_silence_ms),
-    onFinal: (text) => { setVoiceError(null); sendMessage?.(text, undefined); },
-    onError: (msg) => { setVoiceError(msg); setConversationOn(false); },
-    // The helper is gone (it exited, or the shell lost it). The toggle is ours,
-    // so put it back — a lit button over a dead session takes two presses to
-    // restart, and the first one looks like it did nothing.
-    onEnded: () => setConversationOn(false),
-  });
-  // 0.1.48: replies are spoken while a voice conversation is running, and only
-  // then — the separate "read replies aloud" switch is gone. Talking to it is
-  // the request to be talked back to; typing is not.
-  const setVoice = useArslanStore((s) => s.setVoice);
-  React.useEffect(() => {
-    setVoice({ enabled: voiceMode === 'conversation' && conversationOn, lang: voiceLocale });
-  }, [voiceMode, conversationOn, voiceLocale, setVoice]);
-  // 0.1.42: with voice conversation on, a background job that finishes (or
-  // stops to ask for a confirmation) gets ONE spoken line. The confirmation
-  // itself is still a click in the window — speech never approves anything.
-  const jobNotice = useArslanStore((s) => s.jobNotice);
-  const speakLine = useArslanStore((s) => s.speakLine);
-  const spokenSeq = React.useRef(jobNotice?.seq ?? 0);
-  React.useEffect(() => {
-    if (!jobNotice || jobNotice.seq <= spokenSeq.current) return;
-    spokenSeq.current = jobNotice.seq;
-    if (!(voiceMode === 'conversation' && conversationOn)) return;
-    const goal = jobNotice.goal.length > 60 ? `${jobNotice.goal.slice(0, 60)}…` : jobNotice.goal;
-    speakLine(jobNotice.kind === 'needs_approval'
-      ? t('jobs.spokenApproval')
-      : t('jobs.spokenFinished', { goal, outcome: t(`jobs.outcome.${jobNotice.outcome ?? 'partial'}`) }), voiceLocale);
-  }, [jobNotice, voiceMode, conversationOn, speakLine, t, voiceLocale]);
-  const micControl = voiceMode === 'push_to_talk' ? (
+  // A call belongs to a conversation that is kept: a temporary one is not spoken (spec, section 4).
+  const strip = useCall((s) => s.place === 'chat' && s.call?.conversationId === (conversationId ?? 'main'));
+  // A call has one language, for what he says and what Arslan answers: a setting of its own, apart from dictation's.
+  const locale = callLocale(settings?.call_language, settings?.language);
+  const startCall = () => void useCall.getState().start({ conversationId: conversationId ?? 'main', locale,
+    silenceMs: clampEndpointSilenceMs(settings?.voice_endpoint_silence_ms) });
+  const micControl = settings?.voice_mode === 'off' ? null : (
     <PushToTalk
       locale={voiceLocale}
-      onPartial={(text) => { setVoiceError(null); setInputValue(text); }}
-      onFinal={(text) => setInputValue(text)}
+      onPartial={(text) => { setVoiceError(null); noteSpoken(draftKey, text); setInputValue(text); }}
+      onFinal={(text) => { noteSpoken(draftKey, text); setInputValue(text); }}
       onError={(msg) => setVoiceError(msg)}
+      {...(activeThread?.temporary ? { noCall: t('call.notTemporary') } : { onCall: startCall })}
     />
-  ) : voiceMode === 'conversation' ? (
-    <ConversationToggle
-      active={conversationOn}
-      phase={conversation.phase}
-      partial={conversation.partial}
-      onToggle={() => setConversationOn((v) => !v)}
-    />
-  ) : null;
+  );
+  const callEnded = <CallEnded conversationId={conversationId ?? 'main'} locale={locale} onAgain={startCall} />;
   // Real capability display names (key → name) for equipped-capability chips.
   // Client-side user display name for the greeting + own-message sender label.
   const displayName = useProfileStore((s) => s.displayName);
@@ -294,6 +265,7 @@ export default function OrchestratorChat({
   const llmError = useArslanStore((s) => s.error);
   const llmErrorTranslations = useArslanStore((s) => s.errorTranslations);
   const clearLlmError = useArslanStore((s) => s.clearError);
+  const errorMessage = useArslanStore((s) => s.errorMessage);
   const llmErrorCall = useArslanStore((s) => s.errorCall);
   // SMART-3: when the chat's own model failed, another configured model to offer (a different provider first, since
   // a balance or key problem is the provider's).
@@ -309,7 +281,7 @@ export default function OrchestratorChat({
     if (!switchTo || switching.current) return;    // a second click while the first is saving does nothing (PR 696's review)
     switching.current = true;
     const id = conversationId ?? 'main';
-    const epoch = useArslanStore.getState().epoch;
+    const { epoch, errorMessage, sent: all } = useArslanStore.getState();
     const done = beginModelSave(id);
     try {
       // A save that never answers gives up like the chip's; if it lands later, the chips ask the server again.
@@ -327,14 +299,19 @@ export default function OrchestratorChat({
     clearLlmError();
     // The last send as it was, attachments included (an image the first model refused must reach this one). With
     // none remembered (after a reload) the text goes back in the composer rather than going out without them.
-    // Only when it is the newest user message: an unrecorded newer send must not lose out to an older one.
+    // Only when it is the newest user message and the one that failed: an unrecorded newer send must not lose out to an
+    // older one, and one that waited while this turn failed, or came after it, is not sent twice.
     const last = [...chatHistory].reverse().find((m) => m.sender === 'user');
+    const failed = errorMessage ?? last;
     const sent = lastSend(id);
-    if (sent && sendMessage && (!last || sent.text === last.text)) {
-      sendMessage(sent.text, sent.attached);
+    if (sent && sendMessage && (!last || ((!errorMessage || errorMessage === all.at(-1)) && sent.text === last.text))) {
+      sendMessage(sent.text, sent.attached, sent.cameIn && { cameIn: sent.cameIn });
       return;
     }
-    if (last) setInputValue(last.text);
+    if (!failed) return;
+    const draft = inputRef.current;
+    notePutBack(draftKey, failed.text, draft);
+    setInputValue(putBefore(failed.text, draft));
   };
   // Draft survives unmount. The composer used to hold its text in plain
   // component state, so switching to Settings (say, to fix an API key) and
@@ -390,47 +367,12 @@ export default function OrchestratorChat({
 
   const [replayRunId, setReplayRunId] = useState<number | null>(null);
 
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const stickToBottomRef = useRef(true);
-
-  // When user scrolls up, release the stick. When they scroll back near the bottom, re-engage.
-  const handleScrollContainerScroll = () => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-  };
-
-  // Scroll container to bottom instantly (reliable during streaming).
-  const scrollToBottom = () => {
-    const el = scrollContainerRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  };
-
-  // Observe the size of the scroll container's content so streaming tokens trigger scroll.
+  // The view stays at the end while the user is there (`useFollowEnd`). A message they have just sent takes them there.
+  const { list: scrollContainerRef, follow, onScroll: handleScrollContainerScroll } = useFollowEnd();
   useEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => {
-      if (stickToBottomRef.current) scrollToBottom();
-    });
-    // Observe the first child (the inner content wrapper) if present, else the container itself.
-    const target = el.firstElementChild ?? el;
-    ro.observe(target);
-    return () => ro.disconnect();
-  }, []);
-
-  // When chatHistory gains a new user message (just sent), force stick to bottom.
-  useEffect(() => {
-    const last = chatHistory[chatHistory.length - 1];
-    if (last?.sender === 'user') {
-      stickToBottomRef.current = true;
-      scrollToBottom();
-    } else if (stickToBottomRef.current) {
-      scrollToBottom();
-    }
+    follow(chatHistory[chatHistory.length - 1]?.sender === 'user');
     // llmError: its notice sits in this scroller and changes no message, and SMART-3's way out of a failed model is in it.
-  }, [chatHistory, llmError]);
-
+  }, [chatHistory, llmError, follow]);
 
   // 0.1.60: first things to try, from what the first run turned on — until the first message.
   const [firstTasks, setFirstTasks] = useState<FirstTasks | null>(readFirstTasks);
@@ -455,11 +397,11 @@ export default function OrchestratorChat({
     }
 
     const text = inputValue.trim();
+    const cameIn = takeCameIn(draftKey, inputValue);
     setInputValue('');
 
     const { display, sources } = attachmentDelivery(attachments, t);
     const context = sources.map((a) => a.text).join("\n\n---\n\n");
-    const names = sources.map((a) => a.name);
     // Every attachment (incl. OCR-none images) echoes into the sent bubble as a
     // thumbnail/chip. previewUrl is a session-only object-URL — kept alive by clearing
     // with { revokeUrls: false } below so the rendered message can still show it.
@@ -476,11 +418,11 @@ export default function OrchestratorChat({
       // principle build_user_blocks applies on the server.
       const attached = context || display.length || images.length
         ? {
-            context, names, display,
+            context, display,
             ...(images.length ? { images: images as NonNullable<typeof images[number]>[] } : {}),
           }
         : undefined;
-      sendMessage!(text, attached);
+      sendMessage!(text, attached, cameIn && { cameIn });
       clearAttachments();
       return;
     }
@@ -572,9 +514,11 @@ export default function OrchestratorChat({
               <div className="w-full max-w-xl text-left"><ModeStrip pm={permissionMode} /></div>
             )}
 
+            {callEnded}
+            {strip && <div className="w-full max-w-xl text-left"><CallStrip /></div>}
             {/* Luxurious prompt input box resembling Claude's container design */}
-            <div
-              className={`relative w-full max-w-xl bg-surface border rounded-2xl p-4 flex flex-col space-y-3 focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-ring/30 shadow-2xl transition-all ${attach.dragActive ? 'border-primary border-dashed' : 'border-border-strong'}`}
+            {!strip && <div
+              className={`relative w-full max-w-xl bg-surface border rounded-2xl p-4 flex flex-col space-y-3 shadow-2xl transition-all ${attach.dragActive ? 'border-foreground/45 border-dashed' : 'border-border-strong focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-ring/30'}`}
               {...attach.dndHandlers}
             >
               <AttachChips attachments={attachments} onRemove={attach.removeAt} />
@@ -583,7 +527,7 @@ export default function OrchestratorChat({
                 id="landing-message-input"
                 minRows={3}
                 value={inputValue}
-                onChange={(e) => { setInputValue(e.target.value); attach.onInputChange(e.target.value); }}
+                onChange={(e) => { noteInput(draftKey, inputValue, e); setInputValue(e.target.value); attach.onInputChange(e.target.value); }}
                 onPaste={attach.onPaste}
                 onSend={(e) => { if (inputValue.trim()) handleSendMessage(e); }}
                 placeholder={t('orchestrator.placeholder_empty')}
@@ -629,11 +573,9 @@ export default function OrchestratorChat({
 
               {attach.error && <Notice tone="error" testId="attach-error" className="mt-1">{attach.error}</Notice>}
               {attach.dragActive && (
-                <div className="absolute inset-0 z-10 rounded-2xl flex items-center justify-center pointer-events-none bg-primary/[0.08] text-primary-text text-xs font-semibold">
-                  {t('attach.drop_hint')}
-                </div>
+                <div className="composer-drop-hint z-10">{t('attach.drop_hint')}</div>
               )}
-            </div>
+            </div>}
 
             {/* Quick action pill suggestions inspired by Claude suggestions */}
             <div className="w-full max-w-xl text-center space-y-2">
@@ -668,13 +610,15 @@ export default function OrchestratorChat({
             const isSpawn = msg.sender === 'spawn';
             // A user bubble's pasted pictures and the text left around them, worked out once per bubble.
             const own = isUser ? pastedPictures(msg.text, msg.pasted) : null;
+            const files = isUser ? msg.attachments ?? attachedEarlier(msg.attached, msg.pasted) : undefined;   // as sent, else as stored
 
             // 0.1.42: a background job's live card sits where the job was started.
             if (msg.jobId) return <JobCard key={msg.id} jobId={msg.jobId} goalMode={settings?.goal_mode === 'true'}
               onSend={sendMessage ? (line) => sendMessage(line) : undefined} />;
             if (msg.backgroundEnd) return <BackgroundEndLine key={msg.id} end={msg.backgroundEnd} />;
             if (msg.capabilityResult) return <CapabilityResultLine key={msg.id} result={msg.capabilityResult} />;
-            if (msg.planProposal) return <PlanProposalCard key={msg.id} projectId={msg.planProposal.projectId} proposal={msg.planProposal} />;
+            if (msg.planProposal) return <CardLookScope key={msg.id} value={CHAT_CARD}><PlanProposalCard projectId={msg.planProposal.projectId}
+              proposal={msg.planProposal} /></CardLookScope>;
             if (msg.sandboxCard) return <SandboxCard key={msg.id} card={msg.sandboxCard} />;
             if (msg.learned) return learnedInFooter.has(msg.id) ? null : <div key={msg.id}><LearnedLine id={msg.learned.id}
               text={msg.text} status={msg.learned.status} notInEffect={msg.learned.notInEffect} /></div>;
@@ -687,18 +631,17 @@ export default function OrchestratorChat({
             if (msg.clarifyOptions) {
               const co = msg.clarifyOptions;
               return (
-                <div key={msg.id} className="flex gap-3 items-start py-2">
-                  <BrandMark alt="Arslan" className="w-7 h-7 object-contain select-none shrink-0 mt-0.5" draggable={false} />
+                <div key={msg.id} className="py-2">
                   <ClarifyOptionsCard
                     question={co.question}
                     options={co.options}
                     answered={co.answered}
-                    onPick={(label) => {
+                    onPick={(text, cameIn) => {
                       useArslanStore.getState().markClarifyAnswered(Number(msg.id));
                       // fromClarify: answering Arslan's own question is not
                       // "moving on", so it must not implicitly decline the
                       // spawn invite sitting beside it.
-                      sendMessage?.(label, undefined, { fromClarify: true });
+                      sendMessage?.(text, undefined, { fromClarify: true, ...(cameIn && { cameIn }) });
                     }}
                   />
                 </div>
@@ -756,7 +699,7 @@ export default function OrchestratorChat({
                       {/* Message Content */}
                       {isUser
                         ? <>
-                            <SentAttachments attachments={msg.attachments} />
+                            <SentAttachments attachments={files} />
                             <PastedPictures pictures={own?.pictures ?? []} />
                             <p className="whitespace-pre-line font-sans leading-relaxed [overflow-wrap:anywhere]">{own?.text ?? msg.text}</p>
                           </>
@@ -765,12 +708,12 @@ export default function OrchestratorChat({
                       {msg.cancelled && <RunCancelledMarker />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                       {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
-{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}
 
                       {/* Routed Indicator - specifically asked in prompt */}
                       {msg.routedTo && (
                         <div className="mt-3.5 pt-3 border-t border-border/50 flex items-center gap-2.5 text-[11px] font-mono bg-surface/50 p-2 rounded-lg border border-border-strong">
-                          <div className="w-2 h-2 rounded-full bg-primary animate-ping" />
+                          <div className="w-2 h-2 rounded-full bg-subtle-foreground" />
                           <div className="flex items-center gap-1 text-muted-foreground">
                             <span>{t('ui.routedTo')}</span>
                             <span className="text-primary-text font-semibold flex items-center gap-0.5">
@@ -820,7 +763,7 @@ export default function OrchestratorChat({
                 return (
                   <div key={msg.id} className="flex justify-end">
                     <div className="min-w-0 max-w-[68%] border border-border bg-fill p-3 font-mono text-[12px] text-foreground text-left" style={{ borderRadius: '12px 12px 4px 12px' }}>
-                      <SentAttachments attachments={msg.attachments} />
+                      <SentAttachments attachments={files} />
                       <PastedPictures pictures={own?.pictures ?? []} />
                       <p className="whitespace-pre-line leading-relaxed [overflow-wrap:anywhere]">{own?.text ?? msg.text}</p>
                       {msg.fromPhone && <div className="mt-1.5 flex justify-end"><RemoteChip label={t('chat.fromPhone')} /></div>}
@@ -855,7 +798,7 @@ export default function OrchestratorChat({
                   {msg.cancelled && <RunCancelledMarker />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
-{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}
 
                   {/* Routed branch block */}
                   {msg.routedTo && (
@@ -891,11 +834,11 @@ export default function OrchestratorChat({
                   <div key={msg.id} className="flex justify-end text-[12px]">
                     <div className="min-w-0 max-w-[68%]">
                       <div
-                        className="min-w-0 px-4 py-2.5 text-foreground text-[12.5px] leading-relaxed font-sans"
+                        className="min-w-0 px-4 py-2 text-foreground text-[15px] leading-[1.6] font-sans"
                         // 0.1.55: theme tokens (the white hairline vanished in the light theme).
                         style={{ background: 'var(--fill)', border: '1px solid var(--border)', borderRadius: '12px 12px 4px 12px' }}
                       >
-                        <SentAttachments attachments={msg.attachments} />
+                        <SentAttachments attachments={files} />
                         <PastedPictures pictures={own?.pictures ?? []} />
                         <span className="block whitespace-pre-line [overflow-wrap:anywhere]">{own?.text ?? msg.text}</span>
                       </div>
@@ -908,11 +851,10 @@ export default function OrchestratorChat({
 
               return (
                 <div key={msg.id} data-reply data-reply-id={isArslan ? msg.id : undefined} className="group/reply text-[12px] space-y-2">
-                  {/* Sender Metadata Row */}
-                  <div className="flex items-center gap-2 select-none text-[11px]">
-                    {isArslan
-                      ? <BrandMark alt="Arslan" className="w-5 h-5 object-contain select-none" draggable={false} />
-                      : isUser
+                  {/* Who is speaking. Arslan's replies are the text on the left: the name is for a screen reader only, and is not
+                      copied with the text. */}
+                  {isArslan ? <span className="sr-only select-none">{msg.senderName}</span> : <div className="flex items-center gap-2 select-none text-[11px]">
+                    {isUser
                       ? <span className="text-subtle-foreground flex items-center justify-center"><SFSymbol nameOrEmoji={msg.senderAvatar} className="w-3.5 h-3.5" /></span>
                       : <SpawnAvatar seed={msg.senderName} size={18} />}
                     <span className="font-bold text-foreground">{msg.senderName}</span>
@@ -923,15 +865,15 @@ export default function OrchestratorChat({
                         {t('ui.expert')}
                       </span>
                     )}
-                  </div>
+                  </div>}
 
                   {/* Body Content */}
                   <EarlierDrafts drafts={msg.drafts} />
-                  <MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans leading-relaxed text-[12.5px] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
+                  <MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans text-[15px] leading-[1.75] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
                   {msg.cancelled && <RunCancelledMarker />}
                   {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
-{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}
 
                   {/* Linear clean route badge */}
                   {msg.routedTo && (
@@ -964,20 +906,26 @@ export default function OrchestratorChat({
             }
 
             return null;
+          }).map((node, index) => {
+            // Under the message whose turn failed (or a restart cut short). The error of the turn that just ended is in the
+            // notice at the end, with the way out: never both. That turn's message is the last one, or only messages it read
+            // as it ran follow it.
+            const { id, turnFailed } = chatHistory[index];
+            return turnFailed && !(llmError && chatHistory.slice(index + 1).every((m) => m.sender === 'user' && m.runId != null))
+              ? <React.Fragment key={id}>{node}<TurnFailed failure={turnFailed} /></React.Fragment> : node;
           }))
         )}
         {footer}
         {/* LLM error banner: shown when the backend emits an error frame (e.g. LLM timeout, auth failure) */}
         {llmError && (() => {
           // 0.1.44: a task-status code (a check to make, a budget used up…) is not a
-          // model failure; it gets its own neutral title instead of "Model error".
+          // failure; it gets its own neutral title instead of "This turn failed" (TurnFailed, after a reopen, reads the same).
           const taskKey = chatTaskErrorKey(llmError);
           // 0.1.55: the kit's Notice — warn for a task status, error for a model failure.
           return (
           <div className="flex gap-3 items-start py-2 select-none" data-testid="chat-error" data-kind={taskKey ? 'task' : 'model'}>
-            <BrandMark alt="Arslan" className="w-7 h-7 object-contain select-none shrink-0 mt-0.5" draggable={false} />
             <Notice className="max-w-2xl flex-1" tone={taskKey ? 'warn' : 'error'} testId="chat-error-notice"
-              title={t(taskKey ? 'ui.needsYourCheck' : 'ui.modelError')}
+              title={t(taskKey ? 'ui.needsYourCheck' : 'ui.turnFailed')}
               action={<button onClick={clearLlmError} aria-label={t('errors.dismiss')}
                 className="shrink-0 self-start rounded p-0.5 text-muted-foreground hover:text-foreground"><X className="h-3 w-3" /></button>}>
               <span className={`break-words ${taskKey ? '' : 'font-mono text-[12px]'}`}>
@@ -988,7 +936,7 @@ export default function OrchestratorChat({
                   <span data-testid="chat-error-call" className="text-muted-foreground">
                     {t(`ui.errorRole_${['chat', 'vision'].includes(llmErrorCall.role) ? llmErrorCall.role : 'helper'}`)}: {llmErrorCall.provider} · {llmErrorCall.model}
                   </span>
-                  {llmErrorCall.role === 'chat' && switchTo && (
+                  {llmErrorCall.role === 'chat' && switchTo && errorMessage !== null && (
                     <button type="button" data-testid="chat-error-switch" onClick={() => void switchAndRetry()} disabled={savingModel}
                       className="rounded-md bg-fill px-2 py-1 font-medium text-foreground hover:bg-fill-strong">
                       {t('ui.errorSwitchRetry', { model: `${switchTo.label} · ${switchTo.model}` })}</button>
@@ -1010,12 +958,12 @@ export default function OrchestratorChat({
             before the first token). thinking stays true until stream_chunk clears
             it, so the dots show through the blank gap. */}
         {(thinking || liveStreaming) && (
-          <div className="flex gap-3 items-start py-2 select-none">
-            <BrandMark alt="Arslan" className="w-7 h-7 object-contain select-none shrink-0" draggable={false} />
+          <div data-live className="flex gap-3 items-start py-2 select-none">
             {/* LiveActivity carries its own motion (✳ pulse + per-step spinner) — the old
                 bouncing-dots trio beside it was redundant noise (user-flagged). */}
             {/* 0.1.58 §1: no box — the steps sit where the reply will be. */}
-            <div className="py-1">
+            {/* All the width there is: a card in it (`kit/AskCard`) takes its own from here, never the other way round. */}
+            <div className="min-w-0 flex-1 py-1">
               {stalled ? (
                 /* HX-4/A1: >90s without any runtime frame — everything goes still.
                    Static muted marker, no spinner/pulse/scramble. */
@@ -1030,12 +978,12 @@ export default function OrchestratorChat({
         )}
         {/* 0.1.59: a message sent while a reply runs waits its turn — said, not lost. */}
         {queued && (
-          <p className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="queued-notice">
+          <p data-live className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="queued-notice">
             {t('working.queued')}</p>
         )}
         {/* 0.1.63 K9b: …or it was added to the reply that is running, which reads it at its next step. */}
         {inserted && !queued && (
-          <p className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="inserted-notice">
+          <p data-live className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="inserted-notice">
             {t('working.inserted')}</p>
         )}
 
@@ -1045,7 +993,9 @@ export default function OrchestratorChat({
       {chatHistory.length > 0 && (
         <footer className={`py-4 border-t border-border bg-background/80 backdrop-blur shrink-0 z-10 select-none ${COLUMN}`}>
           <ModeStrip pm={permissionMode} />
-          <form onSubmit={handleSendMessage}>
+          {callEnded}
+          {strip && <CallStrip />}
+          {!strip && <form onSubmit={handleSendMessage}>
             <div
               className={`composer-box${attach.dragActive ? ' composer-box--drop' : ''}`}
               {...attach.dndHandlers}
@@ -1057,23 +1007,22 @@ export default function OrchestratorChat({
                 id="chat-message-input"
                 autoComplete="off"
                 value={inputValue}
-                onChange={(e) => { setInputValue(e.target.value); attach.onInputChange(e.target.value); }}
+                onChange={(e) => { noteInput(draftKey, inputValue, e); setInputValue(e.target.value); attach.onInputChange(e.target.value); }}
                 onPaste={attach.onPaste}
                 onSend={handleSendMessage}
                 placeholder={t('orchestrator.placeholder_chat')}
                 className="block w-full bg-transparent text-xs text-foreground placeholder-subtle-foreground focus:outline-none resize-none font-sans leading-relaxed px-1 py-1.5"
               />
               <div className="composer-row flex-wrap gap-2">
-                {/* Wrapped upwards: in a narrow window the "N running" chip takes a line of its own when a command starts,
-                    and it must not push the mode button, with its menu open, under a press aimed at another mode. */}
+                {/* Wrapped upwards: where a control takes a line of its own it must not push the mode button, with its menu
+                    open, under a press aimed at another mode. */}
                 <div data-testid="composer-input-tools" className="flex flex-wrap-reverse items-center gap-2 min-w-0 flex-1">
                   <AttachControl busy={attach.busy} onPickFiles={attach.addFiles} />
                   {micControl}
                   {/* 0.1.58 §6: the model picker sits under EVERY composer, not only the empty one. */}
                   <ConversationModelChip bare conversationId={conversationId ?? 'main'} configs={providerConfigs ?? []}
                     llmProviders={llmProviders ?? []} onSetDefault={(id) => onSelectModel?.(id)} onManage={onOpenSettings}
-                    mode={<PermissionModePill bare pm={permissionMode} />} />
-                  <BackgroundProcesses conversationId={conversationId ?? 'main'} />
+                    mode={<PermissionModePill bare quiet pm={permissionMode} />} />
                 </div>
                 {/* Right-side action group: composer-row is space-between, so stop
                     must share a wrapper with send to sit NEXT to it (not centered). */}
@@ -1107,13 +1056,14 @@ export default function OrchestratorChat({
               {attach.dragActive && <div className="composer-drop-hint">{t('attach.drop_hint')}</div>}
             </div>
             {attach.error && <div className="attach-error mt-1.5" role="alert">{attach.error}</div>}
-          </form>
+          </form>}
         </footer>
       )}
     </div>
 
   </div>
 
+  <CallWindow />
   {replayRunId != null && (
     // 0.1.55: the kit Dialog (role=dialog, aria-modal, esc, focus kept inside).
     <Dialog open bare width={960} title={t('replay.title', { defaultValue: 'Run' })} testId="run-replay-dialog"

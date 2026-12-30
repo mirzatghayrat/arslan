@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import type { PastedPicture } from "../api/client.types";
-import { useWorkbench } from "../stores/workbenchStore";
+import { openFile } from "./look/look";
+import FileIcon from "./workbench/FileIcon";
 
 /** How a stored user message starts each picture's line (server: pasted_images.PICTURE_LINE). */
 // Written as escapes: it is a stored-format marker, not text the window shows (no-hardcoded-cjk).
@@ -37,9 +38,8 @@ export function pastedPictures(text: string, pasted?: PastedPicture[]): { text: 
   return { text: kept.join("\n"), pictures };
 }
 
-function Thumbnail({ name, id }: { name: string; id: string }) {
+function Thumbnail({ name, id, onOpen }: { name: string; id: string; onOpen: (from: HTMLElement) => void }) {
   const { t } = useTranslation();
-  const openReader = useWorkbench((s) => s.openReader);
   const [url, setUrl] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
   useEffect(() => {
@@ -54,10 +54,11 @@ function Thumbnail({ name, id }: { name: string; id: string }) {
     return () => { alive = false; if (made) URL.revokeObjectURL(made); };
   }, [id]);
   if (gone) return <span className="sent-attachment__chip" title={name} data-testid="pasted-picture-gone">
+    <FileIcon name={name} size={10} />
     <span className="sent-attachment__details"><span className="sent-attachment__name">{name}</span>
       <span className="sent-attachment__status">{t("workbench.missing")}</span></span></span>;
   return (
-    <button type="button" data-testid="pasted-picture" onClick={() => openReader({ kind: "pasted", id, name })}
+    <button type="button" data-testid="pasted-picture" onClick={(e) => onOpen(e.currentTarget)}
       aria-label={`${t("workbench.preview")}: ${name}`} title={name}
       className="block rounded-[0.625rem] hover:opacity-90">
       {url ? <img src={url} alt={name} onError={() => setGone(true)} className="sent-attachment__img" />
@@ -66,13 +67,14 @@ function Thumbnail({ name, id }: { name: string; id: string }) {
   );
 }
 
-/** The pictures the user pasted into this message, saved by Arslan: small previews that open in the reader. Only
+/** The pictures the user pasted into this message, saved by Arslan: small previews that open large. Only
  *  Arslan's own saved copy is shown, fetched by its id. */
 export default function PastedPictures({ pictures }: { pictures: { name: string; id: string }[] }) {
   if (!pictures.length) return null;
+  const sources = pictures.map((p) => ({ kind: "pasted" as const, id: p.id, name: p.name }));
   return (
     <div className="sent-attachments" data-testid="pasted-pictures">
-      {pictures.map((p, i) => <Thumbnail key={`${p.id}-${i}`} name={p.name} id={p.id} />)}
+      {pictures.map((p, i) => <Thumbnail key={`${p.id}-${i}`} name={p.name} id={p.id} onOpen={(from) => openFile(sources[i], sources, from)} />)}
     </div>
   );
 }

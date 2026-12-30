@@ -1,6 +1,6 @@
 /**
  * WB1-1 (v0.1.64, card docs/plans/0164/WB1-workbench.md): the workbench is a fixed row — Working
- * folder, Progress, Browser — with Task gone; Progress keeps its count while another tab is shown;
+ * folder, Background, Browser — with Task gone; Background keeps its count while another tab is shown;
  * Working folder carries "Show in Finder"; the divider is a thin line that a mouse drag never lights.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -16,13 +16,14 @@ const { files, jobsApi } = vi.hoisted(() => ({
 }));
 vi.mock("../api/files", () => ({ filesApi: files }));
 vi.mock("../api/tasks", () => ({ backgroundJobsApi: jobsApi }));
+vi.mock("../api/backgroundTasks", () => ({ backgroundTasksApi: { list: async () => ({ tasks: [], other_conversations: [] }) }, isRunning: () => false }));
 vi.mock("../components/BrowserReader", () => ({ default: () => <div data-testid="browser-reader" /> }));
 
 import { useArslanStore, initialArslanState } from "../stores/arslanStore";
 import { useWorkbench } from "../stores/workbenchStore";
 import Workbench from "../components/workbench/Workbench";
 
-const job = (id: string, phase = "running") => ({ job_id: id, goal: `Goal ${id}`, phase, step: null });
+const job = (id: string, phase = "running") => ({ job_id: id, goal: `Goal ${id}`, phase, step: null, criteria: [] });
 const mount = () => render(<Workbench conversationId="c1" taskId={null} temporary={false} />);
 
 beforeEach(() => {
@@ -38,15 +39,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("the row", () => {
-  it("is Overview, Working folder, Progress, Browser, in that order, as labelled icons, and Task is gone", () => {
+  it("begins with this conversation's page and Background, as labelled icons, and nothing else is open by itself (v0.1.69)", () => {
     useWorkbench.getState().show();
     mount();
     const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
     expect(tabs.map((tab) => tab.getAttribute("data-testid")))
-      .toEqual(["workbench-tab-overview", "workbench-tab-files", "workbench-tab-progress", "workbench-tab-browser"]);
+      .toEqual(["workbench-tab-overview", "workbench-tab-progress"]);
     // WB1-2: icons, each named by its aria-label and tooltip
     expect(tabs.map((tab) => tab.getAttribute("aria-label")))
-      .toEqual(["workbench.overview", "workbench.folder", "workbench.progress", "workbench.browser"]);
+      .toEqual(["workbench.here", "background.title"]);
     expect(tabs.map((tab) => tab.getAttribute("title"))).toEqual(tabs.map((tab) => tab.getAttribute("aria-label")));
     for (const tab of tabs) expect(tab.querySelector("svg")).not.toBeNull();
     expect(screen.queryByTestId("workbench-tab-task")).toBeNull();
@@ -58,35 +59,56 @@ describe("the row", () => {
     expect(fresh.getState().tab).toBe("overview");
   });
 
-  it("keeps every fixed tab whether or not a job runs", async () => {
+  it("a saved or passed \"progress\" is the Background page, and only a press opens the panel", async () => {
+    mount();
+    await act(async () => { useWorkbench.getState().enter("c2"); useWorkbench.getState().enter("c1"); });
+    expect(screen.queryByTestId("workbench")).toBeNull();
+    act(() => useWorkbench.getState().show("progress"));
+    expect(await screen.findByTestId("background-page")).toBeInTheDocument();
+  });
+
+  it("the folder opens from \"+\", with a tab that closes; the browser of still pictures is not there", async () => {
+    useWorkbench.getState().show();
+    mount();
+    fireEvent.click(screen.getByTestId("workbench-add"));
+    expect(screen.queryByTestId("workbench-add-browser")).toBeNull();
+    fireEvent.click(screen.getByTestId("workbench-add-files"));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByTestId("workbench-tab-files")).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByTestId("workbench-close-files"));
+    expect(screen.queryByTestId("workbench-tab-files")).toBeNull();
+    expect(screen.getByTestId("workbench-tab-overview")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps both pages whether or not a job runs", async () => {
     useWorkbench.getState().show();
     mount();
     await waitFor(() => expect(jobsApi.list).toHaveBeenCalledWith("c1"));
+    expect(screen.getByTestId("workbench-tab-overview")).toBeInTheDocument();
     expect(screen.getByTestId("workbench-tab-progress")).toBeInTheDocument();
-    expect(screen.getByTestId("workbench-tab-browser")).toBeInTheDocument();
   });
 });
 
-describe("Progress", () => {
+describe("Background", () => {
   it("shows the running count while Working folder is selected, and lists the jobs with stop", async () => {
     jobsApi.list.mockResolvedValue({ jobs: [job("a"), job("b"), job("c", "finished")] });
     useWorkbench.getState().show("files");
     mount();
-    expect(await screen.findByTestId("workbench-progress-count")).toHaveTextContent("2");
+    expect(await screen.findByTestId("workbench-running-count")).toHaveTextContent("2");
     expect(screen.getByTestId("files-tab")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("workbench-tab-progress"));
-    const tab = screen.getByTestId("progress-tab");
+    const tab = screen.getByTestId("background-page");
     expect(tab).toHaveTextContent("Goal a");
-    expect(tab).not.toHaveTextContent("Goal c");                       // finished jobs are not "running"
-    fireEvent.click(within(tab).getAllByRole("button", { name: /workbench.stop/ })[0]);
+    expect(within(tab).getByTestId("background-working")).not.toHaveTextContent("Goal c");   // finished: not "running"
+    fireEvent.click(within(tab).getAllByRole("button", { name: "jobs.stop" })[0]);
     await waitFor(() => expect(jobsApi.stop).toHaveBeenCalledWith("a"));
   });
 
   it("says nothing is running, with no count, when no job runs", async () => {
     useWorkbench.getState().show("progress");
     mount();
-    expect(await screen.findByTestId("progress-empty")).toHaveTextContent("workbench.nothingRunning");
-    expect(screen.queryByTestId("workbench-progress-count")).toBeNull();
+    expect(await screen.findByTestId("background-page")).toHaveTextContent("background.nothing");
+    expect(screen.queryByTestId("workbench-running-count")).toBeNull();
   });
 
   it("updates its count while another tab is selected", async () => {
@@ -95,10 +117,10 @@ describe("Progress", () => {
       useWorkbench.getState().show("browser");
       mount();
       await waitFor(() => expect(jobsApi.list).toHaveBeenCalled());
-      expect(screen.queryByTestId("workbench-progress-count")).toBeNull();
+      expect(screen.queryByTestId("workbench-running-count")).toBeNull();
       jobsApi.list.mockResolvedValue({ jobs: [job("a")] });
       await act(async () => { vi.advanceTimersByTime(5_100); });
-      expect(await screen.findByTestId("workbench-progress-count")).toHaveTextContent("1");
+      expect(await screen.findByTestId("workbench-running-count")).toHaveTextContent("1");
     } finally { vi.useRealTimers(); }
   });
 });

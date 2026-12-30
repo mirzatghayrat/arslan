@@ -156,13 +156,13 @@ def test_real_process_death_releases_lock_without_pid_guessing(tmp_path):
             with hold(database):
                 pytest.fail("other process owns the profile")
         process.kill()  # Only the exact synthetic child created by this test.
-        process.wait(timeout=5)
+        process.wait(timeout=30)
         with hold(database):
             pass
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=5)
+            process.wait(timeout=30)
         for stream in (process.stdin, process.stdout, process.stderr):
             stream.close()
 

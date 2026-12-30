@@ -18,7 +18,7 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
         for key, text in messages.items():
             assert text.strip()
             fields = {field for _, field, _, _ in Formatter().parse(text) if field}
-            allowed = {"job_interrupted": {"goal"},   # 0.1.42
+            allowed = {"job_interrupted": {"goal"}, "job_not_begun": {"goal"},   # 0.1.42
                        "job_out_of_budget": {"goal", "what", "used", "limit", "steps"},   # 0.1.43
                        "sub_sessions_interrupted": {"count"}, "sub_sessions_stopped_reports": {"count"},   # SUB5a
                        "proactive_goal_followup": {"goal"}, "proactive_goal_scheduled": {"name", "prompt"},   # 0.1.47
@@ -29,6 +29,8 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
                        "budget_closing_changed": {"files"},
                        "budget_closing_changed_only": {"reason", "files", "sources"},
                        "turn_long": {"minutes"},   # K4b
+                       "scheduled_once_failed": {"name"},
+                       "budget_wrap_up": {"reason"},
                        "basic_mode": {"options", "provider"},   # v0.1.66: a 403 on newer request options
                        "model_access_named": {"model", "provider"},
                        "model_missing_named": {"model", "provider"}, "provider_said": {"text"},
@@ -36,11 +38,13 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
                        "records_done_one": {"tools"},
                        "records_more": {"count"}, "records_left_request": {"request"},
                        "links_not_verified": {"links"},   # K8a
+                       "voice_job_done": {"goal"}, "voice_job_ended": {"goal"},   # said in a call
                        "card_credential_write": {"name"},   # #1131
                        "image_refused_named": {"model", "provider"},   # SMART-3
                        "image_refused_slot": {"model", "provider"},
                        "picture_refused_after_steps": {"count"},
                        "goal_blocked": {"round", "met", "unmet", "step"}, "goal_step": {"check"},   # L7-2
+                       "goal_blocked_sandbox": {"round", "met", "unmet", "step"},
                        "goal_review": {"met", "rest"}, "goal_budget": {"met", "unmet"},
                        "goal_set": {"objective", "checks", "budget"}, "goal_flagged": {"checks"},   # L7-3
                        "goal_runs_once": {"checks"}, "goal_unjudged": {"met", "rest"},   # L7-5d

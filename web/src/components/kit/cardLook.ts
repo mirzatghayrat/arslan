@@ -28,6 +28,10 @@ const LookContext = createContext<CardLook>(FLOAT);
 export const CardLookScope = LookContext.Provider;
 export const useCardLook = (): CardLook => useContext(LookContext);
 
+/** In the conversation: the choice `ScopeChoice` drew as chosen, told to the card around it, whose yes says it ("Allow in this chat").
+ *  Null when the card offers no choice. */
+export const ChosenScopeContext = createContext<((scope: string | null) => void) | null>(null);
+
 /** The top and bottom of what can be seen around an element: the window, and what scrolls around it. */
 export function viewOf(el: Element): [number, number] {
   let top = 0, bottom = window.innerHeight;

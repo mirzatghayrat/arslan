@@ -22,14 +22,6 @@ class ConversationContext(Base):
     no_memory = Column(Boolean, nullable=False, default=False)
     no_learning = Column(Boolean, nullable=False, default=False)
     temporary = Column(Boolean, nullable=False, default=False)
-    # v0.1.67: the dialog that set these two is gone. `allow_sensitive` decides nothing now (one switch in Settings does:
-    # settings_service.sensitive_memory_allowed). `cloud_memory_allowed` still opens a project's materials to a cloud
-    # model (knowledge, turn_replay), lets a run be learned from (run_recorder), and in a conversation that had it on
-    # still lets a cloud model see normal entries with "Remember me" off (personal_context.cloud_memory_effective).
-    # DELETE-BY: v0.1.68, both columns and what reads them (the four above, task_context, task_service,
-    # task_repository, task_restore, goal_command, sub_sessions.INHERITANCE, memory_restore, api/companion), once it is decided what opens a project's materials (#1378).
-    cloud_memory_allowed = Column(Boolean, nullable=False, default=False)
-    allow_sensitive = Column(Boolean, nullable=False, default=False)
     # 0071 (Q1, SUB): what the conversation is, stored (`quick`, `chat`; SUB adds `sub`). NULL reads as
     # today, worked out on each read. `parent_id`: SUB's link to the conversation that started it.
     kind = Column(String(20), nullable=True)
@@ -80,7 +72,6 @@ class Project(Base):
     kind = Column(String(30), nullable=False, default="general")
     summary = Column(Text, nullable=False, default="")
     workspace_ref = Column(String(200), nullable=True)
-    collection_ids = Column(JSON, nullable=False, default=list)
     app_binding = Column(JSON, nullable=True)
     status = Column(String(20), nullable=False, default="active")
     version = Column(Integer, nullable=False, default=1)
@@ -94,6 +85,8 @@ class Project(Base):
     paused = Column(Boolean, nullable=True)
     done_at = Column(DateTime, nullable=True)
     plan_version = Column(Integer, nullable=True)        # the plan's own optimistic version
+    # 0115 (#1378): it held whole collections before, and now the materials they had; its page hasn't said so yet.
+    materials_notice = Column(Boolean, nullable=True)
 
 
 class ProjectLevel(Base):
@@ -191,6 +184,9 @@ class MemoryEntry(Base):
     review_at = Column(DateTime, nullable=True)
     expires_at = Column(DateTime, nullable=True)
     superseded_by = Column(String(36), ForeignKey("memory_entries.id"), nullable=True)
+    # 0112: the version this note had when that upgrade step put it back in use. The mark holds while `version` is still
+    # that one, so an edit, a replacement or a pause ends it. Written by that step; cleared by the user's "Keep all" only.
+    brought_back = Column(Integer, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
@@ -209,7 +205,24 @@ class MemoryRevision(Base):
     structured_value = Column(JSON, nullable=True)
     previous_version = Column(Integer, nullable=True)
     change_reason = Column(String(100), nullable=False)
+    # 0113: whose words `content` is. "owner": the user typed it, or it was noticed in what they typed. "arslan":
+    # Arslan wrote it, also when the user said yes to it. "kept" (v0.1.69): from a piece they pasted and asked to
+    # keep. "read" (v0.1.69): Arslan wrote it with others' text in view. NULL: not known; not shown
+    # to the reading as theirs, but weighs as theirs (`memory_repository.level`). No default here: a store from before 0113
+    # is written to before its migrations (memory_restore).
+    origin = Column(String(10), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class MemoryRead(Base):
+    """0113: one row per successful reading of the user's messages for notes (turn_facts): the newest one it covered.
+    The newest row is the conversation's mark (`memory_history.read_to`); an undo removes the undone turns' rows, so
+    the mark is again where it was before them. `passed`: this message was said while learning was off, so it was not
+    read and never is, not even as context."""
+    __tablename__ = "memory_reads"
+    conversation_id = Column(String(100), primary_key=True)
+    read_to = Column(Integer, primary_key=True, autoincrement=False)
+    passed = Column(Boolean, nullable=False, default=False, server_default="0")
 
 
 class MemorySource(Base):
@@ -261,7 +274,10 @@ class MemoryMigrationReport(Base):
 
 
 class MemorySuppression(Base):
-    """Deleted source may remain in history but must not seed memory again."""
+    """Deleted source may remain in history but must not seed memory again. Three kinds are no source of an entry:
+    `sent_before` (memory_history.mark_sent_before), `stored_by_a_delete` (sent_since_every_delete: `source_id` is the
+    newest message there was) and `undone_words` (turn_undo: `source_id` is a keyed digest of an
+    undone message's words, `entry_id` its conversation, `cutoff_at` when it was said)."""
     __tablename__ = "memory_suppressions"
     source_kind = Column(String(30), primary_key=True)
     source_id = Column(String(100), primary_key=True)

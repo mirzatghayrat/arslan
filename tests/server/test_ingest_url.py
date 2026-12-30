@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from server.db import session as db_session
 from server.db.models import Base, KnowledgeChunk, Collection
-from server.db.migrations.versions._0009_knowledge import upgrade_sync
+from server.db.migrations.versions._0117_material_words import upgrade_sync
 from server.services import ingest
 
 
@@ -71,7 +71,7 @@ async def test_ingest_url_passes_compress(memdb, monkeypatch):
             return {"ok": True, "url": args["url"], "text": "body content here"}
     monkeypatch.setitem(executors.EXECUTORS, "web_extract", _Stub())
     seen = {}
-    async def fake_ingest_text(spawn_id, source, text, *, collection_id=None, compress=False):
+    async def fake_ingest_text(spawn_id, source, text, *, collection_id=None, compress=False, project_id=None):
         seen["compress"] = compress
         return 1
     monkeypatch.setattr(ingest, "ingest_text", fake_ingest_text)

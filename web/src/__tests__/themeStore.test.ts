@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { useThemeStore } from "../stores/themeStore";
 
 // Must reset data-palette + className because the store applies them at module load.
@@ -15,11 +15,13 @@ it("defaults to current/dark and applies them to <html>", () => {
   expect(document.documentElement.classList.contains("dark")).toBe(true);
 });
 
-it("setPalette updates state, html attr, and persists", () => {
-  useThemeStore.getState().setPalette("nebula");
-  expect(useThemeStore.getState().palette).toBe("nebula");
-  expect(document.documentElement.dataset.palette).toBe("nebula");
-  expect(JSON.parse(localStorage.getItem("arslan_theme")!).palette).toBe("nebula");
+it("a palette stored by an earlier version reads as the one there is", async () => {
+  localStorage.setItem("arslan_theme", JSON.stringify({ palette: "nebula", mode: "light" }));
+  vi.resetModules();
+  const { useThemeStore: fresh } = await import("../stores/themeStore");
+  expect(fresh.getState().palette).toBe("current");
+  expect(fresh.getState().mode).toBe("light");
+  expect(document.documentElement.dataset.palette).toBe("current");
 });
 
 it("setMode toggles the dark class and persists", () => {

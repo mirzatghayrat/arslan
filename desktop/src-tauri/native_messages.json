@@ -1,5 +1,6 @@
 {
   "en": {
+    "cat_note": "You've been at it for {m} min",
     "backup_not_started": "Backup was not started. Check storage permissions and restart manually if needed. No automatic retry.",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed: Pre-upgrade backup failed; migration did not start. Free disk space and check permissions, then restart manually. Keep your data and encryption key.",
     "backup_title": "Create backup",
@@ -32,6 +33,7 @@
     "tray_working": "Working on {n} task(s)",
     "tray_awaiting": "{n} action(s) waiting for you",
     "tray_keeping_awake": "keeping the Mac awake",
+    "tray_muted": "Muted",
     "tray_open": "Open Arslan",
     "tray_stop_hands": "Stop Arslan's hands",
     "tray_quit": "Quit Arslan",
@@ -45,6 +47,8 @@
     "notify_approval_body": "An action is waiting for you. It waits 30 minutes; running out is not a no.",
     "notify_scheduled_done_title": "Scheduled task finished",
     "notify_scheduled_done_body": "“{name}” is done.",
+    "notify_scheduled_once_title": "Scheduled for {due}",
+    "notify_scheduled_once_late_title": "Was due {due}",
     "notify_scheduled_failed_title": "Scheduled task failed",
     "notify_scheduled_failed_body": "“{name}” did not finish. Open Arslan for details.",
     "notify_scheduled_paused_title": "Scheduled task paused",
@@ -53,6 +57,7 @@
     "notify_scheduled_paused_deleted_body": "“{name}” paused: the conversation it writes into was deleted. Delete this task, or make it again."
   },
   "zh": {
+    "cat_note": "连着 {m} 分钟了",
     "backup_not_started": "备份未开始。请检查存储权限，必要时手动重启。不会自动重试。",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed：升级前备份失败，未开始迁移。请释放磁盘空间并检查权限，然后手动重启。保留数据和加密密钥。",
     "backup_title": "创建备份",
@@ -85,6 +90,7 @@
     "tray_working": "正在处理 {n} 项任务",
     "tray_awaiting": "有 {n} 个动作待你确认",
     "tray_keeping_awake": "正在阻止 Mac 睡眠",
+    "tray_muted": "静音中",
     "tray_open": "打开 Arslan",
     "tray_stop_hands": "停止 Arslan 的手脚",
     "tray_quit": "退出 Arslan",
@@ -98,6 +104,8 @@
     "notify_approval_body": "有一个动作在等你确认。最多等 30 分钟；时间到了也不算拒绝。",
     "notify_scheduled_done_title": "定时任务已完成",
     "notify_scheduled_done_body": "「{name}」已完成。",
+    "notify_scheduled_once_title": "定于 {due}",
+    "notify_scheduled_once_late_title": "原定 {due}",
     "notify_scheduled_failed_title": "定时任务失败",
     "notify_scheduled_failed_body": "「{name}」没有完成，打开 Arslan 查看详情。",
     "notify_scheduled_paused_title": "定时任务已暂停",
@@ -106,6 +114,7 @@
     "notify_scheduled_paused_deleted_body": "「{name}」已暂停：它写入的对话已被删除。请删除这个任务，或重新创建。"
   },
   "ja": {
+    "cat_note": "もう {m} 分続けています",
     "backup_not_started": "バックアップは開始されませんでした。保存先の権限を確認し、必要なら手動で再起動してください。自動再試行はしません。",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed: 更新前のバックアップに失敗し、移行は開始していません。空き容量と権限を確認し、手動で再起動してください。データとキーを保持してください。",
     "backup_title": "バックアップを作成",
@@ -138,6 +147,7 @@
     "tray_working": "{n} 件のタスクを処理中",
     "tray_awaiting": "確認待ちの操作が {n} 件",
     "tray_keeping_awake": "Mac のスリープを防止中",
+    "tray_muted": "ミュート中",
     "tray_open": "Arslan を開く",
     "tray_stop_hands": "Arslan の操作を止める",
     "tray_quit": "Arslan を終了",
@@ -151,6 +161,8 @@
     "notify_approval_body": "操作があなたの確認を待っています。最長 30 分待機し、時間切れは拒否にはなりません。",
     "notify_scheduled_done_title": "スケジュールタスク完了",
     "notify_scheduled_done_body": "「{name}」が完了しました。",
+    "notify_scheduled_once_title": "{due} の予定",
+    "notify_scheduled_once_late_title": "{due} の予定でした",
     "notify_scheduled_failed_title": "スケジュールタスク失敗",
     "notify_scheduled_failed_body": "「{name}」は完了しませんでした。詳細は Arslan で確認してください。",
     "notify_scheduled_paused_title": "スケジュールタスクを一時停止",
@@ -159,6 +171,7 @@
     "notify_scheduled_paused_deleted_body": "「{name}」は一時停止中：書き込み先の会話が削除されました。このタスクを削除するか、作り直してください。"
   },
   "es": {
+    "cat_note": "Llevas {m} min seguidos",
     "backup_not_started": "La copia no comenzó. Revisa permisos y reinicia manualmente si hace falta. Sin reintento automático.",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed: Falló la copia previa; la migración no comenzó. Libera espacio y revisa permisos, luego reinicia manualmente. Conserva datos y clave.",
     "backup_title": "Crear copia de seguridad",
@@ -191,6 +204,7 @@
     "tray_working": "Trabajando en {n} tarea(s)",
     "tray_awaiting": "{n} acción(es) esperan tu confirmación",
     "tray_keeping_awake": "evitando que el Mac duerma",
+    "tray_muted": "Silenciado",
     "tray_open": "Abrir Arslan",
     "tray_stop_hands": "Detener las manos de Arslan",
     "tray_quit": "Salir de Arslan",
@@ -204,6 +218,8 @@
     "notify_approval_body": "Una acción espera tu respuesta. Espera hasta 30 minutos; si se agota el plazo, no cuenta como un no.",
     "notify_scheduled_done_title": "Tarea programada terminada",
     "notify_scheduled_done_body": "«{name}» terminó.",
+    "notify_scheduled_once_title": "Programada: {due}",
+    "notify_scheduled_once_late_title": "Estaba prevista: {due}",
     "notify_scheduled_failed_title": "Falló una tarea programada",
     "notify_scheduled_failed_body": "«{name}» no terminó. Abre Arslan para ver los detalles.",
     "notify_scheduled_paused_title": "Tarea programada en pausa",
@@ -212,6 +228,7 @@
     "notify_scheduled_paused_deleted_body": "«{name}» en pausa: se eliminó la conversación en la que escribe. Elimina esta tarea o créala de nuevo."
   },
   "de": {
+    "cat_note": "Schon {m} Min. am Stück",
     "backup_not_started": "Sicherung nicht gestartet. Rechte prüfen und bei Bedarf manuell neu starten. Kein automatischer Neuversuch.",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed: Sicherung fehlgeschlagen; Migration nicht gestartet. Speicherplatz und Rechte prüfen, dann manuell neu starten. Daten und Schlüssel aufbewahren.",
     "backup_title": "Sicherung erstellen",
@@ -244,6 +261,7 @@
     "tray_working": "Arbeitet an {n} Aufgabe(n)",
     "tray_awaiting": "{n} Aktion(en) warten auf dich",
     "tray_keeping_awake": "hält den Mac wach",
+    "tray_muted": "Stumm",
     "tray_open": "Arslan öffnen",
     "tray_stop_hands": "Arslans Hände stoppen",
     "tray_quit": "Arslan beenden",
@@ -257,6 +275,8 @@
     "notify_approval_body": "Eine Aktion wartet auf dich. Sie wartet bis zu 30 Minuten; läuft die Zeit ab, ist das kein Nein.",
     "notify_scheduled_done_title": "Geplante Aufgabe erledigt",
     "notify_scheduled_done_body": "„{name}“ ist erledigt.",
+    "notify_scheduled_once_title": "Geplant: {due}",
+    "notify_scheduled_once_late_title": "Fällig war: {due}",
     "notify_scheduled_failed_title": "Geplante Aufgabe fehlgeschlagen",
     "notify_scheduled_failed_body": "„{name}“ wurde nicht abgeschlossen. Details in Arslan.",
     "notify_scheduled_paused_title": "Geplante Aufgabe pausiert",
@@ -265,6 +285,7 @@
     "notify_scheduled_paused_deleted_body": "„{name}“ pausiert: Die Unterhaltung, in die sie schreibt, wurde gelöscht. Lösche diese Aufgabe oder lege sie neu an."
   },
   "fr": {
+    "cat_note": "Déjà {m} min d’affilée",
     "backup_not_started": "Sauvegarde non démarrée. Vérifiez les autorisations et redémarrez manuellement si nécessaire. Aucun nouvel essai automatique.",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed : Sauvegarde échouée ; migration non commencée. Vérifiez espace et autorisations, puis redémarrez manuellement. Conservez données et clé.",
     "backup_title": "Créer une sauvegarde",
@@ -297,6 +318,7 @@
     "tray_working": "{n} tâche(s) en cours",
     "tray_awaiting": "{n} action(s) attendent votre confirmation",
     "tray_keeping_awake": "empêche le Mac de se mettre en veille",
+    "tray_muted": "Micro coupé",
     "tray_open": "Ouvrir Arslan",
     "tray_stop_hands": "Arrêter les mains d’Arslan",
     "tray_quit": "Quitter Arslan",
@@ -310,6 +332,8 @@
     "notify_approval_body": "Une action vous attend. Elle attend jusqu’à 30 minutes ; sans réponse, ce n’est pas un refus.",
     "notify_scheduled_done_title": "Tâche planifiée terminée",
     "notify_scheduled_done_body": "« {name} » est terminée.",
+    "notify_scheduled_once_title": "Prévue : {due}",
+    "notify_scheduled_once_late_title": "Était prévue : {due}",
     "notify_scheduled_failed_title": "Échec d’une tâche planifiée",
     "notify_scheduled_failed_body": "« {name} » n’a pas abouti. Détails dans Arslan.",
     "notify_scheduled_paused_title": "Tâche planifiée en pause",

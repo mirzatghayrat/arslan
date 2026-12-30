@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
-import { useAnswerKeys, useLayer } from "./layers";
+import { useAnswerKeys, useDialogLayer } from "./layers";
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -33,7 +33,7 @@ export function Dialog({ open, onClose, title, children, footer, width = 520, te
   const { t } = useTranslation();
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
-  const top = useLayer(open);
+  const top = useDialogLayer(open);
   const close = () => { if (!busy) onClose(); };
   // 0.1.61 §A4: ⌘⏎ from a text field inside the panel submits; from one outside it (the composer) never does.
   useAnswerKeys(open && top, { onDecline: close, onAllow: onSubmit }, panel);

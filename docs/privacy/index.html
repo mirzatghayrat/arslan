@@ -46,7 +46,7 @@ p=String(p).toLowerCase().indexOf("zh")===0?"zh":"en";d.classList.add("js",p);d.
 <div class="eyebrow">Privacy policy</div>
 <h1>No servers.<br><span class="g">Nothing collected.</span></h1>
 <p class="lead">Your iPhone talks only to your own Mac, through your own iCloud, end-to-end encrypted. The AI works on your Mac, with the model service and key you chose. We, the developer, are not in the path.</p>
-<p class="meta">Last updated 2 November 2026 · Arslan for iPhone 1.0 · Arslan for Mac 0.1.64</p>
+<p class="meta">Last updated 29 December 2026 · Arslan for iPhone 1.0 · Arslan for Mac 0.1.69</p>
 
 <div class="cards">
   <div class="card"><div class="dot d1">0</div><b>We collect nothing</b><p>No analytics, no tracking, no ads, no account. We never receive your messages, files, tasks or how you use the app.</p></div>
@@ -85,10 +85,12 @@ p=String(p).toLowerCase().indexOf("zh")===0?"zh":"en";d.classList.add("js",p);d.
 <p>Your conversations, memory, files and settings are stored on your Mac. Arslan for Mac connects only to:</p>
 <ul>
   <li>the AI model service you configured, with your key;</li>
+  <li>Google, during a voice call and only if you chose Google's voice in Settings (the default is your Mac's own voice, which sends nothing): the sentences Arslan speaks, with your own Gemini key. They can contain things from your conversation and your files; passwords and keys that Arslan recognizes are left out. Your own voice is not sent. Google keeps and uses the text under its own terms, which differ between a billed and a free key;</li>
   <li>what a task you give it needs, such as the web pages it reads or a remote tool (MCP server) you connected;</li>
-  <li>your iCloud, for the iPhone link, only while <span class="k">Use Arslan from your iPhone</span> is on;</li>
+  <li>your iCloud, for the iPhone link, only while <span class="k">Use on iPhone</span> is on;</li>
   <li>the official MCP Registry, about once a day, to recheck the entries of tool servers you installed from it, so it can tell you if one was withdrawn or changed (it sends only those entries' public names);</li>
   <li>OSV.dev, the open vulnerability database, when you install a tool, to ask about known vulnerabilities in the public packages it locks (it sends only each package's public name, ecosystem and version);</li>
+  <li>Hugging Face, only when you press the button that downloads the better hearing or Arslan's own voice for calls: public files; the request carries nothing from your conversations or calls;</li>
   <li>GitHub, to check for and download updates of Arslan itself.</li>
 </ul>
 <p>Each of those services sees what it is sent under its own terms. None of them is operated by us.</p>
@@ -134,7 +136,7 @@ p=String(p).toLowerCase().indexOf("zh")===0?"zh":"en";d.classList.add("js",p);d.
 <div class="eyebrow">隐私政策</div>
 <h1>没有服务器，<br><span class="g">什么都不收集。</span></h1>
 <p class="lead">你的 iPhone 只和你自己的 Mac 通信，经由你自己的 iCloud，端到端加密。AI 在你的 Mac 上工作，用的是你选的模型服务和你自己的 key。开发者不在这条路径上。</p>
-<p class="meta">最后更新：2026 年 11 月 2 日 · Arslan iPhone 版 1.0 · Arslan Mac 版 0.1.64</p>
+<p class="meta">最后更新：2026 年 12 月 29 日 · Arslan iPhone 版 1.0 · Arslan Mac 版 0.1.69</p>
 
 <div class="cards">
   <div class="card"><div class="dot d1">0</div><b>我们什么都不收集</b><p>没有统计分析、没有跟踪、没有广告、没有账号。我们收不到你的消息、文件、任务，也不知道你怎么用这个 App。</p></div>
@@ -173,10 +175,12 @@ p=String(p).toLowerCase().indexOf("zh")===0?"zh":"en";d.classList.add("js",p);d.
 <p>你的对话、记忆、文件和设置都保存在你的 Mac 上。Arslan Mac 版只会连接：</p>
 <ul>
   <li>你配置的 AI 模型服务，用你自己的 key；</li>
+  <li>Google，只在语音通话里，而且只有你在设置里选了 Google 的声音才会（默认是 Mac 自带的声音，什么都不发）：Arslan 念出来的句子，用你自己的 Gemini key。句子里可能有对话和文件里的内容；Arslan 认得出的密码和 key 不会发。你自己的声音不会发出去。Google 按它自己的条款保存和使用这些文字，付费的 key 和免费的 key 条款不同；</li> <!-- lang-check: allow (the page's Chinese article) -->
   <li>你交给它的任务所需要的地方，比如它读取的网页，或你接入的远程工具（MCP 服务器）；</li>
-  <li>你的 iCloud——只在 <span class="k">在 iPhone 上使用 Arslan</span> 打开时，用于 iPhone 连接；</li>
+  <li>你的 iCloud——只在 <span class="k">在 iPhone 上使用</span> 打开时，用于 iPhone 连接；</li>
   <li>官方 MCP Registry——大约每天一次，复查你从那里安装的工具服务器的条目，以便在条目被撤下或改动时告诉你（只发送这些条目的公开名称）；</li> <!-- lang-check: allow (the page's Chinese article) -->
   <li>OSV.dev（开放的漏洞数据库）——在你安装工具时，查询它锁定的公开软件包有没有已知漏洞（只发送每个软件包的公开名称、生态和版本）；</li> <!-- lang-check: allow (the page's Chinese article) -->
+  <li>Hugging Face，只在你点了下载「听得更准」或 Arslan 的声音的按钮以后：下载公开的文件，请求里不带对话和通话的任何内容；</li> <!-- lang-check: allow (the page's Chinese article) -->
   <li>GitHub——检查并下载 Arslan 自己的更新。</li>
 </ul>
 <p>这些服务各自按自己的条款看到发给它们的内容；没有一个由我们运营。</p>

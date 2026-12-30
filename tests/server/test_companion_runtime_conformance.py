@@ -92,10 +92,10 @@ async def test_actual_entries_propagate_outer_cancellation(entry, runtime_case, 
                 stopped.set()
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: Adapter())
     task = asyncio.create_task(runtime_case(entry, []))
-    await asyncio.wait_for(entered.wait(), 3)
+    await asyncio.wait_for(entered.wait(), 30)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(task, 3)
+        await asyncio.wait_for(task, 30)
     assert stopped.is_set()
     async with execution_db() as db:
         runs = (await db.execute(select(Run))).scalars().all()

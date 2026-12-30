@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-desktop-cat"
+description = "Enables the get_desktop_cat command without any pre-configured scope."
+commands.allow = ["get_desktop_cat"]
+
+[[permission]]
+identifier = "deny-get-desktop-cat"
+description = "Denies the get_desktop_cat command without any pre-configured scope."
+commands.deny = ["get_desktop_cat"]

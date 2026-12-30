@@ -47,15 +47,14 @@ class SettingsIn(BaseModel):
     model_roles_reset_notice: str | None = None     # v0.1.64 ROUTE1: "pending" / "seen" (migration 0086's notice)
     background_job_budget: str | None = None
     run_debug_retention_days: int | None = None
-    # 🔴 The slot and embedding keys below were once in _PLAIN_KEYS (so update_settings would
+    # 🔴 The slot keys below were once in _PLAIN_KEYS (so update_settings would
     # store them) but on NEITHER schema, and the PUT route feeds update_settings `body.model_dump()` —
     # so pydantic dropped them and the write path was dead. The frontend has been
-    # sending embedding_config_id since the embedding settings shipped; the value
+    # sending one of them all along; the value
     # never reached the database. Same defect class as the D-round write-only int
     # keys, mirrored: that one lost the READ side, this one lost the WRITE side.
     router_model: str | None = None
     vision_model: str | None = None
-    embedding_config_id: str | None = None
     router_config_id: str | None = None
     vision_config_id: str | None = None
     mcp_server_enabled: bool | None = None
@@ -82,6 +81,10 @@ class SettingsIn(BaseModel):
     voice_input_locale: str | None = None
     voice_mode: str | None = None
     voice_endpoint_silence_ms: str | None = None
+    call_language: str | None = None
+    voice_english: str | None = None
+    voice_google_config_id: str | None = None
+    voice_google_voice: str | None = None
     tool_timeout_s: str | None = None        # v0.1.66 (7): seconds, 10-120 (clamped when read)
 
     @field_validator("sandbox_allowed_sites")
@@ -134,7 +137,6 @@ class SettingsOut(BaseModel):
     run_debug_retention_days: int = 30
     router_model: str = ""
     vision_model: str = ""
-    embedding_config_id: str = ""
     router_config_id: str = ""
     vision_config_id: str = ""
     mcp_server_enabled: bool = False
@@ -159,6 +161,10 @@ class SettingsOut(BaseModel):
     voice_input_locale: str = ""
     voice_mode: str = ""
     voice_endpoint_silence_ms: str = ""
+    call_language: str = ""            # a locale; empty: the app's language
+    voice_english: str = ""            # empty: the first of them
+    voice_google_config_id: str = ""   # empty: the Mac's own voice
+    voice_google_voice: str = ""
     tool_timeout_s: str = ""
 
 
@@ -291,6 +297,14 @@ class TestLLMIn(BaseModel):
     api_key: str = ""
 
 
+class TryAddressIn(BaseModel):
+    """Body for POST /settings/provider-configs/{id}/try: what the open row shows and hasn't saved. No provider and no
+    key: both are the saved row's own."""
+
+    base_url: str = Field(default="", max_length=2048)
+    model: str | None = Field(default=None, max_length=255)      # None: the saved one
+
+
 class ModelPreviewIn(BaseModel):
     """Body for POST /settings/provider-models/preview (MODEL1): the Add model form's fields before Add.
     The key travels in this body only, never in a URL, and is not stored."""
@@ -305,6 +319,9 @@ class TestLLMOut(BaseModel):
 
     ok: bool
     error: str | None = None
+    #: Which failure `error` tells (`provider_error_messages`' key), so the page needn't read the sentence. None on
+    #: success and for a failure without words of its own. "auth" and "key_unusable" alone say that the key is wrong.
+    code: str | None = None
     latency_ms: int | None = None
 
 
@@ -352,21 +369,6 @@ class ModelListOut(BaseModel):
     source: str = "api"
 
 
-class TitleIn(BaseModel):
-    """Request body for POST /orchestrator/title."""
-
-    first_message: str
-    # D8: no first_reply — the reply never goes to a title model. An older client's is ignored.
-    # S3-M3: optional — lets the usage ledger attribute the title call to its conversation.
-    conversation_id: str | None = None
-
-
-class TitleOut(BaseModel):
-    """Response from POST /orchestrator/title."""
-
-    title: str
-
-
 class RunStepOut(BaseModel):
     seq: int
     kind: str
@@ -376,7 +378,6 @@ class RunStepOut(BaseModel):
 
 
 class RunOut(BaseModel):
-    no_learning: bool = False
     execution_budget: dict | None = None
     id: int
     conversation_id: str
@@ -401,6 +402,8 @@ class RunOut(BaseModel):
     # replay) runs whose conversation is unreachable from the sidebar; null for
     # plain live runs.
     final_output: str | None = None
+    # The number of the call's sentence that began it (`voice.Sentence`); the call's window goes by it.
+    sentence: int | None = None
 
 
 class RunDetailOut(BaseModel):
@@ -414,6 +417,7 @@ class KnowledgeIn(BaseModel):
     text: str | None = None
     url: str | None = None
     compress: bool = False
+    project_id: str | None = None      # #1378: the project it goes into, too
 
 
 class IngestOut(BaseModel):
@@ -445,26 +449,6 @@ class CollectionOut(BaseModel):
     spawn_ids: list[int] = []
 
 
-class RunListItemOut(BaseModel):
-    id: int
-    spawn_name: str | None
-    status: str
-    total_ms: int | None
-    user_message: str
-    created_at: str | None = None
-    # 0.1.58 §7: where the work came from (chat | job | scheduled | phone | browser),
-    # which model did it and how many tokens — Activity's icons and filters.
-    origin: str = "chat"
-    model: str | None = None
-    tokens: int | None = None
-    # INB7-b: still running and its conversation has a card open, so it waits on you (Progress draws its bar amber).
-    waiting: bool = False
-    # INB7-b: when it ended (naive UTC, like created_at). A run the boot sweep interrupted has this and no total_ms.
-    ended_at: str | None = None
-    # INB7-c4c: it used Mac apps (Hands), by the 「应用」 chip's rule, so the axis can dim what the chip leaves out.
-    used_apps: bool = False
-
-
 class VitalsBucketOut(BaseModel):
     """One time bucket of the diagnosis vitals header (GET /runs/vitals)."""
 
@@ -491,7 +475,7 @@ class RecapItemOut(BaseModel):
 
     # run|distill|distill_failed|memory|skill|evolution|invite|scheduled_fire|
     # scheduled_pause|promise_intercept|mcp_degrade_hint|delegation_advance|
-    # repeated_confirmation — ConversationEvent.kind is a free String(20), so this
+    # repeated_confirmation|call — ConversationEvent.kind is a free String(20), so this
     # list is documentation, not a constraint (it had drifted six kinds behind).
     kind: str
     created_at: str | None = None
@@ -539,14 +523,14 @@ class ConversationListItem(BaseModel):
     sidecar takes an ephemeral port, and localStorage is partitioned by origin),
     so conversations became unreachable while their rows sat untouched.
 
-    `title` is DERIVED, not stored: no title ever existed server-side. It comes
-    from the first USER message, which is the only thing on this side that
-    reflects what the conversation was about.
+    `title`: `server/services/conversation_titles.py`.
     """
 
     conversation_id: str
-    #: First user message, truncated. Empty when the conversation has none.
+    #: Its name; the beginning of its first user message when it was given none. Empty when it has neither.
     title: str
+    #: Who gave it that name ("user" | "arslan"); None: nobody has yet.
+    title_by: str | None = None
     message_count: int
     #: ISO timestamp of the most recent message, for most-recent-first ordering.
     last_at: str | None = None
@@ -565,7 +549,8 @@ class ConversationListItem(BaseModel):
     #: no sub-sessions, and build theirs field by field).
     parent_id: str | None = None
     #: SUB5d: how its latest job ended (done, stopped, interrupted, partial, blocked, out_of_budget) when nothing runs or waits
-    #: there; None otherwise. The window's list only (phones build theirs field by field).
+    #: there; or, for a chat, that its last turn failed (failed, with state failed) or a restart cut it short (interrupted,
+    #: with state unfinished); None otherwise. The window's list only (phones build theirs field by field).
     outcome: str | None = None
     #: SUB5d: a sub-session whose job has finished but whose report isn't delivered yet (read as working). The window's list only.
     reporting: bool = False
@@ -588,63 +573,6 @@ class ConversationUsageOut(BaseModel):
     usd_partial: bool                # some tokens lacked a price or were estimated
     estimated_any: bool
     by_scope: list[ScopeUsageOut] = []
-
-
-class UsageSummaryRowOut(BaseModel):
-    provider: str | None = None
-    model: str | None = None
-    scope: str
-    tokens_total: int
-    usd: float | None = None
-    estimated_any: bool = False
-
-
-class UsageDailyPointOut(BaseModel):
-    date: str                     # UTC "YYYY-MM-DD"
-    tokens_total: int
-
-
-class UsageRunsOut(BaseModel):
-    """What Arslan's work did in the range (answers, background jobs, scheduled runs)."""
-    total: int = 0
-    done: int = 0
-    failed: int = 0
-    stopped: int = 0
-    running: int = 0
-    p50_ms: int | None = None
-    p95_ms: int | None = None
-
-
-class UsageBinOut(BaseModel):
-    """One time slice of the range: work started in it, how it ended, how long it took."""
-    start_ts: int                 # epoch seconds (UTC), slice start
-    runs: int = 0
-    failed: int = 0
-    tokens_total: int = 0
-    durations: list[int] = []     # finished runs per DURATION_BANDS entry
-    # 0.1.58 §7: what the hover card says about this slice.
-    p50_ms: int | None = None     # median of the slice's finished runs
-    max_ms: int | None = None     # its longest finished run
-    usd: float | None = None      # priced items only; None = unknown, never $0
-    models: list[dict] = []       # top 3 by tokens: {"model": str, "tokens": int}
-
-
-class UsageSummaryOut(BaseModel):
-    range: str
-    rows: list[UsageSummaryRowOut] = []
-    daily: list[UsageDailyPointOut] = []
-    # Call sites that do NOT feed the ledger yet (spec §S3-D 未计入清单) — the
-    # summary never pretends to be complete.
-    not_covered: list[str] = []
-    # 0.1.50 Activity dashboard. Totals follow the same honesty rules as rows:
-    # usd_total is None when nothing in the range could be priced.
-    tokens_total: int = 0
-    usd_total: float | None = None
-    estimated_any: bool = False
-    runs: UsageRunsOut = UsageRunsOut()
-    bin_seconds: int = 0
-    duration_bands: list[str] = []
-    bins: list[UsageBinOut] = []
 
 
 # --- S3-M4 scheduled tasks (Task 3) -----------------------------------------
@@ -670,9 +598,10 @@ class ScheduledTaskCreateIn(_ScheduledTaskFieldsIn):
     name: str
     prompt: str
     spawn_id: int | None = None       # 0.1.44: omitted = Arslan runs it (the default)
-    schedule_kind: Literal["interval", "cron"]
+    schedule_kind: Literal["interval", "cron", "once"]
     interval_s: int | None = None     # interval kind; >= scheduler.MIN_INTERVAL_S
     cron: str | None = None           # cron kind; 5-field expression
+    run_at: datetime | None = None    # once kind; with an offset, or UTC without one
     conversation_id: str | None = None
 
 
@@ -680,9 +609,10 @@ class ScheduledTaskUpdateIn(_ScheduledTaskFieldsIn):
     name: str | None = None
     prompt: str | None = None
     spawn_id: int | None = None
-    schedule_kind: Literal["interval", "cron"] | None = None
+    schedule_kind: Literal["interval", "cron", "once"] | None = None
     interval_s: int | None = None
     cron: str | None = None
+    run_at: datetime | None = None
     conversation_id: str | None = None
 
 
@@ -696,12 +626,24 @@ class ScheduledTaskOut(BaseModel):
     schedule_kind: str
     interval_s: int | None = None
     cron: str | None = None
+    # cron kind, when the line is one time of day on some days (scheduler.simple_cron): the days, Monday first, cron's
+    # numbers (0 = Sunday; all seven: every day), and "HH:MM" on this Mac's clock. None: only the line says it.
+    cron_days: list[int] | None = None
+    cron_time: str | None = None
+    # once kind: when it runs; where it stands ("waiting" | "running" | "finished" | "paused"); once finished, since
+    # when, and whether its run began late (the Mac slept or Arslan was closed). How it went: last_outcome.
+    run_at: datetime | None = None
+    once_state: str | None = None
+    finished_at: datetime | None = None
+    ran_late: bool = False
     enabled: bool
     last_fired_at: datetime | None = None
     next_due_at: datetime | None = None
     consecutive_failures: int = 0
     paused_reason: str | None = None  # non-null ONLY on auto-pause (manual pause: None)
     created_at: datetime | None = None
+    # the list only: the conversation its runs wrote into was deleted, so there is nothing to open
+    conversation_deleted: bool = False
     # outcome of the latest scheduled_task_run; None = no runs yet OR in flight
     last_outcome: str | None = None
 

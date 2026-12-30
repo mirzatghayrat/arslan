@@ -33,6 +33,8 @@ datas = []
 datas += [(os.path.join(ROOT, "server", "resources", "artifact_inspector.py"), "server/resources")]
 datas += [(os.path.join(ROOT, "server", "resources", "browser_reader.cjs"), "server/resources")]
 datas += [(os.path.join(ROOT, "server", "resources", "browser_reader_policy.cjs"), "server/resources")]
+# v0.1.68: read by the Pythons a sandboxed command runs, not by this program (terminal_exec.SANDBOX_PYTHON).
+datas += [(os.path.join(ROOT, "server", "resources", "sandbox_python", "pip", "__init__.py"), "server/resources/sandbox_python/pip")]
 datas += [(os.path.join(ROOT, "web", "src", "lib", "input_formats.json"), "server/resources")]
 # v0.1.64 SMART-8: a command card's plain purpose in six languages, the card's title (server/services/card_purpose.py).
 datas += [(os.path.join(ROOT, "web", "src", "locales", "card-purposes.json"), "server/resources")]

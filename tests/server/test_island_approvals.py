@@ -17,6 +17,7 @@ from server.api.approvals import router
 from server.db.models import PermissionGrant
 from server.services import approvals, permission_store, permissions
 from server.ws import protocol
+from tests.server.conftest import SOON_S
 
 
 @pytest.fixture(autouse=True)
@@ -312,7 +313,7 @@ async def test_the_islands_yes_to_an_app_or_a_site_card_holds_for_the_task(execu
     assert refused.status_code == 403 and refused.json()["detail"]["code"] == "open_in_arslan"
     declined = await api.post(f"/api/v1/approvals/{row['call_id']}/answer", json={"approve": False, "source": "island"})
     assert declined.status_code == 200
-    decision = await asyncio.wait_for(asked, 2)
+    decision = await asyncio.wait_for(asked, SOON_S)
     assert decision.allowed is False
     assert await _grants(execution_db) == []
 
@@ -329,7 +330,7 @@ async def test_the_islands_yes_to_a_many_app_card_holds_for_the_task_for_every_a
     assert refused.status_code == 403
     declined = await api.post(f"/api/v1/approvals/{row['call_id']}/answer", json={"approve": False, "source": "island"})
     assert declined.status_code == 200
-    decisions = await asyncio.wait_for(asked, 2)
+    decisions = await asyncio.wait_for(asked, SOON_S)
     assert [d.allowed for d in decisions] == [False, False]
     assert await _grants(execution_db) == []
 
@@ -349,7 +350,7 @@ async def test_the_island_cannot_approve_a_takeover_a_risky_step_or_money(execut
     declined = await api.post(f"/api/v1/approvals/{row['call_id']}/answer",
                               json={"approve": False, "source": "island"})
     assert declined.status_code == 200                               # saying no is always safe
-    decision = await asyncio.wait_for(asked, 2)
+    decision = await asyncio.wait_for(asked, SOON_S)
     assert (decision.allowed, decision.by) == (False, "user")
     assert await _grants(execution_db) == []
 
@@ -365,7 +366,7 @@ async def _island_cannot_approve_but_can_decline(execution_db, api, asked, row, 
     declined = await api.post(f"/api/v1/approvals/{row['call_id']}/answer",
                               json={"approve": False, "source": "island"})
     assert declined.status_code == 200                               # saying no is always safe
-    decision = await asyncio.wait_for(asked, 2)
+    decision = await asyncio.wait_for(asked, SOON_S)
     assert (decision.allowed, decision.by) == (False, "user")
     assert await _grants(execution_db) == []
 

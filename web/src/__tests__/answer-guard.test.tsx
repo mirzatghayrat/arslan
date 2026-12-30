@@ -18,7 +18,7 @@ vi.mock("react-i18next", () => ({
 
 import AskSlot from "../components/AskSlot";
 import { AskCard, AskQueue, ANSWER_GUARD_MS } from "../components/kit";
-import { AnswerGuardScope, makeAnswerGuard, useQueueGuard, type AnswerGuardState } from "../components/kit/guard";
+import { AnswerGuardScope, makeAnswerGuard, useQueueGuard, windowGuard, type AnswerGuardState } from "../components/kit/guard";
 import { useArslanStore, initialArslanState } from "../stores/arslanStore";
 
 beforeEach(() => {
@@ -179,6 +179,7 @@ describe("one gesture answers one card", () => {
     frame(cmd("safe-one", "echo harmless"));
     frame(cmd("danger-two", "rm -rf ~/Documents"));
     advance(ANSWER_GUARD_MS);                                        // safe-one came up where none was
+    fireEvent.click(oldest().getByTestId("runcmd-note-open"));
     fireEvent.change(oldest().getByTestId("runcmd-note-input"), { target: { value: "no thanks" } });
     fireEvent.click(oldest().getByTestId("runcmd-note-send"));
     expect(screen.getByTestId("composer")).toHaveFocus();
@@ -411,6 +412,16 @@ describe("what the guard remembers", () => {
     expect(told).toHaveBeenCalledTimes(4);                           // nobody is told once they have left
   });
 
+  it("several lists of cards tell one guard: an empty one says nothing about another's card, which holds when it leaves", () => {
+    const guard = makeAnswerGuard(), main = {}, side = {};
+    guard.shown("a", main);
+    advance(ANSWER_GUARD_MS);
+    guard.shown(null, side);
+    expect(guard.held(), "an empty list came: no card moved").toBe(false);
+    guard.shown(null, main);
+    expect(guard.held(), "and a leaving is still one").toBe(true);
+  });
+
   it("a second card leaving moves the end of the hold: one end, 500 ms after the last", () => {
     const guard = makeAnswerGuard();
     const told = vi.fn();
@@ -470,6 +481,7 @@ describe("the note's Say no goes through the guard like every other door (G3)", 
     advance(5_000);
     frame(cmd("b", "ls b"));                                         // b appears: held for 500 ms
     const b = () => within(document.querySelectorAll<HTMLElement>("[data-waiting-card]")[1]);
+    fireEvent.click(b().getByTestId("runcmd-note-open"));
     fireEvent.change(b().getByTestId("runcmd-note-input"), { target: { value: "no thanks" } });
     fireEvent.click(b().getByTestId("runcmd-note-send"));
     fireEvent.keyDown(b().getByTestId("runcmd-note-input"), { key: "Enter" });
@@ -566,5 +578,25 @@ describe("a queue builds no guard of its own when a scope above provides one (G5
     rerender(<Probe build={build} seen={seen} />);
     expect(build).toHaveBeenCalledTimes(1);
     expect(new Set(seen).size).toBe(1);
+  });
+});
+
+describe("a card drawn where nobody provided a guard", () => {
+  it("is under the window's: while that holds, no click, Command-Return or Esc answers it, and after it each does", () => {
+    const yes = vi.fn(), no = vi.fn();
+    render(<AskCard who="Arslan" title="A command" allowLabel="Run" declineLabel="No" onAllow={yes} onDecline={no} />);
+    const all = () => {
+      fireEvent.click(screen.getByTestId("ask-allow"));
+      fireEvent.click(screen.getByTestId("ask-decline"));
+      cmdKey({ metaKey: true });
+      fireEvent.keyDown(window, { key: "Escape" });
+    };
+    act(() => { windowGuard.hold(); });
+    expect(screen.getByTestId("ask-allow"), "and it shows it").toHaveAttribute("aria-disabled", "true");
+    all();
+    advance(ANSWER_GUARD_MS - 1); all();
+    expect([yes.mock.calls.length, no.mock.calls.length]).toEqual([0, 0]);
+    advance(1); all();
+    expect([yes.mock.calls.length, no.mock.calls.length]).toEqual([2, 2]);
   });
 });

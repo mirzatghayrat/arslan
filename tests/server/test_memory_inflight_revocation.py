@@ -195,7 +195,7 @@ async def test_project_archive_and_cloud_policy_are_rechecked(selected, executio
     async with repository() as repo:
         entry = await repo.create(MemoryWrite(content="Project report format.", use_policy="cloud_allowed",
             scope=MemoryScope(kind="project", id="project")), MemoryActor(origin="user"))
-    ctx = replace(selected[0], project_id="project", model_is_local=False, cloud_memory_allowed=True)
+    ctx = replace(selected[0], project_id="project", model_is_local=False, cloud_memory_default=True)
     dependencies = ((pc.MemoryReadScope.from_context(ctx), ((entry["id"], entry["version"]),)),)
     assert await pc.dependencies_current(dependencies)
     async with execution_db() as db:

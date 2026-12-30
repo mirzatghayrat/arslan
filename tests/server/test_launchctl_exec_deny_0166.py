@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import glob
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -536,10 +535,10 @@ def _sandboxed(profile: str, command: str, folder: Path) -> subprocess.Completed
 
 
 @pytest.fixture
-def scratch():
-    folder = Path(subprocess.run(["/usr/bin/mktemp", "-d"], capture_output=True, text=True).stdout.strip()).resolve()
-    yield folder
-    shutil.rmtree(folder, ignore_errors=True)
+def scratch(tmp_path):
+    """Never deleted by a test (pytest keeps it): macOS checks a new executable, a script too, at its first start, and its
+    checker (syspolicyd) crashed when the file was gone before it was done (2026-12-26, six times in a night)."""
+    return tmp_path.resolve()
 
 
 def _spellings(label: str) -> dict[str, str]:
@@ -591,13 +590,15 @@ def test_control_the_same_call_changes_launchds_state_without_the_deny(scratch, 
 @macos
 def test_any_executable_named_launchctl_is_refused(scratch):
     """The regex half of the deny, with no launchd call at all: the system's echo under the name launchctl is refused
-    by the profile (EPERM), where under another name it isn't (a copy is killed by code signing instead, SIGKILL)."""
+    by the profile (EPERM), where under another name it runs. That one is a link, judged by its real path (/bin/echo), so
+    no new program starts here; the refused two are copies, as a link named launchctl would be judged as echo."""
     named = _sandboxed(_commands_profile(scratch), "cp /bin/echo ./launchctl && ./launchctl hello", scratch)
     upper = _sandboxed(_commands_profile(scratch), "cp /bin/echo ./LaunchCtl && ./LaunchCtl hello", scratch)
-    other = _sandboxed(_commands_profile(scratch), "cp /bin/echo ./e && ./e hello", scratch)
+    other = _sandboxed(_commands_profile(scratch), "ln -s /bin/echo ./e && ./e hello", scratch)
     assert named.returncode == 126 and REFUSED in named.stderr, named.stderr
     assert upper.returncode == 126 and REFUSED in upper.stderr, upper.stderr      # any letter case (round 2)
     assert REFUSED not in other.stderr
+    assert other.returncode == 0 and other.stdout == "hello\n", other.stderr
 
 
 @pytest.mark.macos

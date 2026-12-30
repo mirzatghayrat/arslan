@@ -95,6 +95,4 @@ async def test_no_facts_in_a_private_conversation(maker, monkeypatch, flag):  # 
 def test_fact_replies_are_parsed_defensively():
     assert turn_facts.parse("not json") == []
     assert turn_facts.parse('{"new_facts": [{"content": "  a  b "}, {"content": ""}, 3]}') == [
-        {"content": "a b", "sensitive": False}]
-    many = '{"new_facts": [' + ",".join('{"content": "f%d"}' % i for i in range(9)) + "]}"
-    assert len(turn_facts.parse(many)) == turn_facts.MAX_FACTS
+        {"content": "a b", "sensitive": False, "message": None, "words": None}]

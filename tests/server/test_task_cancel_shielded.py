@@ -12,6 +12,7 @@ import asyncio
 import anyio
 
 from server.services.task_repository import repository
+from tests.server.conftest import SOON_S
 from tests.server.test_job_checks_0159 import _answer_check, run_contract
 
 
@@ -20,7 +21,7 @@ async def _phase(task_id="job-checks"):
         return (await repo.get(task_id)).phase
 
 
-async def _eventually(predicate, seconds=3.0):
+async def _eventually(predicate, seconds=SOON_S):
     deadline = asyncio.get_running_loop().time() + seconds
     while asyncio.get_running_loop().time() < deadline:
         if await predicate():

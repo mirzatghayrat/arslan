@@ -18,20 +18,20 @@ const OLD_CLAIM = /\b300 ?(s|seconds|Sekunden|segundos|saniye)\b|300 ?秒|(?<!\d
 
 // ── the READMEs ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The README file of each language, and the end of its "Your Mac in your pocket" row. `earlier` is the clause that may name 300 s. */
+/** The README file of each language, and the end of its "Your Mac in your pocket" row: the sentence about the wait. `earlier` is the clause that may name 300 s. */
 const README: Record<Exclude<Lang, "fr">, { file: string; tail: string; earlier: string }> = {
   en: { file: "README.md", earlier: "earlier versions declined it after 300 s",
-    tail: "the first answer wins. An unanswered card waits 30 minutes, and running out is not a no (since 0.1.61; earlier versions declined it after 300 s). |" },
+    tail: "An unanswered card waits 30 minutes, and running out is not a no (since 0.1.61; earlier versions declined it after 300 s). |" },
   zh: { file: "README.zh-CN.md", earlier: "更早的版本在 300 秒后自动拒绝",
-    tail: "谁先点算谁的；无人回应的卡会等 30 分钟，时间到了也不算拒绝（0.1.61 起；更早的版本在 300 秒后自动拒绝）。 |" },
+    tail: "无人回应的卡会等 30 分钟，时间到了也不算拒绝（0.1.61 起；更早的版本在 300 秒后自动拒绝）。 |" },
   ja: { file: "README.ja.md", earlier: "それ以前のバージョンは 300 秒で拒否",
-    tail: "先に答えた方が有効。応答のないカードは 30 分間待ち、時間切れは拒否ではありません（0.1.61 以降。それ以前のバージョンは 300 秒で拒否）。 |" },
+    tail: "応答のないカードは 30 分間待ち、時間切れは拒否ではありません（0.1.61 以降。それ以前のバージョンは 300 秒で拒否）。 |" },
   es: { file: "README.es.md", earlier: "las versiones anteriores la rechazaban a los 300 s",
-    tail: "gana la primera respuesta. Una tarjeta sin respuesta espera 30 minutos, y que se agote el plazo no es un no (desde 0.1.61; las versiones anteriores la rechazaban a los 300 s). |" },
+    tail: "Una tarjeta sin respuesta espera 30 minutos, y que se agote el plazo no es un no (desde 0.1.61; las versiones anteriores la rechazaban a los 300 s). |" },
   de: { file: "README.de.md", earlier: "frühere Versionen lehnten sie nach 300 s ab",
-    tail: "die erste Antwort gilt. Eine unbeantwortete Karte wartet 30 Minuten, und dass die Zeit abläuft, ist kein Nein (seit 0.1.61; frühere Versionen lehnten sie nach 300 s ab). |" },
+    tail: "Eine unbeantwortete Karte wartet 30 Minuten, und dass die Zeit abläuft, ist kein Nein (seit 0.1.61; frühere Versionen lehnten sie nach 300 s ab). |" },
   tr: { file: "README.tr.md", earlier: "önceki sürümler 300 saniye sonra reddederdi",
-    tail: "ilk cevap geçerlidir. Yanıtsız kalan bir kart 30 dakika bekler ve sürenin dolması bir ret sayılmaz (0.1.61'den itibaren; önceki sürümler 300 saniye sonra reddederdi). |" },
+    tail: "Yanıtsız kalan bir kart 30 dakika bekler ve sürenin dolması bir ret sayılmaz (0.1.61'den itibaren; önceki sürümler 300 saniye sonra reddederdi). |" },
 };
 
 describe("the READMEs say a card waits 30 minutes since 0.1.61, and 300 s only for earlier versions", () => {

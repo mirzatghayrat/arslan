@@ -8,7 +8,6 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("../components/BrowserPanel", () => ({ default: () => null }));
 
 import RunCommandCard from "../components/RunCommandCard";
 import { serverSummary } from "./serverReading";
@@ -62,7 +61,7 @@ describe("RunCommandCard sandbox questions", () => {
 
 describe("Advanced › Run commands in a sandbox", () => {
   const base = {
-    telemetry: false, onTelemetryChange: vi.fn(), orchestratorShellEnabled: true, onOrchestratorShellChange: vi.fn(),
+    orchestratorShellEnabled: true, onOrchestratorShellChange: vi.fn(),
     workspaceDir: "", onWorkspaceDirChange: vi.fn(), lanDiscoveryEnabled: false, onLanDiscoveryChange: vi.fn(),
     sshEnabled: false, onSshChange: vi.fn(), defaultReadEnabled: true, onDefaultReadChange: vi.fn(),
     voiceInputLocale: "", onVoiceInputLocaleChange: vi.fn(), voiceMode: "push_to_talk" as const,

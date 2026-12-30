@@ -5,6 +5,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
@@ -13,7 +14,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -88,8 +88,18 @@ class ArslanMessage(Base):
     job_outcome = Column(String(20), nullable=True)
     # Mobile bridge: "phone" for a user message forwarded from a paired iPhone; NULL = the window. NET-a: "brief" for a
     # sub-session's brief, the commander's words in the user's role (sub_sessions.BRIEF_SOURCE). SIDE-2: "side_back" for
-    # a side chat's reply brought back carrying outside content (side_chats.BACK_SOURCE).
+    # a side chat's reply brought back carrying outside content, or a site only a tool named there (side_chats.BACK_SOURCE).
     source = Column(String(20), nullable=True)
+    # 0114: how a message of the user's came in, as its client reported it (ws/protocol.came_in): "typed", "pasted",
+    # "spoken", or "mixed" (his words around text that was pasted or that the app put there). NULL: not known (older
+    # rows, clients that don't say, text that isn't the user's): counts as pasted for a note or a project's progress; a
+    # site it names outside a quoted line still counts as the user's (`whose_words`, net_policy). It is about the text
+    # he sent; `content` starts with that text, and only the names of pictures sent along follow it (a file's text isn't
+    # stored).
+    came_in = Column(String(10), nullable=True)
+    # 0114: with "mixed", where the text that isn't his is: [[start, end], ...] as JSON, in characters (code points) of
+    # that text. None there: not known where. All of what he sent, when pictures' lines follow it: "pasted", or not known where.
+    pasted_at = Column(Text, nullable=True)
     # T1 (0108): on an answer, what its turn's tool calls returned, as the model was shown it (turn_tools.results,
     # JSON, capped per result and per turn). The history replays it while the conversation fits; compaction drops it
     # for the turns it folds (memory.maybe_compact). NULL: no calls, a row from before 0108, or folded.
@@ -342,13 +352,47 @@ class ApprovalEvent(Base):
     # floor | mode | rule | grant | reviewer | user | expired | policy (§A8), and "away": a card
     # that never opened because an earlier one of its job or turn went unanswered — an expiry
     # (decision "expired"), listed in the Inbox with a policy refusal (permission_store.NOT_ASKED).
+    # The butler's records (spec 2026-12-23, 3.1): the row is there from the card's opening ("open", "open"), and the
+    # answer or the expiry fills it in. A card that got neither is "stopped", by "turn_stopped" (its turn or job ended
+    # first), "server_stopped" (closed at the next start) or "failed" (its answer couldn't be stored: nothing ran, except
+    # after a card to install a capability, to save a skill or to import memories, whose answer stands without its row).
+    # No reader counts or shows an open or a stopped row (`permission_store.settled`).
+    # `created_at` is the opening while it is open, then the moment it ended; `wait_ms` before that it opened.
     decided_by = Column(String(20), nullable=False)
-    decision = Column(String(10), nullable=False)       # allow | deny | expired
+    decision = Column(String(10), nullable=False)       # allow | deny | expired; open | stopped
     scope = Column(String(20), nullable=True)
     rule_id = Column(Integer, nullable=True)
     grant_id = Column(Integer, nullable=True)
     reviewer = Column(JSON, nullable=True)
     wait_ms = Column(Integer, nullable=True)
+
+
+def _plain(column: str, longest: int) -> CheckConstraint:
+    """SQLite keeps any text in a VARCHAR(20). This holds a column to an id, a version or a code: no spaces, no more."""
+    return CheckConstraint(f"{column} IS NULL OR (length({column}) <= {longest} AND {column} NOT GLOB "
+                           "'*[^A-Za-z0-9._:-]*')", name=f"ck_app_events_{column}")
+
+
+class AppEvent(Base):
+    """What happened to the app itself (spec 2026-12-23-butler, 3.1): records only, written by `app_events`, whose
+    lists say which kinds and words there are. No column can hold a sentence (tests/server/test_app_events.py reads
+    the schema): never add one that can."""
+
+    __tablename__ = "app_events"
+    __table_args__ = (_plain("kind", 20), _plain("conversation_id", 100), _plain("ref", 100), _plain("word", 20),
+                      _plain("version", 32), _plain("version_before", 32), {"sqlite_autoincrement": True})
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    at = Column(DateTime, nullable=False, index=True)
+    kind = Column(String(20), nullable=False)
+    conversation_id = Column(String(100), nullable=True, index=True)
+    # The job's, the command's or the notification's id; of a server start, the id macOS gives each start of the Mac.
+    ref = Column(String(100), nullable=True, index=True)
+    word = Column(String(20), nullable=True)
+    version = Column(String(32), nullable=True)
+    version_before = Column(String(32), nullable=True)      # of a server start: the version that ran before
+    until = Column(DateTime, nullable=True)                 # of a sleep: when the Mac woke
+    mac_started = Column(Boolean, nullable=True)            # of a server start: the Mac was started since the last one
 
 
 class ModelCatalogCache(Base):
@@ -387,9 +431,9 @@ class Run(Base):
     total_ms = Column(Integer, nullable=True)
     task_tokens = Column(Integer, nullable=False, default=0)   # router+dispatch+tools (NOT judge)
     execution_budget = Column(JSON, nullable=True)
-    # Immutable per-attempt privacy ceiling. Background judges/replay must not
-    # recover authority from a detached context or a later settings change.
-    no_learning = Column(Boolean, nullable=False, default=False, server_default="0")
+    # Unused since #1378: nothing learns from runs (the judges went in v0.1.63; what Arslan learns comes from the turn,
+    # by its own settings), so every run says so. The column goes with a later migration.
+    no_learning = Column(Boolean, nullable=False, default=True, server_default="0")
     status = Column(String(20), nullable=False, default="recording")
     # "recording" | "recorded" | "replayed" | "cancelled" | "interrupted"; "scored"/"score_failed" are historic
     # (nothing writes them since C7c-5a).
@@ -454,6 +498,30 @@ class RunStep(Base):
     duration_ms = Column(Integer, nullable=True)
 
 
+class TrashedItem(Base):
+    """One item the delete tool moved to the Mac's Trash (`services/move_to_trash.py`), written right before its
+    move, so a crash at any moment leaves none there that nobody knows of. A table of its own because the run's saved copy goes after 7 days, and its steps
+    are cut and written only at its end. A detail of the run, with the user's own paths in it: erasing the run's details
+    (`run_redact`) and deleting its conversation delete the rows."""
+
+    __tablename__ = "trashed_items"
+
+    id = Column(Integer, primary_key=True)
+    run_id = Column(Integer, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    path = Column(Text, nullable=False)          # where it was
+    trash_path = Column(Text, nullable=False)    # where it goes: whether it is there is looked up, never stored
+    inode = Column(String(20), nullable=False)   # which item it is, to know it there again; text: 64 bits, unsigned
+    is_folder = Column(Boolean, nullable=False, default=False)
+    # Set by the move (`move_to_trash._take`), once it is done. True: right after the rename the item at `trash_path` was
+    # the one that was judged. False: it is being moved now; or Arslan ended before it could say; or a rename happened,
+    # but something else was there by then (another process swapped it), and nothing was moved back. Which of them, the
+    # look-up by `inode` in both places tells (`_in_trash`). A move that didn't happen deletes its row.
+    confirmed = Column(Boolean, nullable=False)
+    copy = Column(String(10), nullable=False)    # what undo's saved copy held of it then: whole | older | part | none
+    size = Column(BigInteger, nullable=True)     # its bytes when it moved; None: they weren't counted to the end
+    moved_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class Collection(Base):
     """A shared, named knowledge collection (layer A). Spawn wells stay on
     knowledge_chunks.spawn_id; shared material lives under collection_id."""
@@ -464,6 +532,29 @@ class Collection(Base):
     name = Column(String(100), nullable=False)
     description = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Material(Base):
+    """One thing he fed (0115, #1378): every feeding makes a row, also under a name that is there already. Its text is the
+    chunks that carry its id. An id is never given out twice, so no link can come to mean another material."""
+
+    __tablename__ = "materials"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True)
+    collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(200), nullable=False)              # its chunks' `source`
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ProjectMaterial(Base):
+    """A material he put into a project: the permission for that project's conversations to use it
+    (knowledge.usable_materials)."""
+
+    __tablename__ = "project_materials"
+
+    project_id = Column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    material_id = Column(Integer, ForeignKey("materials.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
 class KnowledgeChunk(Base):
@@ -482,11 +573,11 @@ class KnowledgeChunk(Base):
     # nothing writes it any more.
     spawn_id = Column(Integer, nullable=True, index=True)
     collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=True, index=True)
+    # 0115: the material it is part of; NULL only for a chunk from before collections, which no project can hold.
+    material_id = Column(Integer, ForeignKey("materials.id", ondelete="CASCADE"), nullable=True, index=True)
     source = Column(String(200), nullable=False)
     chunk_index = Column(Integer, nullable=False)
     text = Column(Text, nullable=False)
-    embedding = Column(LargeBinary, nullable=True)          # float32 LE bytes
-    embedding_model = Column(String(80), nullable=True)     # provider model id
     created_at = Column(DateTime, default=datetime.utcnow)
     # 0103 (C7c-5c): the former expert's name on a chunk moved out of its private well; NULL otherwise.
     origin_label = Column(String(100), nullable=True)
@@ -495,7 +586,7 @@ class KnowledgeChunk(Base):
 class ConversationEvent(Base):
     """A growth/learning event during a conversation (distill, memory, skill, evolution,
     invite) for the in-rail recap timeline. Runs live in `runs` and are merged at read time,
-    NOT duplicated here."""
+    NOT duplicated here. One kind is no event: a user message's attached files (`recap_service.ATTACHED`)."""
 
     __tablename__ = "conversation_events"
 
@@ -517,6 +608,18 @@ class ConversationSeen(Base):
     conversation_id = Column(String(100), primary_key=True)
     seen_message_id = Column(Integer, nullable=False, default=0)
     seen_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class ConversationTitle(Base):
+    """v0.1.69 (migration 0119): what a conversation is called, by the user or by Arslan. No row: the lists show the
+    beginning of its first message. Written and read by `server/services/conversation_titles.py` alone."""
+
+    __tablename__ = "conversation_titles"
+
+    conversation_id = Column(String(100), primary_key=True)
+    title = Column(String(200), nullable=False)
+    by = Column(String(10), nullable=False)              # "arslan" | "user"
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class MemoryProposal(Base):
@@ -647,7 +750,9 @@ class UsageLedger(Base):
     ts = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
     scope = Column(String(20), nullable=False)  # answer|router|judge|memory|titler|direct_chat
     conversation_id = Column(String(50), nullable=True, index=True)  # direct chat: "spawn-{id}"
-    run_id = Column(Integer, nullable=True)            # judge rows: the scored Run
+    # The run the call was made for, where that is certain (a judgment, a turn's facts, lessons, compaction, its title):
+    # its cost is not in the run's own. NULL: a call of no known run, and most rows from before v0.1.68.
+    run_id = Column(Integer, nullable=True)
     model = Column(String(80), nullable=True)          # None on the pure-estimate no-detail path
     provider = Column(String(40), nullable=True)
     tokens_in = Column(Integer, nullable=True)         # real provider tokens, or None (estimated)
@@ -661,7 +766,7 @@ class UsageLedger(Base):
 
 
 class ScheduledTask(Base):
-    """S3-M4: a user-defined recurring task (「每天早上调研X」) fired by the scheduler
+    """S3-M4: a user-defined task, recurring (「每天早上调研X」) or run once, fired by the scheduler
     service and dispatched headless to a spawn, with output landing in a conversation.
 
     Scheduler state is data-driven: `next_due_at` is persisted so a restart resumes
@@ -683,10 +788,13 @@ class ScheduledTask(Base):
     # the 3-fail auto-pause retires a task whose worker is gone. The intent has
     # to be recorded, not inferred.
     target = Column(String(10), nullable=False, default="spawn", server_default="spawn")
-    schedule_kind = Column(String(10), nullable=False)   # "interval" | "cron"
+    schedule_kind = Column(String(10), nullable=False)   # "interval" | "cron" | "once"
     interval_s = Column(Integer, nullable=True)          # interval kind; >= MIN_INTERVAL_S
     cron = Column(String(40), nullable=True)             # cron kind; 5-field expression
+    # Migration 0118: once kind; when it runs (utc-naive). NULL for the others.
+    run_at = Column(DateTime, nullable=True)
     enabled = Column(Boolean, nullable=False, default=True)
+    # Once kind: when its own run began, written with that run's row and nowhere else, so set means its time is used up.
     last_fired_at = Column(DateTime, nullable=True)
     next_due_at = Column(DateTime, nullable=True, index=True)
     consecutive_failures = Column(Integer, nullable=False, default=0)
@@ -781,7 +889,7 @@ class SshAudit(Base):
 # Keep Base and legacy classes import-compatible while registering the new tables.
 from server.db.companion_models import (  # noqa: E402,F401
     ContextReceiptRecord, ConversationContext, MemoryDeletion, MemoryEntry, MemoryMigrationReport,
-    MemoryRevision, MemorySource, MemoryStoreState, MemorySuppression, Project,
+    MemoryRead, MemoryRevision, MemorySource, MemoryStoreState, MemorySuppression, Project,
     ProjectCheckpoint, ProjectEvent, ProjectLevel,
 )
 from server.db.task_models import (  # noqa: E402,F401

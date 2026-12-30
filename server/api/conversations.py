@@ -11,11 +11,16 @@ from sqlalchemy import delete, func, select
 from server.auth import require_auth
 from server.db.session import get_session
 from server.db.models import (
+    AppEvent,
+    ApprovalEvent,
     ArslanMessage,
     ArslanSummary,
     ConversationEvent,
     DistilledSession,
+    MemoryRead,
+    MemorySuppression,
     PermissionGrant,
+    Run,
 )
 from server.schemas import (
     ConversationListItem,
@@ -23,12 +28,9 @@ from server.schemas import (
     RecapOut,
     ScopeUsageOut,
 )
+from server.services import conversation_titles
 
 router = APIRouter(dependencies=[Depends(require_auth)])
-
-
-#: How much of the opening message becomes the recovered conversation's name.
-_TITLE_CHARS = 60
 
 
 @router.get("/conversations", response_model=list[ConversationListItem])
@@ -70,28 +72,12 @@ async def conversation_list(db: AsyncSession, *, quick: bool = False, sub: bool 
     )).all()
     if not agg:
         return []
-    # Titles from the first USER message per conversation — not simply the
-    # first message, which is often Arslan's greeting and would name every
-    # recovered conversation the same thing.
-    first_user = (await db.execute(
-        select(ArslanMessage.conversation_id, func.min(ArslanMessage.id))
-        .where(ArslanMessage.role == "user")
-        .group_by(ArslanMessage.conversation_id)
-    )).all()
-    ids = [mid for _, mid in first_user]
-    bodies = {}
-    if ids:
-        rows = (await db.execute(
-            select(ArslanMessage.id, ArslanMessage.content)
-            .where(ArslanMessage.id.in_(ids))
-        )).all()
-        by_msg = dict(rows)
-        bodies = {cid: (by_msg.get(mid) or "") for cid, mid in first_user}
-
+    names = await conversation_titles.shown(db, [cid for cid, _, _ in agg])
     out = [
         ConversationListItem(
             conversation_id=cid,
-            title=" ".join((bodies.get(cid) or "").split())[:_TITLE_CHARS],
+            title=names.get(cid, ("", None))[0],
+            title_by=names.get(cid, ("", None))[1],
             message_count=int(n),
             last_at=last.isoformat() if last else None,
         )
@@ -122,7 +108,7 @@ async def conversation_list(db: AsyncSession, *, quick: bool = False, sub: bool 
         [c.conversation_id for c in out if kinds.get(c.conversation_id) == "sub"])))).all() if sub else []
     parents = {cid: parent for cid, parent, _ in sub_rows}
     from server.services import background_jobs, sub_sessions
-    # SUB5c (#819's list): one a restart found queued has no job of its own to say so; its row says interrupted.
+    # SUB5c (#819's list): one whose job a restart found with no task row has nothing else to say so; its row says interrupted.
     cut_short = {cid for cid, _, state in sub_rows if state == sub_sessions.INTERRUPTED}
     # SUB5d: a sub-session whose job has finished but whose report isn't delivered yet still counts as at work (the
     # delete refuses it with 409 `sub_sessions_running`), so its row reads working, marked `reporting`.
@@ -249,9 +235,9 @@ async def delete_conversation(
     """Purge a conversation's OWN rows across the FK-less `conversation_id` tables.
     Deliberately KEEPS `runs` + `usage_ledger` (audit/diagnosis
     and cost-accounting data must survive conversation deletion, mirroring how audit
-    rows survive spawn deletion; so does the permission ledger, `approval_events`, which
-    keeps its own 90 days). The conversation's permission grants go with it: they were
-    only ever for this conversation.
+    rows survive spawn deletion). The conversation's permission grants go with it: they were
+    only ever for this conversation. So do its rows of the permission ledger (the owner's decision,
+    2026-12-24); one written later goes too (`permission_store.record`). "Always" rules stay.
     Auth-gated (inherited from the router-level require_auth dependency).
 
     SUB5a: its context row is left a tombstone in the same commit, with nothing of its settings (a child read them
@@ -290,16 +276,32 @@ async def delete_conversation(
         res = await db.execute(
             delete(model).where(model.conversation_id.in_(ids)))
         deleted[model.__tablename__] = res.rowcount or 0
+    for model in (MemoryRead, AppEvent, ApprovalEvent):
+        await db.execute(delete(model).where(model.conversation_id.in_(ids)))
+    await db.execute(delete(MemorySuppression).where(       # the digests of its undone words (turn_undo._keep_digests)
+        MemorySuppression.source_kind == "undone_words", MemorySuppression.entry_id.in_(ids)))
+    await conversation_titles.forget(db, ids)
+    # Its runs stay (above), but not the paths of what they moved to the Trash (`trashed_items`), nor the pages they opened.
+    from server.services import move_to_trash, opened_pages
+    runs = select(Run.id).where(Run.conversation_id.in_(ids))
+    await move_to_trash.forget(db, runs)
+    await opened_pages.forget(db, runs)
     # Not removed: left a tombstone, which refuses the id from then on, also after a restart (`subs.tombstone`).
     deleted[ConversationContext.__tablename__] = await subs.tombstone(db, ids)
-    await db.commit()
+    from server.services import run_redact
+    with run_redact.messages_go():
+        await db.commit()
     # D4: the pictures pasted into it, saved with it (server/services/pasted_images.py), go with its messages.
-    from server.services import pasted_images
+    from server.services import net_policy, pasted_images
     for gone in ids:
+        net_policy.forget_replayed(gone)
         await asyncio.to_thread(pasted_images.delete, gone)
     # So do the pictures connected servers' tools returned in it; its runs' other files stay.
     from server.mcp import pictures
     await pictures.forget(db, ids)
+    # And the text of the documents it read, kept in memory.
+    from server.services import last_read
+    last_read.forget(ids)
     return {"ok": True, "deleted": deleted, **({"kept": kept} if kept else {})}
 
 
@@ -363,6 +365,40 @@ async def clear_conversation_model(conversation_id: str, db: AsyncSession = Depe
     return {"choice": None, "effective": await llm_factory.effective_choice(db, conversation_id)}
 
 
+class ConversationTitleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(max_length=2000)          # as sent; what is left of it is held to MAX_CHARS
+
+
+@router.put("/conversations/{conversation_id}/title")
+async def rename_conversation(conversation_id: str, body: ConversationTitleIn, db: AsyncSession = Depends(get_session)) -> dict:
+    """The user's name for a conversation, also one with no message yet; Arslan never replaces it."""
+    _checked_id(conversation_id)
+    title = conversation_titles.cleaned(body.title)
+    if not title or len(title) > conversation_titles.MAX_CHARS:
+        raise HTTPException(422, detail={"code": "invalid_title"})
+    if not await conversation_titles.rename(db, conversation_id, title):
+        raise HTTPException(404, detail={"code": "conversation_not_found"})
+    return {"conversation_id": conversation_id, "title": title}
+
+
+class HeldTitle(BaseModel):
+    conversation_id: str
+    title: str
+    by: Literal["arslan", "user"]
+
+
+class HeldTitlesIn(BaseModel):
+    titles: list[HeldTitle] = Field(max_length=10_000)
+
+
+# DELETE-BY: v0.1.75, with `conversation_titles.hand_over`: by then every window has handed its names over.
+@router.post("/conversations/titles")
+async def hand_over_titles(body: HeldTitlesIn, db: AsyncSession = Depends(get_session)) -> dict:
+    await conversation_titles.hand_over(db, [(held.conversation_id, held.title, held.by) for held in body.titles])
+    return {"ok": True}
+
+
 class PermissionModeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["plan", "ask", "ask_risky", "full_access"]
@@ -371,17 +407,19 @@ class PermissionModeIn(BaseModel):
 async def _permission_mode_out(db: AsyncSession, conversation_id: str) -> dict:
     """S5a: `own` (null = the default), `chosen` (own, or the default, narrowed by a parent for a sub-session), `mode`
     (what applies now), `fallback` (why "ask_risky" runs as "ask": sandbox_off | home_folder), `ask_reason` (why it is
-    "ask" though nobody chose that: default_unread | chain_unread; shown only) and `undo_off` (#1266 row 3: undo can't
-    save this folder, so its changes can't be undone; nothing asks more for it).
+    "ask" though nobody chose that: default_unread | chain_unread; shown only), `undo_off` (#1266 row 3: undo can't
+    save this folder, so its changes can't be undone; nothing asks more for it) and `no_sandbox` (the sandbox can't start
+    on this Mac, whatever the switch in Settings says).
     SIDE-1 (#910 review): a side chat has no `own` or `previous`, whatever its row stores; `chosen` is its parent's."""
     from server.db.companion_models import ConversationContext
-    from server.services import permissions, phone_ids, sub_sessions
+    from server.services import command_sandbox, permissions, phone_ids, sub_sessions
     row = await db.get(ConversationContext, conversation_id)
     state = await permissions.mode_for(conversation_id)
     mine = row is not None and phone_ids.kind_of(conversation_id, row.kind) != sub_sessions.SIDE
     reason = await permissions.ask_reason(conversation_id) if state.chosen == "ask" else ""
     return {"own": row.permission_mode if mine else None, "chosen": state.chosen, "mode": state.mode,
-            "fallback": state.fallback, "ask_reason": reason, "undo_off": state.undo_off, "previous": row.previous_mode if mine else None}
+            "fallback": state.fallback, "ask_reason": reason, "undo_off": state.undo_off,
+            "no_sandbox": not command_sandbox.available(), "previous": row.previous_mode if mine else None}
 
 
 def _checked_id(conversation_id: str) -> None:

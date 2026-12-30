@@ -65,12 +65,12 @@ describe("the opened list (New-7)", () => {
     expect(within(row).getByTestId("step-reason")).toHaveTextContent('process.ra_reasonNotFound:{"program":"pandoc"}');
   });
 
-  it("a sandbox-stopped step: amber dot and 被沙盒拦下, no failure words", () => {
+  it("a sandbox-stopped step: a dark dot, not the red of a failure, and 被沙盒拦下, no failure words", () => {
     render(<ProcessList live={[run("cp a.pdf ~/Shared/", { status: "error" }, { exit_code: 1, sandbox_denied: true,
       said: "cp: Operation not permitted" })]} />);
     const row = screen.getByTestId("process-step");
     expect(row).toHaveAttribute("data-state", "sandbox");
-    expect(row.querySelector("[data-dot]")).toHaveClass("bg-warning");
+    expect(row.querySelector("[data-dot]")).toHaveClass("bg-foreground");
     expect(within(row).getByTestId("step-tag")).toHaveTextContent("process.ra_tagSandbox");
     expect(within(row).queryByTestId("step-reason")).toBeNull();
   });
@@ -136,28 +136,24 @@ describe("failure reasons are fixed words from the record, else the program's ow
   });
 });
 
-describe("the collapsed pill (New-5, variant 4)", () => {
+describe("the line under a finished reply", () => {
   const summary = { steps: 5, failed: 0, ms: 41_000, usage: null };
   const tools = (...names: [string, boolean?, boolean?][]) => names.map(([tool, failed = false, sandbox = false]) => ({ tool, failed, sandbox }));
 
-  it("one icon per kind, in order of first use, three at most then +N, then 5 步 · 41 秒", () => {
-    render(<StepPill summary={summary} open={false} onToggle={vi.fn()}
-      tools={tools(["list_dir"], ["read_file"], ["search_files"], ["run_command"], ["web_search"])} />);
-    const icons = [...screen.getByTestId("pill-icons").querySelectorAll("[data-kind]")].map((i) => i.getAttribute("data-kind"));
-    expect(icons).toEqual(["folder", "file", "command"]);
-    expect(screen.getByTestId("pill-more")).toHaveTextContent("+1");
-    expect(screen.getByTestId("pill-text")).toHaveTextContent('process.steps:{"count":5} · process.ra_sec:{"s":41}');
-    expect(screen.getByTestId("reply-steps").className).toContain("min-h-11");          // 44 px high
+  it("is quiet text, 5 步 · 41 秒: no icons and no fill until it is pointed at or open", () => {
+    const { rerender } = render(<StepPill summary={summary} open={false} onToggle={vi.fn()} tools={tools(["list_dir"], ["run_command"])} />);
+    const line = screen.getByTestId("reply-steps");
+    expect(screen.getByTestId("pill-text").textContent).toBe('process.steps:{"count":5} · process.ra_sec:{"s":41}');
+    expect(line.querySelectorAll("svg")).toHaveLength(1);              // the chevron alone
+    expect(line.className).not.toMatch(/(^| )bg-/);
+    rerender(<StepPill summary={summary} open onToggle={vi.fn()} tools={tools(["list_dir"])} />);
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    expect(line).toHaveClass("text-foreground");
   });
 
-  it("#1361: a failed step is counted in neutral grey, with no red ring; opened, that step is still marked red", () => {
+  it("#1361: a failed step is counted in neutral grey; opened, that step is still marked red", () => {
     render(<StepPill summary={{ ...summary, failed: 1 }} open={false} onToggle={vi.fn()}
       tools={tools(["list_dir"], ["read_file"], ["run_command", true])} />);
-    const cmd = screen.getByTestId("pill-icons").querySelector("[data-kind=command]")!;
-    const ok = screen.getByTestId("pill-icons").querySelector("[data-kind=file]")!;
-    expect(cmd).toHaveAttribute("data-mark", "failed");                // the words still say which kind failed
-    expect(cmd.className).not.toMatch(/danger/);
-    expect(cmd.className).toBe(ok.className);                          // drawn like a kind that worked
     const count = screen.getByTestId("pill-failed");
     expect(count).toHaveTextContent('process.failed:{"count":1}');
     expect(count.className).not.toMatch(/danger|warning/);
@@ -170,26 +166,24 @@ describe("the collapsed pill (New-5, variant 4)", () => {
     expect(within(failedRow).getByTestId("step-tag").firstChild).toHaveClass("text-danger");
   });
 
-  it("a sandbox-stopped step rings its kind amber and says 1 步被沙盒拦下 in amber, not 没成", () => {
+  it("a step the sandbox stopped is counted as 1 步被沙盒拦下, not 没成, without opening the list", () => {
     render(<StepPill summary={{ ...summary, failed: 1, sandboxed: 1 }} open={false} onToggle={vi.fn()}
       tools={tools(["list_dir"], ["run_command", false, true])} />);
-    expect(screen.getByTestId("pill-icons").querySelector("[data-kind=command]")).toHaveAttribute("data-mark", "sandbox");
     expect(screen.getByTestId("pill-sandboxed")).toHaveTextContent('process.ra_sandboxed:{"count":1}');
-    expect(screen.getByTestId("pill-sandboxed")).toHaveClass("text-warning");
     expect(screen.queryByTestId("pill-failed")).toBeNull();
   });
 
-  it("names which kind failed or was stopped, so the ring is never colour alone", () => {
+  it("the button's name says every kind used, and which failed or was stopped; so does its hover text", () => {
     render(<StepPill summary={{ ...summary, failed: 2, sandboxed: 1 }} open={false} onToggle={vi.fn()}
       tools={tools(["list_dir"], ["run_command", true], ["web_search", false, true])} />);
-    expect(screen.getByTestId("pill-icons")).toHaveAttribute("aria-label", 'process.ra_used:{"list":"process.ra_kind_folder'
-      + 'process.group_joinprocess.ra_kind_command · process.ra_tagFailedprocess.group_joinprocess.ra_kind_web · process.ra_tagSandbox"}');
-  });
-
-  it("names the icons for a screen reader, so the row is never pictures alone", () => {
-    render(<StepPill summary={summary} open={false} onToggle={vi.fn()} tools={tools(["list_dir"], ["run_command"])} />);
-    expect(screen.getByTestId("pill-icons")).toHaveAttribute("aria-label",
-      'process.ra_used:{"list":"process.ra_kind_folderprocess.group_joinprocess.ra_kind_command"}');
+    const used = 'process.ra_used:{"list":"process.ra_kind_folder'
+      + 'process.group_joinprocess.ra_kind_command · process.ra_tagFailedprocess.group_joinprocess.ra_kind_web · process.ra_tagSandbox"}';
+    const line = screen.getByTestId("reply-steps");
+    expect(line).toHaveAttribute("title", used);
+    expect(line).toHaveAccessibleName(expect.stringContaining(used));
+    expect(line).toHaveAccessibleName(expect.stringContaining('process.failed:{"count":1}'));
+    // the counts themselves are on screen, not only in the name
+    expect(screen.getByTestId("pill-text")).toHaveTextContent('process.failed:{"count":1} · process.ra_sandboxed:{"count":1}');
   });
 
   it("the model name stays at the row's right, after the pill", () => {

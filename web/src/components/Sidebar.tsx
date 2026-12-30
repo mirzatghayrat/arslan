@@ -1,7 +1,6 @@
-import BrandMark from './BrandMark';
 import React, { useEffect, useRef, useState } from "react";
 import type { Section } from "../lib/sections";
-import { MessageSquare, Settings2, Plus, ChevronDown, ChevronUp, ChevronRight, Boxes, Network, Archive, Folder, FolderOpen, Activity, PanelLeft, Clock } from "lucide-react";
+import { Plus, ChevronDown, ChevronUp, ChevronRight, Archive, Folder, SquarePen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import ThreadRowMenu from "./ThreadRowMenu";
 import RenameInput from "./RenameInput";
@@ -13,11 +12,12 @@ import { mostUrgent, waitingLabel, type ConversationMeta } from "../lib/conversa
 import { groupByDay, newestFirst } from "../lib/sidebarOrder";
 import { useRecency } from "../stores/recencyStore";
 import { useSidebar } from "../stores/sidebarStore";
-export { COLLAPSED_KEY } from "../stores/sidebarStore";
 import { Smartphone } from "lucide-react";
 import SubStatusIcon from "./SubStatusIcon";
 import { ancestors, buildForest, descendants, startsOpen, subStatus } from "../lib/subTree";
 import { isSearchKey, SearchField, SearchResults } from "./SidebarSearch";
+import RailButton from "./rail/RailButton";
+import { useRailPanel, type RailSpace } from "./rail/useRailPanel";
 
 interface ArslanThread { id: string; title: string; archived?: boolean; temporary?: boolean; defaultTitle?: boolean; projectId?: string }
 /** A project the sidebar can group under (0.1.58 §4). */
@@ -28,7 +28,7 @@ export const SIDEBAR_PROJECTS = 8;
 /** Conversations shown under an expanded project before "全部 N 个". */
 export const PROJECT_CHATS = 5;
 const OPEN_KEY = "arslan_sidebar_projects_open";
-/** SB1: ⌃⌘S, Apple's standard Show/Hide Sidebar (unused elsewhere in Arslan: no key handler or native menu item takes it). */
+/** SB1: ⌃⌘S, Apple's standard Show/Hide Sidebar: it brings the conversation list out and puts it away (unused elsewhere in Arslan: no key handler or native menu item takes it). */
 export function isToggleSidebarKey(event: KeyboardEvent): boolean {
   return event.ctrlKey && event.metaKey && !event.altKey && !event.shiftKey && (event.code === "KeyS" || event.key.toLowerCase() === "s");
 }
@@ -45,9 +45,7 @@ interface SidebarProps {
   onUnarchiveThread: (id: string) => void; onDeleteThread: (id: string) => void;
   backendStatus: BackendStatus;
   onOpenConversation?: (conversationId: string) => void;
-  /** INB5: what is waiting on you, counted once by the server (conversations, projects, scheduled tasks), on Progress. */
-  waiting?: number;
-  /** INB3: something on the Scheduled page needs a look. */
+  /** INB3: something on the Scheduled page needs a look. Its button says so; only Conversations and Projects show it (owner, 2026-12-23). */
   scheduledDot?: boolean;
   /** Each conversation's kind and state (GET /conversations), for the glyphs and the Remote trace. */
   meta?: Record<string, ConversationMeta>;
@@ -63,10 +61,15 @@ interface SidebarProps {
 }
 /** SB1-2: what a dragged conversation row carries, so a project header takes only a conversation. */
 const DRAG_TYPE = "application/x-arslan-conversation";
+/**
+ * The rail (owner, 2026-12-23): icons at the window's left edge, never folded and never widened. The conversations and the projects
+ * come out as a list floating over the page when the pointer, or the right arrow key, reaches their icon (rail/useRailPanel).
+ * An icon shows one thing about its contents, that something in there waits for the user; how many and what is in the list.
+ */
 export default function Sidebar(props: SidebarProps) {
   const { threads, activeThreadId, onSelectThread, onAddThread,
     activeSection, onChangeSection, onArchiveThread, onUnarchiveThread,
-    onDeleteThread, backendStatus, onOpenConversation, waiting = 0, scheduledDot = false, meta = {},
+    onDeleteThread, backendStatus, onOpenConversation, scheduledDot = false, meta = {},
     projects = [], onStartInProject, onOpenProject, onMoveToProject, onPinThread, onRenameThread } = props;
   const { t, i18n } = useTranslation();
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -74,35 +77,37 @@ export default function Sidebar(props: SidebarProps) {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [openMonths, setOpenMonths] = useState<string[]>([]);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
-  const collapsed = useSidebar((s) => s.collapsed);
-  const setCollapsed = useSidebar((s) => s.setCollapsed);
   const touched = useRecency((s) => s.touched);
   const pins = useSidebar((s) => s.pins);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const [searchAsked, setSearchAsked] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const rail = useRailPanel(menuFor !== null || renaming !== null || dragging);
+  const { show, shut } = rail;
+  const openRef = useRef(rail.open);
+  useEffect(() => { openRef.current = rail.open; }, [rail.open]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (isSearchKey(event)) {          // the search field, shown first if the sidebar is hidden
+      if (isSearchKey(event)) {          // the search field, on the conversation list
         event.preventDefault();
-        if (useSidebar.getState().collapsed) useSidebar.getState().setCollapsed(false);
+        show("chat");
         setSearchAsked(n => n + 1);
         return;
       }
       if (!isToggleSidebarKey(event)) return;
       event.preventDefault();
-      const state = useSidebar.getState();
-      state.setCollapsed(!state.collapsed);
+      if (openRef.current === "chat") shut(); else { show("chat"); setSearchAsked(n => n + 1); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [show, shut]);
   useEffect(() => {
-    if (!searchAsked || collapsed) return;
+    if (!searchAsked) return;
     searchRef.current?.focus();
     searchRef.current?.select();
-  }, [searchAsked, collapsed]);
+  }, [searchAsked]);
   // SB1: last activity, the later of this window's (a message sent, a reply, a new conversation) and
   // the server's. null = no time yet (a new conversation before its first message): newest.
   const at = (thread: ArslanThread): number | null => {
@@ -123,17 +128,25 @@ export default function Sidebar(props: SidebarProps) {
   live.forEach((thread, i) => { const p = projectOf(thread); if (p && !rank.has(p)) rank.set(p, i); });
   const ranked = [...projects].sort((a, b) =>
     (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+  // Whether it, or a sub-session under it, waits for the user. Such a conversation comes first in the list, under its own heading
+  // and nowhere else; one in a project listed above is found there. The archived ones are here too: they have no other way in
+  // (INB5b-2's review, F5). Conversations' icon says so exactly when this group has a row, Projects' when one of its rows waits.
+  const waits = (id: string) => [id, ...descendants(id, forest)].some(one => meta[one]?.state === "waiting");
   // INB5b-3 ("Not covered" in PR 590): a project with a conversation waiting on you is listed even past the most recent few, so what
   // the badge on Progress counts always has a row to open.
-  const waitingProjects = new Set(live.filter(thread => meta[thread.id]?.state === "waiting").map(projectOf));
+  const waitingProjects = new Set(live.filter(thread => waits(thread.id)).map(projectOf));
   const shownProjects = [...ranked.slice(0, SIDEBAR_PROJECTS), ...ranked.slice(SIDEBAR_PROJECTS).filter(p => waitingProjects.has(p.id))];
   const grouped = new Set(shownProjects.map(p => p.id));
   // 最近 keeps only conversations that are not under a project shown above.
   // SB1-2: pinned, by this window's latest choice, else the server's; a conversation in a project stays in its
   // project, so only one outside any can be pinned (the row menu offers the pin there only).
   const isPinned = (thread: ArslanThread) => !projectOf(thread) && (pins[thread.id] ?? meta[thread.id]?.pinned ?? false);
-  const pinnedThreads = live.filter(isPinned);                 // newest first, as `live` is
-  const activeThreads = live.filter(thread => !grouped.has(projectOf(thread) ?? "") && !isPinned(thread));
+  const tops = newestFirst(threads.filter(thread => !(thread.id in forest.parentOf)), at);
+  const waitingThreads = tops.filter(thread => waits(thread.id) && (thread.archived || !grouped.has(projectOf(thread) ?? "")));
+  const waitingIds = new Set(waitingThreads.map(thread => thread.id));
+  const waitingInProjects = live.filter(thread => waits(thread.id) && grouped.has(projectOf(thread) ?? ""));
+  const pinnedThreads = live.filter(thread => isPinned(thread) && !waitingIds.has(thread.id));                 // newest first, as `live` is
+  const activeThreads = live.filter(thread => !grouped.has(projectOf(thread) ?? "") && !isPinned(thread) && !waitingIds.has(thread.id));
   const sections = groupByDay(activeThreads, at, new Date(), i18n?.resolvedLanguage || i18n?.language);
   // The month holding the open conversation opens with it, once per conversation (⓪Plan's review of
   // PR 543): the open row is never hidden in a fold; the user can still fold it again.
@@ -159,18 +172,13 @@ export default function Sidebar(props: SidebarProps) {
       return next;
     });
   }
-  const archivedThreads = threads.filter(thread => thread.archived && !(thread.id in forest.parentOf));
-  // INB5b-2's review (F5): a card in an archived conversation has no other way in (a notice and the Island refuse an archived one),
-  // so the fold says something in it waits on you.
-  const archivedWaiting = archivedThreads.filter(thread => meta[thread.id]?.state === "waiting").length;
+  const archivedThreads = threads.filter(thread => thread.archived && !(thread.id in forest.parentOf) && !waitingIds.has(thread.id));
   // 0.1.44 one Arslan: the sidebar lists conversations only; former experts are
   // turned into skills from Capabilities.
-  const navClass = (active: boolean) => `w-full flex items-center gap-2.5 rounded-lg border-l-2 px-3 py-2 text-left text-xs transition-colors ${active
-    ? "border-primary bg-primary/10 text-foreground" : "border-transparent text-muted-foreground hover:bg-foreground/[0.03] hover:text-foreground"}`;
-  const rowClass = (active: boolean) => `relative w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-left cursor-pointer group border-l-2 border-transparent ${active
-    ? "bg-gradient-to-r from-primary/15 to-transparent text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.02]"}`;
-  const marker = <span aria-hidden className="absolute left-0 top-1/2 -translate-y-1/2 h-4 w-[2px] bg-primary" />;
-  function openThread(id: string) { onSelectThread(id); onChangeSection("arslan"); }
+  const rowClass = (active: boolean) => `relative w-full flex items-center gap-2.5 px-3 py-[7px] rounded-[9px] text-[13px] text-left cursor-pointer group text-foreground ${active
+    ? "bg-fill font-medium" : "hover:bg-foreground/[0.04]"}`;
+  function go(section: Section) { shut(); onChangeSection(section); }
+  function openThread(id: string) { shut(); onSelectThread(id); onChangeSection("arslan"); }
   // Search: a result opens like a row does, and a sub-session's tree opens down to it, as for the open conversation.
   const searched = query.trim().replace(/\s+/g, " ");
   function openResult(id: string) {
@@ -194,7 +202,8 @@ export default function Sidebar(props: SidebarProps) {
     const row = <div key={thread.id} id={`active-thread-btn-${thread.id}`} role="button" tabIndex={0}
       data-depth={depth || undefined} style={depth ? { paddingLeft: 12 + depth * 14 } : undefined}
       draggable={draggable || undefined}
-      onDragStart={draggable ? event => { event.dataTransfer.setData(DRAG_TYPE, thread.id); event.dataTransfer.effectAllowed = "move"; } : undefined}
+      onDragStart={draggable ? event => { event.dataTransfer.setData(DRAG_TYPE, thread.id); event.dataTransfer.effectAllowed = "move"; setDragging(true); } : undefined}
+      onDragEnd={draggable ? () => setDragging(false) : undefined}
       onClick={() => { if (!editing) openThread(thread.id); }} onKeyDown={event => {
         if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openThread(thread.id); }
@@ -202,7 +211,7 @@ export default function Sidebar(props: SidebarProps) {
       }}
       onContextMenu={renameable ? event => { event.preventDefault(); setMenuFor(thread.id); } : undefined}
       className={rowClass(active)}>
-      {active && marker}{depth === 0 && <ConversationGlyph meta={meta[thread.id]} />}
+      {depth === 0 && <ConversationGlyph meta={meta[thread.id]} />}
       {editing && onRenameThread
         ? <RenameInput value={title} testId={`thread-rename-input-${thread.id}`}
             onRename={next => onRenameThread(thread.id, next)}
@@ -234,31 +243,34 @@ export default function Sidebar(props: SidebarProps) {
   function toggleMonth(id: string) {
     setOpenMonths(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
   }
-  const heading = (key: string) => <div className="mb-1 mt-2 px-3 text-xs text-muted-foreground first:mt-0" data-testid={`sidebar-section-${key}`}>
+  const heading = (key: string) => <div className="mb-1 mt-3 px-3 text-xs text-muted-foreground first:mt-0" data-testid={`sidebar-section-${key}`}>
     {t(`sidebar.${key}`)}</div>;
   function renderProject(project: SidebarProject) {
     const open = openProjects.includes(project.id);
     const chats = live.filter(thread => projectOf(thread) === project.id);      // newest first (SB1)
+    // A sub-session that waits counts too, as on the rail's icon.
+    const asking = chats.flatMap(thread => [thread.id, ...descendants(thread.id, forest)]).filter(id => meta[id]?.state === "waiting");
     // INB4: the row carries its most urgent conversation: waiting, then working, then done, not seen.
-    const urgent = (["waiting", "working", "done_unseen"] as const).find(state => chats.some(thread => meta[thread.id]?.state === state));
+    const urgent = (["waiting", "working", "done_unseen"] as const).find(state =>
+      state === "waiting" ? asking.length > 0 : chats.some(thread => meta[thread.id]?.state === state));
     // INB5b-3: and what it waits on, rolled up the same way: the bell only when every waiting conversation under it waits on a
     // reminder (⓪Plan's review of PR 614, N1).
     const waitingOn = urgent === "waiting"
-      ? mostUrgent(chats.filter(thread => meta[thread.id]?.state === "waiting").map(thread => meta[thread.id]?.waitingOn)) : undefined;
+      ? mostUrgent(asking.map(id => meta[id]?.waitingOn)) : undefined;
     const takes = (event: React.DragEvent) => Boolean(onMoveToProject) && event.dataTransfer.types.includes(DRAG_TYPE);
     return <div key={project.id} data-testid={`sidebar-project-${project.id}`}>
       <div data-testid={`sidebar-project-drop-${project.id}`} data-drop={dropTarget === project.id || undefined}
         onDragOver={event => { if (!takes(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropTarget(project.id); }}
         onDragLeave={() => setDropTarget(prev => (prev === project.id ? null : prev))}
         onDrop={event => {
-          setDropTarget(null);
+          setDropTarget(null); setDragging(false);
           const id = event.dataTransfer.getData(DRAG_TYPE);
           if (!takes(event) || !id) return;
           event.preventDefault();
           // Refused while the conversation runs, as the menu's move is: App shows today's "move failed" notice.
           if (projectOf(threads.find(thread => thread.id === id) ?? { id: "", title: "" }) !== project.id) onMoveToProject?.(id, project.id);
         }}
-        className={`group flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-foreground hover:bg-foreground/[0.02] ${dropTarget === project.id ? "bg-primary/10 ring-1 ring-primary/40" : ""}`}>
+        className={`group flex items-center gap-1.5 rounded-[9px] px-2 py-1.5 text-[13px] text-foreground hover:bg-foreground/[0.04] ${dropTarget === project.id ? "bg-primary/10 ring-1 ring-primary/40" : ""}`}>
         <button type="button" aria-expanded={open} onClick={() => toggleProject(project.id)}
           data-testid={`sidebar-project-toggle-${project.id}`} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
           {open ? <ChevronDown size={12} className="shrink-0 text-subtle-foreground" /> : <ChevronRight size={12} className="shrink-0 text-subtle-foreground" />}
@@ -269,7 +281,7 @@ export default function Sidebar(props: SidebarProps) {
             {urgent === "done_unseen" ? <span aria-hidden className="h-[7px] w-[7px] rounded-full bg-info-strong" />
               : <ConversationGlyph meta={{ kind: "task", state: urgent, origin: "mac", files: 0, waitingOn }} size={13} />}</span>}
         </button>
-        {onStartInProject && <button type="button" onClick={() => onStartInProject(project.id)}
+        {onStartInProject && <button type="button" onClick={() => { shut(); onStartInProject(project.id); }}
           aria-label={t("sidebar.newInProject", { name: project.name })} title={t("sidebar.newInProject", { name: project.name })}
           data-testid={`sidebar-project-new-${project.id}`}
           className="shrink-0 rounded p-0.5 text-subtle-foreground opacity-0 hover:bg-primary/10 hover:text-primary-text focus:opacity-100 group-hover:opacity-100">
@@ -277,63 +289,93 @@ export default function Sidebar(props: SidebarProps) {
       </div>
       {open && <div className="space-y-0.5 pl-4">
         {chats.slice(0, PROJECT_CHATS).map(thread => renderThread(thread, false))}
-        {chats.length > PROJECT_CHATS && onOpenProject && <button type="button" onClick={() => onOpenProject(project.id)}
+        {chats.length > PROJECT_CHATS && onOpenProject && <button type="button" onClick={() => { shut(); onOpenProject(project.id); }}
           data-testid={`sidebar-project-all-${project.id}`} className="px-3 py-1 text-[11px] text-subtle-foreground hover:text-foreground">
           {t("sidebar.allInProject", { count: chats.length })} ›</button>}
       </div>}
     </div>;
   }
-  const toggleLabel = t(collapsed ? "sidebar.show" : "sidebar.hide");
-  // SB1: collapsed, only the show button stays, beside the window's traffic lights (the mirror of the
-  // workbench's PanelRight at the top right, user 2026-10-30).
-  if (collapsed) return <button type="button" onClick={() => setCollapsed(false)} data-testid="sidebar-show"
-    aria-label={toggleLabel} title={`${toggleLabel} (⌃⌘S)`}
-    className="fixed left-[78px] top-[9px] z-50 rounded-md p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
-    <PanelLeft size={15} /></button>;
-  return <aside className="relative z-40 flex h-full w-52 shrink-0 select-none flex-col border-r border-border bg-sidebar/95 lg:w-60">
-    <div data-testid="window-chrome-strip" data-tauri-drag-region="deep" className="relative h-[41px] shrink-0">
-      <button type="button" onClick={() => setCollapsed(true)} data-testid="sidebar-hide" aria-label={toggleLabel}
-        title={`${toggleLabel} (⌃⌘S)`}
-        className="absolute right-2 top-[9px] rounded-md p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
-        <PanelLeft size={15} /></button>
-    </div>
-    <div data-tauri-drag-region="deep" className="flex shrink-0 items-center gap-3 px-5 pb-3">
-      <BrandMark alt="Arslan" className="h-9 w-9 object-contain" draggable={false} />
-      <h1 className="text-sm font-semibold">Arslan</h1>
-    </div>
-    <div className="flex min-h-0 flex-1 flex-col px-2">
-      <button id="btn-add-arslan-thread-primary" onClick={onAddThread} className={navClass(false)}>
-        <Plus size={15} /><span>{t("workspace.newConversation")}</span>
-      </button>
-      <nav aria-label={t("workspace.navigation")} className="mt-2 shrink-0 space-y-1">
-        <button id="nav-btn-projects-deck" onClick={() => onChangeSection("projects")} className={navClass(activeSection === "projects")}>
-          <FolderOpen size={15} /><span>{t("companion.projects")}</span></button>
-        <button id="nav-btn-scheduled-deck" onClick={() => onChangeSection("scheduled")} className={navClass(activeSection === "scheduled")}>
-          <Clock size={15} /><span className="flex-1">{t("nav.scheduled")}</span>
-          {scheduledDot && <span role="img" aria-label={t("scheduledPage.attention")} data-testid="scheduled-dot"
-            className="h-2 w-2 rounded-full bg-warning" />}</button>
-        <button id="nav-btn-brain-deck" onClick={() => onChangeSection("brain")} className={navClass(activeSection === "brain")}>
-          <Network size={15} /><span>{t("companion.memory")}</span></button>
-        <button id="nav-btn-capabilities-deck" onClick={() => onChangeSection("capabilities")} className={navClass(activeSection === "capabilities")}>
-          <Boxes size={15} /><span className="flex-1">{t("sidebar.capabilities")}</span></button>
+  const { open, space } = rail;
+  const railKeys = (event: React.KeyboardEvent) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>("[data-rail-button]");
+    if (!button) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const all = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("[data-rail-button]"));
+      all[(all.indexOf(button) + (event.key === "ArrowDown" ? 1 : -1) + all.length) % all.length].focus();
+    } else if (event.key === "ArrowRight" && button.hasAttribute("aria-expanded")) {
+      event.preventDefault();
+      const next: RailSpace = button.id === "nav-btn-projects-deck" ? "projects" : "chat";
+      show(next);
+      // Drawn by then, so it can take the focus.
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-rail-list="${next}"] :is(button, [role="button"])`)?.focus());
+    }
+  };
+  const panelKeys = (event: React.KeyboardEvent) => {
+    if (event.key !== "Escape" || menuFor !== null || renaming !== null) return;
+    if (event.target instanceof HTMLInputElement && event.target.value) return;       // that Escape clears the search
+    event.preventDefault();
+    event.stopPropagation();
+    shut();
+    document.getElementById(space === "chat" ? "nav-btn-conversations-deck" : "nav-btn-projects-deck")?.focus();
+  };
+  const spoken = (name: string, rows: ArslanThread[]) => rows.length
+    ? t("rail.waitingNamed", { name, what: rows.slice(0, 3).map(thread => threadDisplayTitle(thread, t)).join(", ") }) : undefined;
+  const onIcon = (next: RailSpace | null) => (event: React.PointerEvent) => { if (event.pointerType !== "touch") rail.enterIcon(next); };
+  /** A conversation being dragged brings the list it is carried over. */
+  const onCarried = (next: RailSpace) => (event: React.DragEvent) => { if (event.dataTransfer.types.includes(DRAG_TYPE)) show(next); };
+  const places: Section[] = ["arslan", "projects", "scheduled", "progress", "brain", "capabilities"];
+  const here = open === "chat" ? 0 : open === "projects" ? 1 : places.indexOf(activeSection);
+  const listClass = (name: RailSpace) => `min-h-0 flex-1 flex-col ${space === name ? "flex" : "hidden"}`;
+  const title = "flex h-9 shrink-0 items-center gap-1 pl-3 pr-1 text-[13px] font-semibold text-foreground";
+  return <aside ref={rail.root} {...rail.rootProps} data-testid="rail"
+    className="relative z-40 flex h-full w-[52px] shrink-0 select-none flex-col border-r border-border bg-sidebar">
+    <div data-testid="window-chrome-strip" data-tauri-drag-region="deep" className="relative h-[41px] shrink-0" />
+    <div className="flex min-h-0 flex-1 flex-col items-center gap-1 pb-3 pt-1" onKeyDown={railKeys}>
+      <span id="rail-hint" hidden>{t("rail.openHint")}</span>
+      <nav aria-label={t("workspace.navigation")} className="relative flex flex-col items-center gap-1">
+        {here >= 0 && <span aria-hidden className="rail-here absolute left-0 top-0 h-9 w-9 rounded-[10px] bg-fill" style={{ transform: `translateY(${here * 40}px)` }} />}
+        <RailButton id="nav-btn-conversations-deck" icon="chat" name={t("workspace.conversations")} spoken={spoken(t("workspace.conversations"), waitingThreads)}
+          waiting={waitingThreads.length > 0} current={activeSection === "arslan"} expanded={open === "chat"} describedBy="rail-hint"
+          onPointerEnter={onIcon("chat")} onDragEnter={onCarried("chat")} onClick={() => { if (activeSection !== "arslan") onChangeSection("arslan"); show("chat"); }} />
+        <RailButton id="nav-btn-projects-deck" icon="projects" name={t("companion.projects")} spoken={spoken(t("companion.projects"), waitingInProjects)}
+          waiting={waitingInProjects.length > 0} current={activeSection === "projects"} expanded={open === "projects"} describedBy="rail-hint"
+          onPointerEnter={onIcon("projects")} onDragEnter={onCarried("projects")} onClick={() => go("projects")} />
+        <RailButton id="nav-btn-scheduled-deck" icon="scheduled" name={t("nav.scheduled")} spoken={scheduledDot ? t("rail.scheduledLook") : undefined}
+          current={activeSection === "scheduled"} onPointerEnter={onIcon(null)} onClick={() => go("scheduled")} />
+        <RailButton id="nav-btn-progress-deck" icon="progress" name={t("nav.progress")}
+          current={activeSection === "progress"} onPointerEnter={onIcon(null)} onClick={() => go("progress")} />
+        <RailButton id="nav-btn-brain-deck" icon="memory" name={t("companion.memory")}
+          current={activeSection === "brain"} onPointerEnter={onIcon(null)} onClick={() => go("brain")} />
+        <RailButton id="nav-btn-capabilities-deck" icon="capabilities" name={t("sidebar.capabilities")}
+          current={activeSection === "capabilities"} onPointerEnter={onIcon(null)} onClick={() => go("capabilities")} />
       </nav>
-      <section aria-label={t("workspace.recentConversations")} className="mt-3 flex min-h-0 flex-1 flex-col border-t border-border/50 pt-2">
-        {/* 0.1.47: no "Conversations" nav entry and no second "+" here. The rows below ARE the way
-            back to a conversation (the open one is highlighted), and "New conversation" at the top
-            is the one way to start one. */}
+      <div className="flex-1" />
+      {/* 0.1.50 (user ruling): the connection shows only when it is NOT fine. */}
+      {backendStatus !== "online" && <span role="status" data-testid="backend-status"
+        className={`px-0.5 text-center text-[10px] leading-tight [overflow-wrap:anywhere] ${backendStatus === "offline" ? "text-danger" : "text-muted-foreground"}`}>
+        {t(backendStatus === "offline" ? "common.offline" : "common.connecting")}</span>}
+      <RailButton id="nav-btn-settings-footer" icon="settings" name={t("nav.settings")} current={activeSection === "settings"}
+        onPointerEnter={onIcon(null)} onClick={() => go("settings")} />
+    </div>
+    <div id="rail-panel" data-rail-panel data-testid="rail-panel" data-open={open !== null} inert={open === null}
+      onPointerEnter={rail.enterPanel} onKeyDown={panelKeys}
+      className="rail-panel absolute bottom-2.5 left-[54px] top-[41px] flex w-[256px] flex-col rounded-[14px] border border-border bg-surface px-1.5 pb-1.5 pt-1 shadow-[var(--kit-shadow)]">
+      <section data-rail-list="chat" aria-label={t("workspace.recentConversations")} className={listClass("chat")}>
+        <div className={title}><span className="flex-1">{t("workspace.conversations")}</span>
+          <button id="btn-add-arslan-thread-primary" type="button" onClick={() => { shut(); onAddThread(); }} aria-label={t("workspace.newConversation")} title={t("workspace.newConversation")}
+            className="grid h-7 w-7 place-items-center rounded-lg text-muted-foreground hover:bg-fill hover:text-foreground"><SquarePen size={15} aria-hidden /></button></div>
         <SearchField ref={searchRef} value={query} onChange={setQuery} />
-        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
           {searched ? <SearchResults query={searched} parentOf={forest.parentOf} onOpen={openResult}
             threads={threads.map(thread => ({ id: thread.id, title: threadDisplayTitle(thread, t) }))} /> : <>
+          {waitingThreads.length > 0 && <div data-testid="sidebar-waiting" className="mb-2 space-y-0.5">
+            <div className="mb-1 mt-2 px-3 text-xs text-info-strong">{t("rail.waitingGroup")}</div>
+            {waitingThreads.map(thread => renderThread(thread, Boolean(thread.archived)))}
+          </div>}
           {pinnedThreads.length > 0 && <div data-testid="sidebar-pinned" className="mb-2 space-y-0.5">
             {heading("pinned")}
             {pinnedThreads.map(thread => renderThread(thread, false))}
-          </div>}
-          {shownProjects.length > 0 && <div data-testid="sidebar-projects" className="mb-2 space-y-0.5">
-            <div className="mb-1 px-3 text-xs text-muted-foreground">{t("sidebar.projects")}</div>
-            {shownProjects.map(renderProject)}
-            {projects.length > shownProjects.length && onOpenProject && <button type="button" onClick={() => onChangeSection("projects")}
-              className="px-3 py-1 text-[11px] text-subtle-foreground hover:text-foreground">{t("sidebar.allProjects")} ›</button>}
           </div>}
           {/* SB1: the iPhone's sections (lib/sidebarOrder); time in the headings only, none on rows. */}
           {sections.today.length > 0 && <>{heading("today")}{sections.today.map(thread => renderThread(thread, false))}</>}
@@ -356,32 +398,23 @@ export default function Sidebar(props: SidebarProps) {
             <button id="btn-toggle-archived-threads" onClick={() => setArchivedOpen(value => !value)} aria-expanded={archivedOpen}
               className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted-foreground">
               <Archive size={13} /><span className="flex-1">{t("sidebar.archived_section")} ({archivedThreads.length})</span>
-              {archivedWaiting > 0 && <span role="img" aria-label={t("waiting.count", { count: archivedWaiting })}
-                className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" />}
               {archivedOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </button>
             {archivedOpen && archivedThreads.map(thread => renderThread(thread, true))}
           </div>}</>}
         </div>
+        {/* 0.1.42: only real background work shows here; experts live in the capability library. */}
+        {onOpenConversation && <div className="shrink-0 border-t border-border/50 empty:hidden"><BackgroundJobs onOpen={id => { shut(); onOpenConversation(id); }} /></div>}
       </section>
-      {/* 0.1.42: only real background work shows here; experts live in the capability library. */}
-      {onOpenConversation && <div className="shrink-0 border-t border-border/50 empty:hidden"><BackgroundJobs onOpen={onOpenConversation} /></div>}
+      <section data-rail-list="projects" aria-label={t("companion.projects")} className={listClass("projects")}>
+        <div className={title}>{t("companion.projects")}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {shownProjects.length > 0 && <div data-testid="sidebar-projects" className="space-y-0.5">{shownProjects.map(renderProject)}</div>}
+        </div>
+        <button type="button" onClick={() => go("projects")} data-testid="sidebar-all-projects"
+          className="flex w-full shrink-0 items-center rounded-[9px] px-3 py-2 text-left text-xs text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground">
+          <span className="flex-1">{t("sidebar.allProjects")}</span><ChevronRight size={13} aria-hidden /></button>
+      </section>
     </div>
-    <footer className="shrink-0 space-y-1 border-t border-border/60 p-3">
-      <button id="nav-btn-settings-footer" onClick={() => onChangeSection("settings")} className={navClass(activeSection === "settings")}>
-        <Settings2 size={15} /><span>{t("nav.settings")}</span></button>
-      {/* 0.1.50 (user ruling): Activity, called Progress since v0.1.64 (INB7-a), takes the old "Local service · Online" slot. A
-          permanent "Online" said nothing; the connection only shows when it is NOT fine. */}
-      <button id="nav-btn-progress-footer" onClick={() => onChangeSection("progress")} className={navClass(activeSection === "progress")}>
-        <Activity size={15} /><span className="flex-1">{t("nav.progress")}</span>
-        {waiting > 0 && <span data-testid="progress-badge" aria-label={t("waiting.count", { count: waiting })}
-          className="min-w-[18px] rounded-full bg-warning px-1.5 text-center text-[10px] leading-[18px] tabular-nums text-background">{waiting > 99 ? "99+" : waiting}</span>}
-        {backendStatus !== "online" && <span data-testid="backend-status"
-          className={`flex items-center gap-1 text-[10px] ${backendStatus === "offline" ? "text-danger" : "text-warning"}`}>
-          <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${backendStatus === "offline" ? "bg-danger" : "bg-warning animate-pulse"}`} />
-          {t(backendStatus === "offline" ? "common.offline" : "common.connecting")}
-        </span>}
-      </button>
-    </footer>
   </aside>;
 }

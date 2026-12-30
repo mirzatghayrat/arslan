@@ -1,10 +1,10 @@
 const baseMessages = {
-  en: { artifacts: "Deliverables", open: "Open saved file", failedReason: "Some checks failed. Review the evidence and remaining work before continuing.", changedReason: "A saved file changed or is no longer available. Check it again before accepting." },
-  zh: { artifacts: "交付物", open: "打开已保存文件", failedReason: "部分检查未通过。请先查看证据与未完成事项，再决定是否继续。", changedReason: "已保存文件发生变化或无法找到，请重新检查后再验收。" },
-  ja: { artifacts: "成果物", open: "保存したファイルを開く", failedReason: "一部の検証に失敗しました。続行前に証拠と残りの作業を確認してください。", changedReason: "保存したファイルが変更されたか見つかりません。承認前に再確認してください。" },
-  es: { artifacts: "Entregables", open: "Abrir archivo guardado", failedReason: "Algunas comprobaciones fallaron. Revisa las pruebas y el trabajo pendiente antes de continuar.", changedReason: "Un archivo guardado cambió o ya no está disponible. Revísalo antes de aceptar." },
-  de: { artifacts: "Ergebnisse", open: "Gespeicherte Datei öffnen", failedReason: "Einige Prüfungen sind fehlgeschlagen. Prüfe Belege und offene Arbeit vor dem Fortsetzen.", changedReason: "Eine gespeicherte Datei wurde geändert oder ist nicht mehr verfügbar. Bitte vor der Abnahme erneut prüfen." },
-  fr: { artifacts: "Livrables", open: "Ouvrir le fichier enregistré", failedReason: "Certaines vérifications ont échoué. Consultez les preuves et le travail restant avant de continuer.", changedReason: "Un fichier enregistré a changé ou n’est plus disponible. Vérifiez-le à nouveau avant d’accepter." },
+  en: { artifacts: "Deliverables", open: "Open saved file", failedReason: "Some checks failed. Review the evidence and remaining work before continuing." },
+  zh: { artifacts: "交付物", open: "打开已保存文件", failedReason: "部分检查未通过。请先查看证据与未完成事项，再决定是否继续。" },
+  ja: { artifacts: "成果物", open: "保存したファイルを開く", failedReason: "一部の検証に失敗しました。続行前に証拠と残りの作業を確認してください。" },
+  es: { artifacts: "Entregables", open: "Abrir archivo guardado", failedReason: "Algunas comprobaciones fallaron. Revisa las pruebas y el trabajo pendiente antes de continuar." },
+  de: { artifacts: "Ergebnisse", open: "Gespeicherte Datei öffnen", failedReason: "Einige Prüfungen sind fehlgeschlagen. Prüfe Belege und offene Arbeit vor dem Fortsetzen." },
+  fr: { artifacts: "Livrables", open: "Ouvrir le fichier enregistré", failedReason: "Certaines vérifications ont échoué. Consultez les preuves et le travail restant avant de continuer." },
 } as const;
 
 const stateMessages = {

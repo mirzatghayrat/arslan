@@ -1,8 +1,7 @@
 /**
  * MemoryDataSection — the "Memory & Data" settings section.
  *
- * Verifies the section is self-contained and hosts (per spec B1): the embedding
- * config (<EmbeddingSettings/>), the session-end distillation toggle, and the
+ * Verifies the section is self-contained and hosts (per spec B1) the
  * run-debug retention-days input. Also asserts the retention control now uses the
  * NEW i18n keys (the hardcoded Chinese label/hint is gone) and that the toggle +
  * retention onChange callbacks fire. Behavior mirrors the pre-extraction inline
@@ -17,15 +16,7 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-// EmbeddingSettings calls api.embeddingStatus() in an effect on mount.
-vi.mock("../api/client", () => ({
-  api: {
-    embeddingStatus: vi.fn().mockResolvedValue(null),
-    reindexEmbeddings: vi.fn().mockResolvedValue({}),
-    downloadEmbeddingModel: vi.fn().mockResolvedValue({}),
-  },
-  API_BASE: "",
-}));
+vi.mock("../api/client", () => ({ api: {}, API_BASE: "" }));
 
 import MemoryDataSection from "../components/settings/MemoryDataSection";
 import { toBackendSettingsPatch } from "../api/adapters";
@@ -34,9 +25,6 @@ type Props = React.ComponentProps<typeof MemoryDataSection>;
 
 function setup(overrides: Partial<Props> = {}) {
   const props: Props = {
-    providerConfigs: [],
-    embeddingConfigId: "",
-    onEmbeddingConfigIdChange: vi.fn(),
     retentionDays: 30,
     onRetentionDaysChange: vi.fn(),
     ...overrides,
@@ -50,10 +38,8 @@ describe("MemoryDataSection", () => {
     vi.clearAllMocks();
   });
 
-  it("renders EmbeddingSettings and the retention input, and no distill toggle", () => {
+  it("renders the retention input, and no distill toggle", () => {
     setup();
-    // EmbeddingSettings renders its own section heading key.
-    expect(screen.getByText("settings.sectionEmbedding")).toBeInTheDocument();
     // Session-end distillation went in C8-4 (v0.1.63), and its toggle with it.
     expect(document.getElementById("settings-distill-toggle")).toBeNull();
     expect(screen.queryByText("settings.distill_on_session_end")).toBeNull();

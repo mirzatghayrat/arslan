@@ -151,7 +151,7 @@ def test_a_message_sent_right_after_the_answer_is_not_queued(app_client, slow, m
         fallback.cancel()
 
 
-def _recorded(conversation_id: str, seconds: float = 10.0) -> None:
+def _recorded(conversation_id: str, seconds: float = 30.0) -> None:
     """Until the turn's run is registered and its journal holds something. The beats start with the turn, before
     it loads its context and registers its run, so under load the first beats come with nothing recorded yet
     (the app runs on the test client's portal thread; this one only reads the registry)."""

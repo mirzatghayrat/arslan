@@ -1,14 +1,16 @@
 # ruff: noqa: F811 — `ws` is the restore tests' fixture, taken by name
 """v0.1.66-beta.4, the user's decision D1 of 2026-12-12 (reverses 2026-12-02): "Undo this turn" puts back by default
-only what the turn certainly wrote (checkpoints.CERTAIN: a file tool's write, a command's named output), as Claude Code
-rewinds only its own file edits. Everything else that changed in the folder while the turn ran is listed, unticked and
-not undone unless the user ticks it. Later runs undone first follow the same rule. A large folder that appeared during
-the turn (a fresh clone) is one row with a count. Synthetic folders and names only; the "outside process" is the test.
+only what the turn certainly wrote (checkpoints.CERTAIN: a file tool's write, a saved file a command names), as Claude
+Code rewinds only its own file edits. Everything else that changed in the folder while the turn ran is listed, unticked
+and not undone unless the user ticks it. Later runs undone first follow the same rule. A large folder that appeared
+during the turn (a fresh clone) is one row with a count. Synthetic folders and names only; the "outside process" is the
+test.
 """
 import pytest
 
 from server.services import checkpoints
 from tests.server.test_s3a_checkpoint_restore import _plenty_of_disk, _trash, ws  # noqa: F401 — fixtures
+from tests.server.undo_tools import tool_write
 
 pytestmark = pytest.mark.usefixtures("_plenty_of_disk")
 
@@ -17,8 +19,7 @@ async def _turn(run_id, ws, *, wrote=(), outside=()):
     """A turn whose file tool writes `wrote` while an outside process writes `outside` ({name: text} each)."""
     await checkpoints.ensure(run_id, [ws])
     for name, text in dict(wrote).items():
-        await checkpoints.ensure(run_id, [ws], written=ws / name)          # as write_file does, before writing
-        (ws / name).write_text(text)
+        await tool_write(run_id, ws, ws / name, text)
     for name, text in dict(outside).items():
         (ws / name).parent.mkdir(parents=True, exist_ok=True)
         (ws / name).write_text(text)
@@ -90,28 +91,28 @@ async def test_a_path_ticked_for_this_undo_goes_back_in_the_later_run_too(ws):
     assert (ws / "d.txt").read_text() == "d before"
 
 
-async def test_a_large_new_folder_is_one_row_with_a_count_and_one_tick(ws, monkeypatch, tmp_path):
-    """A clone that appeared during the turn: one row (`dir/`, count), not undone by default; ticked, every file in it
-    goes to the Trash and its folders go when empty."""
+async def test_a_large_new_folder_is_one_row_with_a_count(ws, monkeypatch, tmp_path):
+    """A clone that appeared during the turn: one row (`dir/`, count) that can't be ticked, since nothing shows the turn
+    made it. One a file tool wrote is the turn's: every file in it goes to the Trash and its folders go when empty."""
     monkeypatch.setattr(checkpoints, "TREE_MIN", 5)
     cloned = {f"clone/src/f{i}.py": "x" for i in range(6)} | {"clone/README": "r"}
     await _turn(9, ws, wrote={"notes.md": "by the turn"}, outside=cloned)
     box = checkpoints.summary(9, 0)
-    [row] = box["listed"]["changed"]
-    assert (row["path"], row["kind"], row["count"]) == ("clone/", "made", 7) and box["counts"]["changed"] == 1
+    [row] = box["listed"]["new"]
+    assert (row["path"], row["kind"], row["count"]) == ("clone/", "made", 7) and box["counts"]["new"] == 1
     run = (await checkpoints.restore_files(9))["runs"][0]
     assert (ws / "clone" / "README").exists() and run["restored"] == ["notes.md"] and run["trashed"] == []
     assert len(run["left"]) == 7
-    # A fresh undo of an identical turn, ticking the folder's row.
-    await _turn(10, ws, wrote={"other.md": "by the turn"}, outside={f"clone2/f{i}": "x" for i in range(6)})
-    run = (await checkpoints.restore_files(10, add=[(str(ws), "clone2/")]))["runs"][0]
+    await _turn(10, ws, wrote={"other.md": "by the turn", **{f"clone2/f{i}": "x" for i in range(6)}})
+    assert [row["path"] for row in checkpoints.summary(10, 0)["listed"]["certain"]] == ["clone2/", "other.md"]
+    run = (await checkpoints.restore_files(10))["runs"][0]
     assert not (ws / "clone2").exists() and len(run["trashed"]) == 7
 
 
 async def test_a_small_new_folder_is_listed_file_by_file(ws, monkeypatch):
     monkeypatch.setattr(checkpoints, "TREE_MIN", 5)
     await _turn(11, ws, outside={"small/a": "1", "small/b": "2"})
-    assert [r["path"] for r in checkpoints.summary(11, 0)["listed"]["changed"]] == ["small/a", "small/b"]
+    assert [r["path"] for r in checkpoints.summary(11, 0)["listed"]["new"]] == ["small/a", "small/b"]
 
 
 async def test_every_puts_back_everything_that_changed(ws):
@@ -130,30 +131,28 @@ async def _clone_turn(run_id, ws, folder, *, also=None):
 
 
 async def test_a_folder_row_never_reaches_a_move_into_that_folder(ws, monkeypatch):
-    """(a) A move from outside into the new folder is its own (unticked) move row; ticking the folder's row leaves it."""
+    """(a) A file moved from outside into the new folder is not one of the turn's; undoing the folder leaves it."""
     monkeypatch.setattr(checkpoints, "TREE_MIN", 5)
     (ws / "old.cfg").write_text("a config moved by another program")
-    await checkpoints.ensure(20, [ws])
     for i in range(6):
-        (ws / "clone" / "src").mkdir(parents=True, exist_ok=True)
-        (ws / "clone" / "src" / f"f{i}").write_text("x")
+        await tool_write(20, ws, ws / "clone" / "src" / f"f{i}", "x")
     (ws / "old.cfg").rename(ws / "clone" / "moved.cfg")
     await checkpoints.finish(20)
-    assert {"kind": "move", "paths": ["clone/moved.cfg", "old.cfg"]} in checkpoints.manifest(20)["roots"][0]["units"]
-    run = (await checkpoints.restore_files(20, add=[(str(ws), "clone/")]))["runs"][0]
+    assert [row["path"] for row in checkpoints.summary(20, 0)["listed"]["new"]] == ["clone/moved.cfg"]
+    run = (await checkpoints.restore_files(20))["runs"][0]
     assert (ws / "clone" / "moved.cfg").exists() and not (ws / "old.cfg").exists()
     assert sorted(run["left"]) == ["clone/moved.cfg", "old.cfg"] and len(run["trashed"]) == 6
 
 
 async def test_a_folder_row_reaches_only_its_own_files_in_a_later_run(ws, monkeypatch):
-    """(b) Ticking turn 21's folder row never trashes a file another program made in that folder during turn 22,
-    which turn 21's box never showed."""
+    """(b) Turn 21's folder row stands for turn 21's files only: unticked, they stay, and what turn 22 wrote in that
+    folder, which turn 21's box never showed, goes back as turn 22's own; what another program made there stays."""
     monkeypatch.setattr(checkpoints, "TREE_MIN", 5)
-    await _clone_turn(21, ws, "clone")
-    await _turn(22, ws, wrote={"other.md": "by turn 22"}, outside={"clone/late.txt": "another program's"})
-    await checkpoints.restore_files(21, add=[(str(ws), "clone/")])
+    await _turn(21, ws, wrote={f"clone/f{i}": "x" for i in range(6)})
+    await _turn(22, ws, wrote={"clone/more.md": "by turn 22"}, outside={"clone/late.txt": "another program's"})
+    await checkpoints.restore_files(21, keep=[(str(ws), "clone/")])
     assert (ws / "clone" / "late.txt").read_text() == "another program's"
-    assert not (ws / "clone" / "f0").exists()
+    assert (ws / "clone" / "f0").exists() and not (ws / "clone" / "more.md").exists()
 
 
 @pytest.mark.parametrize("row", ["src/", "clone/", "/"])
@@ -178,8 +177,7 @@ async def test_a_move_with_one_certain_half_goes_back_whole_losing_only_a_name_n
     """write_file makes `b.txt` with the old content of `a.txt`, which another program deleted: one move, certain
     because one half is (the promotion in `_groups`); the default undo trashes `b.txt` and brings `a.txt` back."""
     (ws / "a.txt").write_text("the old content")
-    await checkpoints.ensure(24, [ws], written=ws / "b.txt")
-    (ws / "b.txt").write_text("the old content")
+    await tool_write(24, ws, ws / "b.txt", "the old content")
     (ws / "a.txt").unlink()
     await checkpoints.finish(24)
     entry = checkpoints.manifest(24)["roots"][0]

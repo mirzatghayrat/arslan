@@ -8,6 +8,8 @@ import { announceProactiveChange } from "../../api/proactive";
 import { loadPendingMemory, type PendingMemoryItem } from "../../lib/pendingMemory";
 import { openSection } from "../../lib/sections";
 import { Button, Notice, ProposalRow, Tag, confirmSheet } from "../kit";
+import { fileName } from "../projects/materialWords";
+import BroughtBack from "./BroughtBack";
 import CompanionDialog, { buttonClass, primaryClass } from "./CompanionDialog";
 import MemoryEditor from "./MemoryEditor";
 import StyleReferenceView from "./StyleReferenceView";
@@ -108,6 +110,35 @@ export function byRecentUse(a: MemoryEntry, b: MemoryEntry): number {
 
 const LIVE = new Set(["active", "paused"]);
 const FIRST_ROWS = 12;
+/** How many entries one request brings. */
+const PAGE = 100;
+/** How often the list is read again from its start when it changed meanwhile. */
+const TRIES = 3;
+
+/** Every entry: search, filters, order and numbers here are only true of the whole list. It comes in parts, newest change first,
+ *  and may change in between. So each part starts with the last entry of the one before, and the first part is asked for once
+ *  more at the end: if either is not as it was, an entry could be missing, and it is read again. `whole`: false when a part
+ *  could not be read, or the list never held still; `rows` is then what came. Under 100 entries it is one request. */
+async function allMemories(first: MemoryEntry[], wanted: () => boolean): Promise<{ rows: MemoryEntry[]; whole: boolean }> {
+  const same = (a: MemoryEntry | undefined, b: MemoryEntry | undefined) => a?.id === b?.id && a?.version === b?.version;
+  let rows = first;
+  try {
+    for (let attempt = 0; attempt < TRIES && wanted(); attempt++) {
+      rows = first;
+      let still = true;
+      for (let part = first; still && part.length === PAGE && wanted();) {
+        part = await companionApi.memories(rows.length - 1);
+        still = same(part[0], rows[rows.length - 1]);
+        if (still) rows = [...rows, ...part.slice(1)];
+      }
+      if (rows.length < PAGE) return { rows, whole: true };
+      const again = await companionApi.memories();
+      if (still && again.length === first.length && again.every((row, i) => same(row, first[i]))) return { rows, whole: true };
+      first = again;
+    }
+  } catch { /* what came before it stays */ }
+  return { rows, whole: false };
+}
 
 /** A titled block on the page: a quiet heading, then rows on one surface. */
 function Block({ title, aside, children, testId }: { title: ReactNode; aside?: ReactNode; children: ReactNode; testId?: string }) {
@@ -132,22 +163,6 @@ function RailRow({ icon, title, sub, children }: { icon: ReactNode; title: React
   </div>;
 }
 
-function IndexLine() {
-  const { t } = useTranslation();
-  const [line, setLine] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    api.embeddingStatus().then(s => {
-      if (!alive) return;
-      const total = s?.total ?? ((s?.embedded ?? 0) + (s?.pending ?? 0));
-      setLine(!s ? t("memoryPage.indexUnknown") : total === 0 ? t("memoryPage.indexEmpty")
-        : (s.pending ?? 0) > 0 ? t("memoryPage.indexPending", { count: s.pending }) : t("memoryPage.indexOk"));
-    }).catch(() => { if (alive) setLine(t("memoryPage.indexUnknown")); });
-    return () => { alive = false; };
-  }, [t]);
-  return line ? <span data-testid="memory-index-line">{line}</span> : null;
-}
-
 /** 0.1.52 S5: what Arslan learned from your corrections and its own detours, with its record.
  *  v0.1.64 (INB1): by state, each with why. In use; not in effect (read outside content, conflicts with
  *  another, the setting was off, …); stopped (followed in three failed turns in a row); retired (folded).
@@ -164,6 +179,9 @@ function LearnedPractices({ lessons, busy, change }: {
   const stopped = lessons.filter(lesson => lesson.status === "stale");
   const retired = lessons.filter(lesson => lesson.status === "archived");
   const source = { user_correction: "companion.sourceUser", detour: "companion.sourceDetour", machine_quirk: "companion.sourceQuirk" } as const;
+  // One from a text the user pasted (`kept`) isn't their correction; it is named as a note from one is.
+  const from = (lesson: Lesson) => t(lesson.evidence?.read ? "memoryPage.origin_read"
+    : lesson.evidence?.kept ? "memoryPage.origin_auto_noticed" : source[lesson.source]);
   // A waiting one learned before v0.1.64 has no reason written: the server counts it as outside content,
   // and the page says it was not recorded. A retired one with no reason written says "retired".
   const reasonOf = (lesson: Lesson) => lesson.status === "proposed" && !lesson.evidence?.not_in_effect ? "legacy"
@@ -185,7 +203,7 @@ function LearnedPractices({ lessons, busy, change }: {
         <dd className="text-[14px] text-foreground">{lesson.advice}</dd>
         {lesson.scope && <dt className="mt-1 text-[11px] text-subtle-foreground">{t("companion.practiceWhere")}</dt>}
         {lesson.scope && <dd className="font-mono text-[12.5px] text-foreground [overflow-wrap:anywhere]">{lesson.scope.folder}</dd>}
-        <dd className="mt-1 text-[11px] text-subtle-foreground">{t("companion.practiceFrom", { source: t(source[lesson.source]) })}</dd>
+        <dd className="mt-1 text-[11px] text-subtle-foreground">{t("companion.practiceFrom", { source: from(lesson) })}</dd>
       </dl>
       <p className="font-semibold text-ask">{t("companion.practiceWhyNot", { reason: t(`companion.why_${reason}`) })}</p>
       <p>{t(`companion.whyDetail_${reason}`)}</p>
@@ -213,7 +231,7 @@ function LearnedPractices({ lessons, busy, change }: {
         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-subtle-foreground">
           {lesson.scope && scopeTag(lesson.scope.folder)}
           {reasonTag && <Tag tone={lesson.status === "stale" ? "danger" : "ask"}>{t(`companion.whyShort_${reasonOf(lesson)}`)}</Tag>}
-          <Tag>{t(source[lesson.source])}</Tag>{lesson.pinned ? <Tag>{t("companion.practiceUnpin")}</Tag> : null}
+          <Tag>{from(lesson)}</Tag>{lesson.pinned ? <Tag>{t("companion.practiceUnpin")}</Tag> : null}
           <span>{t("companion.practiceCounts", { recalled: lesson.recalled, followed: lesson.followed, succeeded: lesson.succeeded, failed: lesson.failed })}</span>
         </span>
       </div>
@@ -264,10 +282,17 @@ export interface MemoryListProps {
 export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMaterials }: MemoryListProps) {
   const { t, i18n } = useTranslation();
   const [entries, setEntries] = useState<MemoryEntry[]>([]);
+  // The entries always in view, however old: `entries` holds the newest ones only. Null: the server couldn't say.
+  const [placed, setPlaced] = useState<MemoryEntry[] | null>(null);
+  // v0.1.68: the user's notes the upgrade put back in use, apart until he deletes or keeps them. `taken`: deleted as far
+  // as the page shows (BroughtBack).
+  const [back, setBack] = useState<MemoryEntry[]>([]);
+  const [taken, setTaken] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [pending, setPending] = useState<PendingMemoryItem[]>([]);
   const [stats, setStats] = useState<MemoryStats | null>(null);
   const [loading, setLoading] = useState(true);
+  // Part of the list could not be read: the numbers say "+", and a button tries again.
   const [moreEntries, setMoreEntries] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -280,37 +305,24 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
   const [noticed, setNoticed] = useState(0);
   const [practices, setPractices] = useState<Lesson[]>([]);
   const generation = useRef(0);
-  const offset = useRef(0);
   const reload = useCallback(async () => {
     const request = ++generation.current;
     setLoading(true); setError(null);
     try {
-      const [memories, projectRows, waiting, earlier, learned, numbers] = await Promise.all([companionApi.memories(), companionApi.projects(),
+      const [memories, inView, returned, projectRows, waiting, earlier, learned, numbers] = await Promise.all([companionApi.memories(),
+        companionApi.inView().catch(() => null), companionApi.broughtBack().catch(() => [] as MemoryEntry[]), companionApi.projects(),
         loadPendingMemory().catch(() => [] as PendingMemoryItem[]), companionApi.noticedEarlier().catch(() => ({ count: 0 })),
         lessonsApi.list().catch(() => [] as Lesson[]), companionApi.memoryStats().catch(() => null)]);
+      const list = await allMemories(memories, () => request === generation.current);
       if (request === generation.current) {
         setNoticed(earlier.count); setPractices(learned); setStats(numbers);
-        setEntries(memories); setProjects(projectRows); setPending(waiting);
-        setMoreEntries(memories.length === 100);
-        offset.current = memories.length;
+        setEntries(list.rows); setPlaced(inView); setBack(returned); setProjects(projectRows); setPending(waiting);
+        setMoreEntries(!list.whole);
+        if (!list.whole) setError("brain.read_failed");
       }
     } catch { if (request === generation.current) setError("brain.read_failed"); }
     finally { if (request === generation.current) setLoading(false); }
   }, [t]);
-  async function loadMore() {
-    if (loading || busy) return;
-    const request = generation.current;
-    setBusy(true); setError(null);
-    try {
-      const rows = await companionApi.memories(offset.current);
-      if (request === generation.current) {
-        offset.current += rows.length;
-        setEntries(old => [...old, ...rows.filter(row => !old.some(item => item.id === row.id))]);
-        setMoreEntries(rows.length === 100);
-      }
-    } catch { if (request === generation.current) setError("brain.read_failed"); }
-    finally { setBusy(false); }
-  }
   useEffect(() => { void reload(); return () => { generation.current++; }; }, [reload]);
   useEffect(() => {
     if (addRequest > 0) { setDialog({ kind: "edit" }); onAddHandled?.(); }
@@ -358,7 +370,8 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
   const inScope = (entry: MemoryEntry) => scope === "all" || (scope === "global" ? entry.scope.kind === "global"
     : entry.scope.kind === "project" && entry.scope.id === scope.slice("project:".length));
   const matches = (entry: MemoryEntry) => inScope(entry) && (entry.content ?? "").toLocaleLowerCase().includes(needle);
-  const live = useMemo(() => entries.filter(entry => LIVE.has(entry.status)).sort(byRecentUse), [entries]);
+  const apart = useMemo(() => new Set(back.map(entry => entry.id)), [back]);
+  const live = useMemo(() => entries.filter(entry => LIVE.has(entry.status) && !apart.has(entry.id)).sort(byRecentUse), [entries, apart]);
   const visible = live.filter(matches);
   const other = entries.filter(entry => !LIVE.has(entry.status) && entry.status !== "proposed" && matches(entry));
   const shown = showAll || needle ? visible : visible.slice(0, FIRST_ROWS);
@@ -373,13 +386,16 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           <Tag>{t(`companion.${entry.kind}`)}</Tag>
           {entry.scope.kind !== "global" && <Tag tone="info">{scopeName(entry)}</Tag>}
           {inViewOf(entry) && <Tag>{t("memoryPage.inViewTag")}</Tag>}
-          {entry.status === "paused" && <Tag>{t("memoryPage.paused")}</Tag>}
+          {entry.status === "paused" && <Tag>{t(entry.against ? "companion.practicesNotInEffect" : "memoryPage.paused")}</Tag>}
+          {entry.against && <span data-testid={`memory-against-${entry.id}`}>{entry.against.content === null ? t("memoryPage.againstGone")
+            : t("memoryPage.against", { text: entry.against.content })}</span>}
           {entry.status !== "active" && entry.status !== "paused" && <Tag>{t(`companion.${entry.status}`)}</Tag>}
           {/* I5: a warning, so the strictest among the row's copies; the row's own values (edits send them) are its lead's. */}
           {(entry.strictest_sensitivity ?? entry.sensitivity) !== "normal" && <Tag tone="danger">{t("memoryPage.sensitive")}</Tag>}
           {(entry.loosest_use ?? entry.use_policy) !== "cloud_allowed" && <Tag>{t("memoryPage.localOnly")}</Tag>}
           {entry.copies_differ && <Tag tone="ask">{t("memoryPage.copiesDiffer")}</Tag>}
-          {entry.confirmation_kind && <span>{t(`memoryPage.origin_${entry.confirmation_kind}`, { defaultValue: "" })}</span>}
+          {entry.confirmation_kind && <span>{t(`memoryPage.origin_${entry.origin === "read" || entry.origin === "kept" ? entry.origin : entry.confirmation_kind}`, { defaultValue: "" })}</span>}
+          {entry.from_call && <span>{t("memoryPage.fromCall", { date: new Date(entry.from_call).toLocaleDateString(i18n.resolvedLanguage) })}</span>}
           <button className="hover:text-foreground" onClick={() => setDialog({ kind: "source", entry })}>{t("companion.source")}</button>
         </span>
       </div>
@@ -391,14 +407,16 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           {t(inViewOf(entry) ? "companion.takeOutOfView" : "companion.keepInView")}</button>}
         <button className={actionClass} disabled={busy || loading || entry.sensitivity === "secret"} onClick={() => setDialog({ kind: "edit", entry })}>{t("companion.edit")}</button>
         {LIVE.has(entry.status) && <button className={actionClass} disabled={busy || loading}
-          onClick={() => void change(() => entry.status === "active" ? pause(entry) : companionApi.setMemoryStatus(entry, "active"))}>{t(entry.status === "active" ? "companion.pause" : "companion.resume")}</button>}
+          onClick={() => void change(() => entry.status === "active" ? pause(entry) : companionApi.setMemoryStatus(entry, "active"))}>{t(entry.status === "active" ? "companion.pause" : entry.against ? "companion.practiceTurnOn" : "companion.resume")}</button>}
         <button className={actionClass} disabled={busy || loading} onClick={() => setDialog({ kind: "history", entry })}>{t("companion.history")}</button>
-        <button className={`${actionClass} !text-destructive`} disabled={busy || loading} onClick={() => void remove(entry)}>{t("companion.remove")}</button>
+        {/* Not in the batch: its line promises 10 seconds to undo a delete, and only "Delete all" gives them. */}
+        {!apart.has(entry.id) && <button className={`${actionClass} !text-destructive`} disabled={busy || loading} onClick={() => void remove(entry)}>{t("companion.remove")}</button>}
       </HoverActions>
     </div>;
   };
 
-  const coreRows = (key: "about_you" | "notes") => entries.filter(entry => inViewOf(entry) === key && entry.status === "active");
+  const coreRows = (key: "about_you" | "notes") => (placed ?? entries).filter(entry => inViewOf(entry) === key && entry.status === "active"
+    && !(taken && apart.has(entry.id)));
   const coreCard = (set: (typeof CORE_SETS)[number]) => {
     const rows = coreRows(set.key);
     const budget = stats?.core[set.key];
@@ -411,7 +429,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
       {rows.length ? <ul className="flex flex-col gap-1">{rows.map(entry => <li key={entry.id} className="group flex items-start gap-2 text-[12px] text-muted-foreground">
         <span className="min-w-0 flex-1 line-clamp-2 break-words">{entry.content}</span>
         <button className="shrink-0 text-subtle-foreground hover:text-foreground" aria-label={t("companion.takeOutOfView")} title={t("companion.takeOutOfView")} disabled={busy || loading}
-          onClick={() => void change(() => companionApi.editMemory(entry, withCore(entry, null), false))}><PinOff size={13} /></button>
+          onClick={() => void change(() => takeOutOfView(entry))}><PinOff size={13} /></button>
       </li>)}</ul> : <span className="text-[12px] text-subtle-foreground">{t("memoryPage.inViewEmpty")}</span>}
       {(budget?.left_out ?? 0) > 0 && <span className="text-[11px] text-ask">{t("memoryPage.inViewLeftOut", { count: budget!.left_out })}</span>}
     </div>;
@@ -479,22 +497,31 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           })}
         </section>}
 
+        <BroughtBack rows={back} row={entryRow} disabled={busy || loading} onTaken={setTaken}
+          onKeep={() => void change(() => companionApi.keepBroughtBack())}
+          onDeleted={async deleted => {
+            const stays = (entry: MemoryEntry) => !deleted.includes(entry.id);
+            setBack(rows => rows.filter(stays)); setEntries(rows => rows.filter(stays)); setPlaced(rows => rows && rows.filter(stays));
+            await reload();
+          }} />
+
         <section data-testid="in-view" className="flex flex-col gap-1.5">
           <h2 className="px-1 text-[12px] font-semibold text-muted-foreground">{t("memoryPage.inView")}</h2>
           <div className="flex flex-col gap-3 sm:flex-row">{CORE_SETS.map(coreCard)}</div>
         </section>
 
-        <Block testId="memory-about" title={t("memoryPage.aboutYou")}
+        {/* Nothing but the batch above: no empty block that says nothing is remembered. */}
+        {(live.length > 0 || !back.length) && <Block testId="memory-about" title={t("memoryPage.aboutYou")}
           aside={visible.length > FIRST_ROWS && !needle && <button className="hover:text-foreground" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>
-            {showAll ? t("memoryPage.showFewer") : `${t("memoryPage.showAll", { count: visible.length })} ›`}</button>}>
+            {showAll ? t("memoryPage.showFewer") : `${t("memoryPage.showAll", { count: moreEntries ? `${visible.length}+` : visible.length })} ›`}</button>}>
           {shown.map(entryRow)}
           {!loading && !error && !visible.length && <p className="px-4 py-8 text-center text-[13px] text-subtle-foreground">{t(live.length ? "memoryPage.noMatches" : "memoryPage.empty")}</p>}
-        </Block>
+        </Block>}
         {moreEntries && (showAll || needle) && <div className="flex flex-col items-start gap-2 px-1"><p className="text-xs text-muted-foreground">{t("companion.loadedSearch")}</p>
-          <Button size="sm" disabled={loading || busy} onClick={() => void loadMore()}>{t("companion.loadMore")}</Button></div>}
+          <Button size="sm" disabled={loading || busy} onClick={() => void reload()}>{t("companion.loadMore")}</Button></div>}
         {other.length > 0 && <div className="flex flex-col gap-1.5">
           <button className="self-start px-1 text-[12px] text-muted-foreground hover:text-foreground" aria-expanded={showOther}
-            onClick={() => setShowOther(value => !value)}>{t("memoryPage.notInUse", { count: other.length })}</button>
+            onClick={() => setShowOther(value => !value)}>{t("memoryPage.notInUse", { count: moreEntries ? `${other.length}+` : other.length })}</button>
           {showOther && <div className="overflow-hidden rounded-xl border border-border bg-surface">{other.map(entryRow)}</div>}
         </div>}
 
@@ -504,7 +531,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
       <aside data-testid="memory-rail" className="flex w-full shrink-0 flex-col gap-4 lg:w-[262px]">
         <Block title={t("memoryPage.materials")}>
           <RailRow icon={<FileText size={14} />} title={t("memoryPage.materialsCount", { materials: stats?.materials.count ?? 0, notes: stats?.notes.count ?? 0 })}
-            sub={stats?.materials.latest || stats?.notes.latest ? t("memoryPage.latest", { name: stats?.materials.latest ?? stats?.notes.latest }) : undefined} />
+            sub={stats?.materials.latest || stats?.notes.latest ? t("memoryPage.latest", { name: fileName(stats?.materials.latest ?? stats?.notes.latest ?? "") }) : undefined} />
           <div className="flex flex-wrap gap-1.5 border-t border-border px-3.5 py-2.5">
             <Button size="sm" onClick={() => onOpenMaterials?.("feed")}>{t("memoryPage.feed")}</Button>
             <Button size="sm" onClick={() => onOpenMaterials?.("note")}>{t("memoryPage.writeNote")}</Button>
@@ -525,7 +552,6 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           </Block>
           <p className="flex flex-col gap-0.5 px-1 text-[12px] text-subtle-foreground">
             <button className="self-start hover:text-foreground" onClick={() => openSection("settings", "memory")}>{t("memoryPage.whoFoot")} ›</button>
-            <IndexLine />
           </p>
         </div>
       </aside>

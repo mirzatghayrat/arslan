@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { jobMessages } from "../locales/jobs";
 
 const FINISH_CODES = ["task_reconciliation_required", "execution_failed", "task_validation_failed",
-  "task_checks_not_run", "acceptance_review_required"];
+  "task_checks_not_run", "acceptance_review_required", "task_project_changed"];
 
 describe("job stop reasons", () => {
   it("have words in every language", () => {

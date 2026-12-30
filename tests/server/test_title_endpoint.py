@@ -1,4 +1,4 @@
-"""Tests for POST /api/v1/orchestrator/title — conversation auto-titling.
+"""Tests for `titler.generate_title`: a conversation's title (v0.1.69: the server asks for it, no route does).
 
 All LLM calls are stubbed via monkeypatch on arslan.llm.adapter.LLMAdapter.chat
 so no real network calls are made.
@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import pytest
 from arslan.models import LLMResponse
+
+from server.services import titler
 
 
 # ---------------------------------------------------------------------------
@@ -41,13 +43,13 @@ async def _seed_provider(client, monkeypatch) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Endpoint tests (async, uses `client` fixture from conftest.py)
+# With a provider set up over the settings route
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_title_clean_response(client, monkeypatch):
-    """Stubbed chat returns a clean title → endpoint echoes it unchanged."""
+    """Stubbed chat returns a clean title → it comes back unchanged."""
     await _seed_provider(client, monkeypatch)
 
     async def _fake_chat(self, system, user, **kwargs):  # noqa: ARG001
@@ -55,11 +57,8 @@ async def test_title_clean_response(client, monkeypatch):
 
     monkeypatch.setattr("arslan.llm.adapter.LLMAdapter.chat", _fake_chat)
 
-    r = await client.post("/api/v1/orchestrator/title", json={
-        "first_message": "Can you help me with GitHub?",
-    })
-    assert r.status_code == 200
-    assert r.json()["title"] == "GitHub Capability Inquiry"
+    title = await titler.generate_title("Can you help me with GitHub?")
+    assert title == "GitHub Capability Inquiry"
 
 
 @pytest.mark.asyncio
@@ -72,12 +71,7 @@ async def test_title_junk_cleaned(client, monkeypatch):
 
     monkeypatch.setattr("arslan.llm.adapter.LLMAdapter.chat", _fake_chat)
 
-    r = await client.post("/api/v1/orchestrator/title", json={
-        "first_message": "GitHub 有哪些功能？",
-        "first_reply": "GitHub 是一个代码托管平台...",
-    })
-    assert r.status_code == 200
-    title = r.json()["title"]
+    title = await titler.generate_title("GitHub 有哪些功能？")
     # No surrounding quotes, no newlines, no trailing period
     assert '"' not in title
     assert "\n" not in title
@@ -87,7 +81,7 @@ async def test_title_junk_cleaned(client, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_title_llm_raises_returns_fallback(client, monkeypatch):
-    """When LLM raises, endpoint returns 200 with a non-empty fallback title."""
+    """When LLM raises, a non-empty fallback title comes back."""
     await _seed_provider(client, monkeypatch)
 
     async def _bad_chat(self, system, user, **kwargs):  # noqa: ARG001
@@ -95,18 +89,14 @@ async def test_title_llm_raises_returns_fallback(client, monkeypatch):
 
     monkeypatch.setattr("arslan.llm.adapter.LLMAdapter.chat", _bad_chat)
 
-    r = await client.post("/api/v1/orchestrator/title", json={
-        "first_message": "What is the meaning of life?",
-    })
-    assert r.status_code == 200
-    title = r.json()["title"]
+    title = await titler.generate_title("What is the meaning of life?")
     assert isinstance(title, str)
     assert len(title) > 0
 
 
 @pytest.mark.asyncio
 async def test_title_llm_returns_none_uses_fallback(client, monkeypatch):
-    """When LLM returns content=None, endpoint falls back to first_message."""
+    """When LLM returns content=None, it falls back to first_message."""
     await _seed_provider(client, monkeypatch)
 
     async def _none_chat(self, system, user, **kwargs):  # noqa: ARG001
@@ -114,11 +104,7 @@ async def test_title_llm_returns_none_uses_fallback(client, monkeypatch):
 
     monkeypatch.setattr("arslan.llm.adapter.LLMAdapter.chat", _none_chat)
 
-    r = await client.post("/api/v1/orchestrator/title", json={
-        "first_message": "Hello world test",
-    })
-    assert r.status_code == 200
-    title = r.json()["title"]
+    title = await titler.generate_title("Hello world test")
     assert isinstance(title, str)
     assert len(title) > 0
 

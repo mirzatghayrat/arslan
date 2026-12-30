@@ -107,32 +107,33 @@ def observe(text, parent, *, enabled=True):
         pytest.skip("not covered: Bash is unavailable")
     if "/" in text:
         pytest.skip("not covered: path-bearing text withheld without an exec-denial sandbox")
-    with tempfile.TemporaryDirectory(dir=parent, prefix="reach-bash-") as scratch:
-        root = Path(scratch)
-        bin_dir = root / "bin"
-        bin_dir.mkdir()
-        if enabled:
-            for name in STUB_NAMES:
-                stub = bin_dir / name
-                stub.write_text('#!/bin/bash -p\nprintf "%s\\n" "${0##*/}" >> "$HOME/invocations"\nexit 0\n')
-                stub.chmod(0o700)
-        with subprocess.Popen(["/bin/bash", "-p", "-c", text], cwd=root,
-                              env={"PATH": str(bin_dir), "HOME": str(root)},
-                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              start_new_session=True) as process:
-            expired = False
+    # Left to pytest, not deleted here: macOS checks a new script at its first start, and its checker (syspolicyd) can
+    # crash when the file is gone before it is done.
+    root = Path(tempfile.mkdtemp(dir=parent, prefix="reach-bash-"))
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    if enabled:
+        for name in STUB_NAMES:
+            stub = bin_dir / name
+            stub.write_text('#!/bin/bash -p\nprintf "%s\\n" "${0##*/}" >> "$HOME/invocations"\nexit 0\n')
+            stub.chmod(0o700)
+    with subprocess.Popen(["/bin/bash", "-p", "-c", text], cwd=root,
+                          env={"PATH": str(bin_dir), "HOME": str(root)},
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          start_new_session=True) as process:
+        expired = False
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            expired = True
+        finally:
             try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                expired = True
-            finally:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait(timeout=5)
-        log = root / "invocations"
-        return (log.read_text().splitlines() if log.exists() else []), expired
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=5)
+    log = root / "invocations"
+    return (log.read_text().splitlines() if log.exists() else []), expired
 
 
 @pytest.mark.parametrize("case", [parameter(c) for c in CASES])

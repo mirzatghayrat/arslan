@@ -2,19 +2,26 @@
  * The line protocol both voice helpers speak: one JSON object per line over a
  * pipe, forwarded verbatim by the shell as a Tauri event payload.
  *
- * Hold-to-talk (`arslan-listen`) sends ready/partial/final/error. Conversation
- * mode (`arslan-voice`) adds level/state, and the shell adds `ended` when the
- * helper exits. One parser, so a half-written line or a stray log line is
- * ignored the same way on both paths, never thrown.
+ * Hold-to-talk (`arslan-listen`) sends ready/partial/final/error. A call
+ * (`arslan-voice`) adds the rest; `ended` and the "window" and "page" of
+ * `hangup` are the shell's, `words` and `notice` the server's. One parser, so a
+ * half-written line or a stray log line is ignored the same way on both paths,
+ * never thrown.
  */
-export type Line =
-  | { t: 'ready' }
+export type Line = { call?: number } & (                                       // which call it is of: the shell puts it on every line of one
+  | { t: 'ready'; still?: boolean }                                            // still: the last sentence's final text is to come
   | { t: 'partial'; text: string }
   | { t: 'final'; text: string }
-  | { t: 'level'; peak: number }
-  | { t: 'state'; muted?: boolean }
+  | { t: 'level'; peak?: number; out?: number }
+  | { t: 'state'; muted?: boolean; hearing?: boolean }
+  | { t: 'words'; n: number; s: number; text: string; screen?: 'code' | 'held' }
+  | { t: 'speaking'; n: number; s: number }
+  | { t: 'quiet' }
+  | { t: 'stopped' }
+  | { t: 'notice'; code: string }
+  | { t: 'hangup'; why: string }
   | { t: 'ended' }
-  | { t: 'error'; code: string; msg: string };
+  | { t: 'error'; code: string; msg: string });
 
 export function parseLine(raw: string): Line | null {
   try {

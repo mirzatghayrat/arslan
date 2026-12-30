@@ -1,18 +1,21 @@
 """Ingest material into a spawn's knowledge base: extract text (files), strip
-<private> blocks, chunk, and store to knowledge_chunks + FTS5."""
+<private> blocks, chunk, and store to knowledge_chunks and its index."""
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
+import math
 import re
+import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 
-from sqlalchemy import text as sa_text
 
 from arslan.core.chunking import chunk_text
 from server.db import session as db_session
-from server.db.models import KnowledgeChunk
-from server.services import ocr_fallback, ocr_vision
+from server.db.models import KnowledgeChunk, Material, ProjectMaterial
+from server.services import material_index, ocr_fallback, ocr_vision
 from server.services.input_formats import REGISTRY as INPUT_FORMATS
 from server.services.llm_factory import build_adapter
 from server.services.prompts.kb_compress import COMPRESS_SYSTEM
@@ -91,52 +94,24 @@ def _mixed_pdf_text(data: bytes, layer: PDFTextLayer, ui_language: str | None,
 
     pages = list(layer.pages)
     unresolved = []
-    pdf = None
-    try:
-        if ocr_vision.is_available():
-            import pypdfium2 as pdfium
-            pdf = pdfium.PdfDocument(data)
-        for ordinal, index in enumerate(layer.ocr_pages):
-            status = "page_limit" if ordinal >= VISION_PDF_MAX_PAGES else "unavailable"
-            if pdf is not None and ordinal < VISION_PDF_MAX_PAGES:
-                page = bitmap = None
-                try:
-                    page = pdf[index]
-                    bitmap = page.render(scale=2)
-                    image = bitmap.to_pil().convert("RGB")
-                    try:
-                        buffer = io.BytesIO()
-                        image.save(buffer, format="PNG")
-                        text, status = ocr_fallback.read_locally(
-                            buffer.getvalue(), ui_language=ui_language,
-                            chosen_languages=chosen_languages)
-                    finally:
-                        image.close()
-                    if status == ocr_vision.OK and text.strip():
-                        original = layer.pages[index]
-                        if original.strip():
-                            pages[index] = original + "\n[local OCR of whole page; may repeat native text]\n" + text
-                        else:
-                            pages[index] = "[local OCR]\n" + text
-                        continue
-                except Exception:  # noqa: BLE001 — retain all other source pages
-                    status = "error"
-                finally:
-                    if bitmap is not None:
-                        bitmap.close()
-                    if page is not None:
-                        page.close()
-            unresolved.append(index + 1)
-            label = "additional image text not read" if layer.pages[index].strip() else "page text not read"
-            pages[index] = (layer.pages[index] + f"\n[{label}: {status}]").strip()
-    except Exception:  # noqa: BLE001 — rasterizer unavailable, preserve native text
-        unresolved = [i + 1 for i in layer.ocr_pages]
-        for index in layer.ocr_pages:
-            label = "additional image text not read" if layer.pages[index].strip() else "page text not read"
-            pages[index] = (layer.pages[index] + f"\n[{label}: unavailable]").strip()
-    finally:
-        if pdf is not None:
-            pdf.close()
+    for ordinal, index in enumerate(layer.ocr_pages):
+        status = "page_limit" if ordinal >= VISION_PDF_MAX_PAGES else "unavailable"
+        if ocr_vision.is_available() and ordinal < VISION_PDF_MAX_PAGES:
+            try:
+                text, status = ocr_fallback.read_locally(_page_png(data, index), ui_language=ui_language,
+                                                         chosen_languages=chosen_languages)
+                if status == ocr_vision.OK and text.strip():
+                    original = layer.pages[index]
+                    if original.strip():
+                        pages[index] = original + "\n[local OCR of whole page; may repeat native text]\n" + text
+                    else:
+                        pages[index] = "[local OCR]\n" + text
+                    continue
+            except Exception:  # noqa: BLE001 — retain all other source pages
+                status = "error"
+        unresolved.append(index + 1)
+        label = "additional image text not read" if layer.pages[index].strip() else "page text not read"
+        pages[index] = (layer.pages[index] + f"\n[{label}: {status}]").strip()
     body = PDFTextLayer(tuple(pages)).located_text
     if unresolved:
         body += "\n" + json.dumps({"extraction_truncated": True, "unread_pages": unresolved})
@@ -221,7 +196,10 @@ _DESCRIBED_SUFFIX = " (image description)"
 # history and its own answer. At 50 pages (~116k) any history at all overflows
 # it. The true ceiling sits near 40; 36 is the safe side of it.
 #
-# THE SAME CAP APPLIES TO THE TIER-2 (local OCR) PATH, and the reason has to be
+# A scan's pages go to this Mac's recogniser first (`_read_scan`), so fewer of
+# them reach the model; the cap is the most that can.
+#
+# THE SAME CAP APPLIES TO THE LOCAL OCR PATH, and the reason has to be
 # restated rather than assumed. It is tempting to write "Vision is local and
 # free, so the constraint is gone" — that is half wrong, and the half it gets
 # wrong is the expensive half: the recognition itself costs nothing, but THE
@@ -256,33 +234,54 @@ def described_source(filename: str) -> str:
     return f"{filename}{_DESCRIBED_SUFFIX}"
 
 
+#: PDFium takes one thread at a time, whatever the document: every use of it in the app holds this (`_ocr_pdf` never runs
+#: there).
+PDFIUM = threading.Lock()
+
+
 def _pdf_page_count(data: bytes) -> int:
     import pypdfium2 as pdfium
 
-    return len(pdfium.PdfDocument(data))
+    with PDFIUM:
+        pdf = pdfium.PdfDocument(data)
+        try:
+            return len(pdf)
+        finally:
+            pdf.close()
 
 
-def rasterize_pdf(data: bytes, max_pages: int) -> list[bytes]:
-    """Render up to `max_pages` pages to PNG bytes.
-
-    Same long edge as any other image (imagePayload.MAX_EDGE on the client, and
-    this scale here) so a page costs what a screenshot costs — the arithmetic
-    behind VISION_PDF_MAX_PAGES assumes exactly that."""
-    import io
-
+def _page_png(data: bytes, index: int) -> bytes:
+    """One page as PNG, at twice its size in points (144 dpi: enough for small print), or smaller where that is more than
+    `IMAGE_MAX_PIXELS`: a poster takes no more memory than any picture may. It opens the document for each page, which
+    costs next to nothing and leaves nothing open between two of them."""
     import pypdfium2 as pdfium
 
-    pdf = pdfium.PdfDocument(data)
-    out: list[bytes] = []
-    for i in range(min(len(pdf), max(max_pages, 0))):
-        page = pdf[i]
-        # scale 2 ≈ 144 dpi: enough for small print, and the long edge lands
-        # near the 1568px the providers downscale to anyway.
-        bitmap = page.render(scale=2)
-        buf = io.BytesIO()
-        bitmap.to_pil().convert("RGB").save(buf, format="PNG")
-        out.append(buf.getvalue())
-    return out
+    with PDFIUM:
+        pdf = pdfium.PdfDocument(data)
+        try:
+            page = pdf[index]
+            width, height = page.get_size()
+            # a little under, since each side is rounded up to a whole pixel
+            bitmap = page.render(scale=min(2.0, .99 * math.sqrt(IMAGE_MAX_PIXELS / (width * height))))
+            image = bitmap.to_pil().convert("RGB")
+            bitmap.close()
+        finally:
+            pdf.close()
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def rasterize_pdf(data: bytes, max_pages: int) -> Iterator[bytes]:
+    """The first `max_pages` pages as PNG, each drawn when it is asked for, so there is one page's picture at a time. A
+    page that can't be drawn is b"": it isn't read, and the ones after it keep their places."""
+    for index in range(min(_pdf_page_count(data), max_pages)):
+        try:
+            png = _page_png(data, index)
+        except Exception as exc:  # noqa: BLE001 — this page only
+            logger.warning("page %s of a PDF can't be drawn: %s", index + 1, exc)
+            png = b""
+        yield png
 
 
 def _ocr_pdf_pages_locally(data: bytes, ui_language: str | None,
@@ -311,11 +310,77 @@ def _ocr_pdf_pages_locally(data: bytes, ui_language: str | None,
                 found_any = True
                 read.append(f"[page {n}]\n{text}")
             else:
-                read.append(f"[page {n}]\n(no text was read from this page)")
+                read.append(f"[page {n}]\n{_NOT_READ}")
     except Exception as exc:  # noqa: BLE001 — honest partial, never a fake success
         logger.warning("local OCR of a scanned PDF failed: %s", exc)
         return []
     return read if found_any else []
+
+
+_NOT_READ = "(no text was read from this page)"
+#: Over what the model said of a page, where the page's own words stand on the others. The file's name says it too
+#: (`described_source`), because a long description is stored in several pieces.
+_BY_THE_MODEL = "[image description, not the page's own words]"
+
+
+def _picture_for_the_model(png: bytes) -> bytes | None:
+    """A page's picture, no larger than the model sees it, so a large page isn't over what `describe_image` takes. None
+    when the page is one colour all over: there is nothing on it to ask about."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(png)) as image:
+        if all(low == high for low, high in image.getextrema()):
+            return None
+        image.thumbnail((IMAGE_MAX_EDGE, IMAGE_MAX_EDGE))
+        out = io.BytesIO()
+        image.save(out, format="PNG")
+        return out.getvalue()
+
+
+async def _read_scan(filename: str, data: bytes) -> tuple[str, str]:
+    """(the name to store it under, its text); the text is "" when nothing was read.
+
+    This Mac's text recognition reads each page, and only one it finds nothing on goes to the model he configured (the
+    owner's decision, 2026-12-24). A page the model doesn't answer about is named as not read. It is asked no more once
+    it said that it takes no pictures, or failed on two pages after each other. Where there is no text recognition
+    (Linux) the model reads every page, and its first failure is raised: all of the document or none.
+
+    A name with both marks, `[OCR:scan.pdf (image description)]`, is a file with pages of both kinds."""
+    here = ocr_vision.is_available()
+    languages = {"ui_language": await ocr_fallback.current_ui_language(),
+                 "chosen_languages": await ocr_fallback.current_ocr_languages()}
+    take, note = pdf_page_plan(await asyncio.to_thread(_pdf_page_count, data))
+    pages, body = rasterize_pdf(data, take), [note] * bool(note)
+    words = described = False
+    failed = 0
+    for n in range(1, take + 1):
+        png, said = await asyncio.to_thread(next, pages), _NOT_READ
+        if here and not png:
+            body.append(f"[page {n}]\n{said}")
+            continue
+        if here:
+            text, status = await asyncio.to_thread(ocr_fallback.read_locally, png, **languages)
+            if status == ocr_vision.OK and text.strip():
+                words = True
+                body.append(f"[page {n}]\n{text}")
+                continue
+        try:
+            picture = await asyncio.to_thread(_picture_for_the_model, png) if here else png
+            if picture is None:
+                said = "(nothing is on this page)"
+            elif failed < 2:
+                said = f"{_BY_THE_MODEL}\n{await describe_image(picture, 'image/png')}"
+                described, failed = True, 0
+        except Exception as exc:  # noqa: BLE001 — this page only: what was read is kept
+            if not here:
+                raise
+            logger.warning("page %s of a scan wasn't read by the model either: %s", n, exc)
+            failed = 2 if ocr_fallback.model_refused_the_image(str(exc)) else failed + 1
+        body.append(f"[page {n}]\n{said}")
+    if not (words or described):
+        return filename, ""
+    source = described_source(filename) if described else filename
+    return ocr_fallback.ocr_source(source) if words else source, "\n\n".join(body)
 
 
 IMAGE_MAX_INPUT_BYTES = 30 * 1024 * 1024
@@ -426,7 +491,6 @@ def _vision_image(data: bytes, formats: tuple[str, ...] | None = None, *,
 async def describe_image(data: bytes, mime_type: str) -> str:
     """Ask the configured model to describe an image. Raises on failure — the
     caller turns that into "stored nothing", which the UI reports honestly."""
-    import asyncio
     import base64
 
     from server.services.llm_factory import build_adapter
@@ -499,9 +563,8 @@ def _extract_file(filename: str, data: bytes, *, ui_language: str | None = None,
             if ocr_vision.is_available():
                 pages = _ocr_pdf_pages_locally(data, ui_language, ocr_languages)
                 if pages:
-                    joined = "\n\n".join(pages).strip()
-                    if joined:
-                        return joined
+                    note = pdf_page_plan(len(layer.pages))[1]
+                    return "\n\n".join([f"[{note}]"] * bool(note) + pages)
             try:
                 ocr = _ocr_pdf(data)
             except Exception as exc:  # noqa: BLE001 — defense in depth (stubbed _ocr_pdf may raise)
@@ -542,10 +605,14 @@ async def _compress(text: str) -> str:
 
 
 async def ingest_text(spawn_id: int | None, source: str, text: str, *,
-                      collection_id: int | None = None, compress: bool = False) -> int:
+                      collection_id: int | None = None, compress: bool = False,
+                      project_id: str | None = None) -> int:
     """Strip private blocks, chunk, store into EXACTLY ONE of a spawn's private
-    well (spawn_id) or a shared collection (collection_id), then best-effort
-    embed the new chunks. Returns number of chunks stored."""
+    well (spawn_id) or a shared collection (collection_id), then index its
+    words. Returns number of chunks stored.
+
+    0115 (#1378): in a collection it is a material of its own, also under a name that is there already. With
+    `project_id` it goes into that project too, in the same commit: after a crash it is in the project or nowhere."""
     if (spawn_id is None) == (collection_id is None):
         raise ValueError("provide exactly one of spawn_id / collection_id")
     cleaned = _strip_private(text)
@@ -554,59 +621,31 @@ async def ingest_text(spawn_id: int | None, source: str, text: str, *,
     chunks = chunk_text(cleaned)
     if not chunks:
         return 0
-    ids_texts: list[tuple[int, str]] = []
     async with db_session.AsyncSessionLocal() as db:
+        material = None
+        if collection_id is not None:
+            material = Material(collection_id=collection_id, name=source)
+            db.add(material)
+            await db.flush()
+            if project_id is not None:
+                db.add(ProjectMaterial(project_id=project_id, material_id=material.id))
         for i, chunk in enumerate(chunks):
-            row = KnowledgeChunk(spawn_id=spawn_id, collection_id=collection_id,
-                                 source=source, chunk_index=i, text=chunk)
-            db.add(row)
-            await db.flush()  # populate row.id for the FTS rowid
-            # Defensive: clear any stale FTS row at this rowid first. knowledge_chunks
-            # ids restart from 1 when the table is emptied, so a leftover FTS orphan
-            # (from a crash / partial delete / migration edge) would otherwise collide
-            # and 500 every ingest. Delete-then-insert keeps the FTS mirror consistent.
-            await db.execute(
-                sa_text("DELETE FROM knowledge_chunks_fts WHERE rowid = :rid"),
-                {"rid": row.id},
-            )
-            await db.execute(
-                sa_text("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:rid, :t)"),
-                {"rid": row.id, "t": chunk},
-            )
-            ids_texts.append((row.id, chunk))
+            db.add(KnowledgeChunk(spawn_id=spawn_id, collection_id=collection_id,
+                                  material_id=material.id if material else None, source=source, chunk_index=i, text=chunk))
         await db.commit()
-    await _embed_new_chunks(ids_texts)
+    try:
+        await material_index.complete()
+    except Exception as exc:  # noqa: BLE001 — the passages are stored: a failure now would have them added twice
+        logger.warning("new passages are not in the index yet (the next search adds them): %s", exc)
     return len(chunks)
 
 
-async def _embed_new_chunks(ids_texts: list[tuple[int, str]]) -> None:
-    """Vectorize freshly stored chunks. Best-effort: any failure leaves the
-    embedding NULL and the chunks retrievable via FTS only. All chunks from one
-    ingest are sent as a single un-chunked provider batch, so an oversized
-    input can fail the whole batch at once; recovery relies on the
-    embed_missing() backfill picking up the resulting NULL rows later."""
-    if not ids_texts:
-        return
-    try:
-        from server.services import embedding_service
-        provider = await embedding_service.active_provider()
-        if provider is None:
-            return
-        vecs = await provider.embed([t for _, t in ids_texts])
-        async with db_session.AsyncSessionLocal() as db:
-            for (cid, _), vec in zip(ids_texts, vecs):
-                await db.execute(
-                    sa_text("UPDATE knowledge_chunks SET embedding = :b, embedding_model = :m "
-                            "WHERE id = :id"),
-                    {"b": embedding_service.vec_to_blob(vec), "m": provider.model_id, "id": cid},
-                )
-            await db.commit()
-    except Exception as exc:  # noqa: BLE001 — embedding is never fatal
-        logger.warning("chunk embedding failed (non-fatal, FTS-only): %s", exc)
+
 
 
 async def ingest_url(spawn_id: int | None, url: str, *,
-                     collection_id: int | None = None, compress: bool = False) -> int:
+                     collection_id: int | None = None, compress: bool = False,
+                     project_id: str | None = None) -> int:
     """Fetch + extract a web page via the SSRF-guarded WebExtractExecutor (per-hop
     host revalidation + private-IP block — NEVER a raw httpx request), then ingest.
     Raises ValueError on fetch failure / private-address rejection."""
@@ -615,11 +654,12 @@ async def ingest_url(spawn_id: int | None, url: str, *,
     if not res.get("ok"):
         raise ValueError(res.get("error") or "fetch failed")
     return await ingest_text(spawn_id, url, res.get("text", ""),
-                             collection_id=collection_id, compress=compress)
+                             collection_id=collection_id, compress=compress, project_id=project_id)
 
 
 async def ingest_file(spawn_id: int | None, filename: str, data: bytes, *,
-                      collection_id: int | None = None, compress: bool = False) -> int:
+                      collection_id: int | None = None, compress: bool = False,
+                      project_id: str | None = None) -> int:
     """Extract text from a supported file then ingest. Raises ValueError on
     unsupported extension; extraction errors propagate (API maps to 400)."""
     if filename.lower().endswith(".pdf"):
@@ -629,46 +669,21 @@ async def ingest_file(spawn_id: int | None, filename: str, data: bytes, *,
         if layer.has_text:
             body = layer.located_text
             if layer.ocr_pages:
-                import asyncio
                 body, _ = await asyncio.to_thread(_mixed_pdf_text, data, layer,
                     await ocr_fallback.current_ui_language(),
                     await ocr_fallback.current_ocr_languages())
             return await ingest_text(spawn_id, filename, body,
-                                     collection_id=collection_id, compress=compress)
-        # No text layer ⇒ a scan. Rasterise under the cap and let the model read
-        # the pages, saying plainly when only part of the document was read.
+                                     collection_id=collection_id, compress=compress, project_id=project_id)
+        # No text layer: a scan.
         try:
-            total = _pdf_page_count(data)
-            take, note = pdf_page_plan(total)
-            pages = rasterize_pdf(data, take)
-            described = []
-            for n, png in enumerate(pages, 1):
-                described.append(f"[page {n}]\n{await describe_image(png, 'image/png')}")
+            source, body = await _read_scan(filename, data)
         except Exception as exc:  # noqa: BLE001 — honest zero, never a fake success
-            # Tier 2 for the whole document: if the model refuses page 1 as an
-            # image it will refuse all of them, so the switch is made once here
-            # rather than per page (which would re-ask a question already
-            # answered, N times).
-            if ocr_fallback.model_refused_the_image(str(exc)):
-                read = _ocr_pdf_pages_locally(
-                    data, await ocr_fallback.current_ui_language(),
-                    await ocr_fallback.current_ocr_languages())
-                if read:
-                    body = "\n\n".join(read)
-                    if note:
-                        body = f"{note}\n\n{body}"
-                    return await ingest_text(
-                        spawn_id, ocr_fallback.ocr_source(filename), body,
-                        collection_id=collection_id, compress=compress)
             logger.warning("scanned PDF reading failed (stored nothing): %s", exc)
             return 0
-        if not described:
+        if not body:
             return 0
-        body = "\n\n".join(described)
-        if note:
-            body = f"{note}\n\n{body}"
-        return await ingest_text(spawn_id, described_source(filename), body,
-                                 collection_id=collection_id, compress=compress)
+        return await ingest_text(spawn_id, source, body,
+                                 collection_id=collection_id, compress=compress, project_id=project_id)
 
     if _IMAGE_EXT_RE.search(filename):
         # Tier 1: the MODEL reads the picture (vision round).
@@ -688,13 +703,13 @@ async def ingest_file(spawn_id: int | None, filename: str, data: bytes, *,
                     # retrieval time (decision ②A).
                     return await ingest_text(
                         spawn_id, ocr_fallback.ocr_source(filename), text,
-                        collection_id=collection_id, compress=compress)
+                        collection_id=collection_id, compress=compress, project_id=project_id)
                 logger.warning("tier-2 OCR stored nothing: %s", status)
                 return 0
             logger.warning("image description failed (stored nothing): %s", exc)
             return 0
         return await ingest_text(spawn_id, described_source(filename), described,
-                                 collection_id=collection_id, compress=compress)
+                                 collection_id=collection_id, compress=compress, project_id=project_id)
     extracted = _extract_file(filename, data)
     return await ingest_text(spawn_id, filename, extracted,
-                             collection_id=collection_id, compress=compress)
+                             collection_id=collection_id, compress=compress, project_id=project_id)

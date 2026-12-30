@@ -19,13 +19,14 @@
   Never: a tombstone of the fact's text (undo is not Forget: the same fact learnt elsewhere is saved),
   a whole-conversation suppression, wiped summaries, cleared run prompts. For each entry taken back, the
   removed turns' messages and runs are suppressed as its sources, so a writer still holding one cannot
-  bring it back.
+  bring it back. The mark of what was read for notes goes back to where it was before the first of them.
 - **Refused:** `none` (no reply), `job` (a background job's result: it arrives after later turns, so
   the last user message before it is not its turn's; the turn that started the job can be undone),
   `already` (undone before), `summarised` (the user message is folded
   into the conversation's summary, which would go on saying it), `running` (a run, a turn, a background
   job, or a task those turns started is still going or paused), `finishing` (the post-turn job, which
-  saves facts, has not ended after FINISH_WAIT_S; ⓪Plan's answer to the S3 plan's Q5).
+  saves facts, has not ended after FINISH_WAIT_S; ⓪Plan's answer to the S3 plan's Q5), `commands` (v0.1.69: a
+  command one of those turns started still runs; the undo sheet offers to stop it first).
 - **The turn clock** (`memory.user_turn_count`, which ages temporary grants) never runs backwards: the
   undo records how many user turns it removed in a `turn_undone` event (also what `already` reads), and
   the clock adds them (Q6).
@@ -37,11 +38,13 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import delete, func, select, text
 
 from server.db import session as db_session
 from server.db.models import ArslanMessage, ArslanSummary, CompanionTask, ConversationEvent, PermissionGrant
+from server.services.recap_service import ATTACHED
 from arslan.aio import within
 
 FINISH_WAIT_S = 5.0
@@ -59,7 +62,7 @@ class PartlyDone(Exception):
 
 
 class Refused(Exception):
-    """`code`: none, job, not_own_turn, already, summarised, running, finishing, changed (the module
+    """`code`: none, job, not_own_turn, already, summarised, running, finishing, commands, changed (the module
     docstring says when)."""
 
     def __init__(self, code: str) -> None:
@@ -162,6 +165,16 @@ async def preview(run_id: int) -> dict:
             "later_turns": turn.turns - 1, "facts": facts, "last_message_id": turn.last}
 
 
+async def check(run_id: int, last: int | None) -> set[int]:
+    """The runs this undo takes back, for a caller that stops their commands next. Raises Refused as `undo` would."""
+    async with db_session.AsyncSessionLocal() as db:
+        turn = await _find(db, int(run_id))
+    _busy(turn)
+    if last is not None and turn.last != last:
+        raise Refused("changed")
+    return turn.runs
+
+
 async def undo(run_id: int, *, last: int | None = None, first=None) -> dict:
     """Take the turn back (the module docstring says what that covers). Raises Refused.
 
@@ -170,6 +183,7 @@ async def undo(run_id: int, *, last: int | None = None, first=None) -> dict:
     under the turn lock, before the conversation goes; what it raises stops the undo with nothing taken
     back, and what it returns is the result's `files`. Once it has put files back, a refusal or failure of
     the conversation raises PartlyDone."""
+    from server.services import background_tasks
     from server.ws import arslan as ws_arslan
     run_id = int(run_id)
     async with db_session.AsyncSessionLocal() as db:
@@ -194,6 +208,8 @@ async def undo(run_id: int, *, last: int | None = None, first=None) -> dict:
             raise Refused("finishing")
         if last is not None and turn.last != last:
             raise Refused("changed")
+        if background_tasks.of_runs(turn.runs):
+            raise Refused("commands")
         if first is None:
             out = await _commit_take_back(run_id, turn.last)
             return out
@@ -211,19 +227,43 @@ async def undo(run_id: int, *, last: int | None = None, first=None) -> dict:
 
 
 async def _commit_take_back(run_id: int, bound: int) -> dict:
+    from server.services import run_redact
     async with db_session.AsyncSessionLocal() as db:
         turn = await _find(db, run_id)
         if turn.last != bound:
             raise Refused("changed")
         out = await _take_back(db, turn)
-        await db.commit()
+        with run_redact.messages_go():
+            await db.commit()
     return out
 
 
+async def _keep_digests(db, turn: _Turn) -> None:
+    """What the undone messages said, as keyed digests, never the words. Sent again after a memory from this conversation
+    was deleted, the same words must not bring it back, and the messages that would tell them are gone
+    (turn_facts._around_the_deletes). An undo alone stops nothing: a digest counts up to the newest delete only."""
+    from sqlalchemy.dialects.sqlite import insert
+
+    from server.db.models import MemorySuppression
+    from server.services.memory_history import sent_before_a_delete
+    from server.services.memory_repository import MemoryRepository
+    from server.services.turn_facts import words_key
+    for content, at, late in (await db.execute(select(
+            ArslanMessage.content, ArslanMessage.timestamp, sent_before_a_delete()).where(
+            ArslanMessage.id.in_(turn.users)))).all():
+        await db.execute(insert(MemorySuppression).values(
+            source_kind="undone_words", source_id=await MemoryRepository(db).digest(words_key(content)),
+            entry_id=turn.conversation_id, cutoff_at=datetime.min if late or at is None else at,
+            created_at=datetime.utcnow()).on_conflict_do_nothing())
+
+
 async def _take_back(db, turn: _Turn) -> dict:
+    from server.services import conversation_titles, memory_history, opened_pages
     from server.services.memory_repository import MemoryRepository
     cid = turn.conversation_id
     facts = await MemoryRepository(db).forget_turns(cid, set(turn.users), turn.runs)
+    await _keep_digests(db, turn)
+    await memory_history.unread_from(db, cid, turn.first)
     first_at = await db.scalar(select(ArslanMessage.timestamp).where(ArslanMessage.id == turn.first))
     await db.execute(delete(ConversationEvent).where(
         ConversationEvent.conversation_id == cid, ConversationEvent.kind == "memory",
@@ -231,8 +271,13 @@ async def _take_back(db, turn: _Turn) -> dict:
     if turn.tasks:
         await db.execute(delete(PermissionGrant).where(
             PermissionGrant.conversation_id == cid, PermissionGrant.task_id.in_(list(turn.tasks))))
-    await db.execute(delete(ArslanMessage).where(
-        ArslanMessage.conversation_id == cid, ArslanMessage.id >= turn.first, ArslanMessage.id <= turn.last))
+    await db.execute(delete(ConversationEvent).where(
+        ConversationEvent.conversation_id == cid, ConversationEvent.kind == ATTACHED,
+        func.json_extract(ConversationEvent.ref, "$.message_id").between(turn.first, turn.last)))
+    going = ArslanMessage.conversation_id == cid, ArslanMessage.id.between(turn.first, turn.last)
+    await opened_pages.forget(db, select(ArslanMessage.run_id).where(*going))       # a job's too: its result goes here
+    await db.execute(delete(ArslanMessage).where(*going))
+    await conversation_titles.first_message_goes(db, cid, turn.first)
     db.add(ConversationEvent(conversation_id=cid, kind=UNDONE, summary="", ref={
         "run_id": turn.run_id, "user_turns": turn.turns, "messages": turn.messages, "facts": facts}))
     return {"run_id": turn.run_id, "conversation_id": cid, "messages": turn.messages,

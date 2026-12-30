@@ -33,6 +33,23 @@ beforeAll(() => { window.HTMLElement.prototype.scrollIntoView = vi.fn(); });
 beforeEach(() => { _resetPathCache(); files.stat.mockReset(); files.reveal.mockReset(); useArslanStore.setState(initialArslanState(), true); });
 afterEach(cleanup);
 
+describe("what the user's Stop of a turn left running", () => {
+  const LEFT: BackgroundEnd = { ...END, state: "running", exit_code: null, ran_s: 0 };
+
+  it("a command that was kept says where to stop it; a process outside its group says no such thing", () => {
+    files.stat.mockResolvedValue({ items: [] });
+    render(<><BackgroundEndLine end={{ ...LEFT, left: "listens" }} />
+      <BackgroundEndLine end={{ ...LEFT, command: "python3 (pid 41)", log: null, left: "outside" }} />
+      <BackgroundEndLine end={{ ...LEFT, log: null, left: "more", more: 2 }} />
+      <BackgroundEndLine end={{ ...LEFT, log: null, left: "unknown" }} /></>);
+    const [kept, outside, more, unknown] = screen.getAllByTestId("background-end").map((line) => line.textContent);
+    expect(kept).toContain("npm test· running.leftListening");
+    expect(outside).toBe("python3 (pid 41)· running.leftOutside");
+    expect(more).toBe("npm test· running.leftMore:2");
+    expect(unknown).toBe("npm test· process.leftUnchecked");
+  });
+});
+
 describe("what the window keeps of a notice's mark", () => {
   const record = { message_id: 5, role: "arslan", content: "Background command b7 (`npm test`): …", background_end: END };
 
@@ -58,6 +75,16 @@ describe("what the window keeps of a notice's mark", () => {
 });
 
 describe("the line", () => {
+  it("names a command found at the next start by its handle, also where its words weren't stored", () => {
+    exists();
+    const left: BackgroundEnd = { ...END, state: "stopped", exit_code: null, stopped_by: "app_gone", started: 1, ran_s: null };
+    render(<BackgroundEndLine end={left} />);
+    expect(screen.getByText("b7 npm test")).toBeTruthy();
+    cleanup();
+    render(<BackgroundEndLine end={{ ...left, command: "" }} />);
+    expect(screen.getByText("b7")).toBeTruthy();
+  });
+
   it("says which command, how it ended and for how long, from the record alone", async () => {
     exists();
     render(<BackgroundEndLine end={END} />);
@@ -98,6 +125,24 @@ describe("the line", () => {
     render(<BackgroundEndLine end={{ ...END, log: null }} />);
     expect(screen.getByText(/running\.noLog/)).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("a capability added in the background ends with the line it has when it is added at once", () => {
+    const capability = { state: "on", source_id: "s1", name: "excel-mcp-server", tools: 3 } as const;
+    render(<BackgroundEndLine end={{ ...END, command: "excel-mcp-server 1.1.2", exit_code: 0, log: null, adding: true, capability }} />);
+    expect(screen.getByTestId("capability-result")).toHaveTextContent("discover.result_on:excel-mcp-server,3");
+    expect(screen.queryByTestId("background-end")).toBeNull();
+    cleanup();
+    render(<BackgroundEndLine end={{ ...END, exit_code: 1, log: null, adding: true,
+      capability: { ...capability, state: "failed", tools: 0, stage: "test", detail: "Connection closed" } }} />);
+    expect(screen.getByTestId("capability-result")).toHaveTextContent("discover.result_failed:excel-mcp-server,test,Connection closed");
+  });
+
+  it("one that was stopped says so, and nothing about a log it never had", () => {
+    render(<BackgroundEndLine end={{ ...END, command: "excel-mcp-server 1.1.2", state: "stopped", stopped_by: "user", exit_code: null,
+      log: null, adding: true }} />);
+    expect(screen.getByTestId("background-end")).toHaveTextContent("excel-mcp-server 1.1.2· running.ended.stoppedUser:4 s");
+    expect(screen.queryByText(/running\.noLog/)).toBeNull();
   });
 
   it("shows the command as plain text, shortened, whole on hover", () => {

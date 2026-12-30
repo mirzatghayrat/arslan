@@ -79,8 +79,30 @@ def _result(step_detail: dict) -> dict:
     return result if isinstance(result, dict) else {}
 
 
+def outcome(step_detail: dict) -> dict:
+    """What a call's result says of how it went, without a text: its exit code, the time limit, the sandbox, and what stopped
+    it before it ran (`_blocked_kind`). An erase keeps this in place of the result (run_redact), and `entries` reads it back."""
+    from server.orchestrator.answer_salvage import _blocked_kind
+    result = _result(step_detail)
+    blocked = _blocked_kind({"error": step_detail.get("error") or result.get("error")})
+    exit_code = result.get("exit_code")
+    if not result and isinstance(step_detail.get("review"), dict):
+        exit_code = step_detail["review"].get("exit")       # a long result was cut (RUN_RAW_CAP) and reads as nothing
+    return {**({"exit_code": exit_code} if isinstance(exit_code, int) else {}),
+            **({"time_limit": True} if result.get("code") == "time_limit" else {}),
+            **({"sandbox_denied": True} if result.get("sandbox_denied") else {}),
+            **({"blocked": blocked} if blocked else {})}
+
+
 def _kv(args: dict) -> list[list[str]]:
     return [[str(k), _short(v, 200)] for k, v in list(args.items())[:ARGS_SHOWN]]
+
+
+def _len(result: dict, *keys: str) -> int | None:
+    """How much a result holds under the first of these keys with something in it; None when none is there (an erased
+    step, or one whose long result was cut), which is not 0."""
+    held = [result[key] or "" for key in keys if key in result]
+    return max(map(len, held)) if held else None
 
 
 def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -> dict:
@@ -91,14 +113,14 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
         links = [{"title": _short(r.get("title") or r.get("url") or "", 160), "url": r.get("url") or ""}
                  for r in (result.get("results") or []) if isinstance(r, dict) and r.get("url")][:LINK_LIMIT]
         out = {"view": "search", "query": _short(args.get("query") or "", 200),
-               "count": len(result.get("results") or []), "links": links, "provider": result.get("provider")}
+               "count": _len(result, "results"), "links": links, "provider": result.get("provider")}
     elif tool == "web_extract":
         out = {"view": "page", "url": result.get("url") or args.get("url") or "",
-               "title": _short(result.get("title") or "", 200), "chars": len(result.get("text") or "")}
+               "title": _short(result.get("title") or "", 200), "chars": _len(result, "text")}
     elif tool in ("read_file", "list_dir"):
         out = {"view": "file", "path": result.get("path") or args.get("path") or "",
-               "entries": len(result.get("entries") or []) if tool == "list_dir" else None,
-               "chars": len(result.get("content") or "") if tool == "read_file" else None}
+               "entries": _len(result, "entries") if tool == "list_dir" else None,
+               "chars": _len(result, "content") if tool == "read_file" else None}
     elif tool == "write_file":
         out = {"view": "write", "path": result.get("path") or args.get("path") or "", "bytes": result.get("bytes"),
                "artifact": result.get("artifact")}
@@ -108,10 +130,18 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
                "old": _short(args.get("old_string") or "", TEXT_CAP),
                "new": _short(args.get("new_string") or "", TEXT_CAP),
                "artifact": result.get("artifact"),
-               "diff": diff(str(args.get("old_string") or ""), str(args.get("new_string") or ""),
-                            result.get("line") if isinstance(result.get("line"), int) else None)}
+               # A credential file's text isn't kept: the counts, with every line folded. By Arslan's own record of the
+               # change (`tool_review.capture`), never by the call's arguments, which the model writes.
+               "diff": {"lines": [["fold", None, None, str(unkept["added"] + unkept["removed"])]], "more": 0,
+                        "numbered": False, "added": unkept["added"], "removed": unkept["removed"]}
+               if (unkept := result.get("_left_out"))
+               else diff(str(args.get("old_string") or ""), str(args.get("new_string") or ""),
+                         result.get("line") if isinstance(result.get("line"), int) else None)}
+        if not unkept and not {"old_string", "new_string"} & args.keys():
+            del out["diff"]["added"], out["diff"]["removed"]    # erased: how much it changed isn't known, which is not 0
     elif tool == "search_files":
-        out = {"view": "find", "query": _short(args.get("query") or "", 200), "count": len(result.get("matches") or [])}
+        out = {"view": "find", "query": _short(args.get("query") or args.get("glob") or "", 200),
+               "count": _len(result, "matches", "entries")}
     elif tool in ("run_command", "ssh_run"):
         output = "\n".join(x for x in (result.get("stdout"), result.get("stderr"), result.get("output")) if x)
         out = {"view": "command", "command": _short(_shell(args), TEXT_CAP),
@@ -134,7 +164,7 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
                "releases": [r.get("version") for r in (result.get("releases") or []) if isinstance(r, dict)][:5]}
     elif tool in ("recall", "conversation_search"):
         out = {"view": "recall", "query": _short(args.get("query") or "", 200),
-               "count": result.get("count") if isinstance(result.get("count"), int) else len(result.get("hits") or result.get("results") or [])}
+               "count": result["count"] if isinstance(result.get("count"), int) else _len(result, "hits", "results")}
     elif tool == "update_plan":
         from server.orchestrator.turn_plan import items_of
         # The step's own list (the frame's, kept whole by the recorder) first: args_full is cut at 2000 characters
@@ -272,21 +302,27 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
         if s.kind != "tool_call":
             continue
         ref, detail = s.ref or {}, s.detail or {}
+        review = detail.get("review") or {}
         tool, ok = ref.get("tool") or "", bool(ref.get("ok"))
         if tool in JOB_TOOLS and ok:
             continue
         if detail.get("narration"):
             out.append({"kind": "note", "text": detail["narration"]})
+        kept = ({"exit_code": detail["exit_code"]} if "exit_code" in detail else {}) | (
+            {"code": "time_limit"} if detail.get("time_limit") else {})              # of an erased step (`outcome`)
         entry = {"kind": "tool", "tool": tool, "ok": ok, "ms": s.duration_ms, "at": utc(s.started_at),
                  **_wait_and_run(detail.get("card_wait_ms"), detail.get("ran")),
                  "args_summary": detail.get("args_summary") or "", "summary": detail.get("summary") or "",
-                 "detail": plain(tool, _args(detail), _result(detail) | ({"_plan": detail["plan"]} if isinstance(
+                 "detail": plain(tool, _args(detail), _result(detail) | kept | ({"_plan": detail["plan"]} if isinstance(
                      detail.get("plan"), list) else {}) | ({"sandbox_denied": True} if detail.get("sandbox_denied")
-                                                          else {}), ok=ok, summary=detail.get("summary") or "")}
+                     else {}) | ({"_left_out": review} if review.get("left_out") == "name" else {}),
+                                 ok=ok, summary=detail.get("summary") or "")}
         if isinstance(detail.get("call"), int):
             entry["call"] = detail["call"]                  # v0.1.66 reply area: the step's key (run_trace serial)
         if ref.get("refused"):
             entry["refused"] = str(ref["refused"])          # RL1: refused before it ran, with the refusal's code
+        if detail.get("blocked"):
+            entry["blocked"] = detail["blocked"]            # an erased step has no error text to read it from
         if raw:
             entry["raw"] = {"args": detail.get("args_full") or detail.get("args_summary") or "",
                             "result": detail.get("result_raw") or detail.get("summary") or ""}
@@ -315,16 +351,20 @@ async def summaries(db, run_ids: list[int]) -> dict[int, dict]:
     from sqlalchemy import select
     from server.api.usage import item_usd
     from server.db.models import Run, RunStep
+    from server.services import background_tasks
     ids = [i for i in {*run_ids} if isinstance(i, int)]
     if not ids:
         return {}
     runs = {r.id: r for r in (await db.execute(select(Run).where(Run.id.in_(ids)))).scalars()}
     per: dict[int, list[tuple[str | None, bool]]] = {}
     walled: dict[int, list[bool]] = {}
+    commands: dict[int, list[dict]] = {}
     for run_id, ref in (await db.execute(select(RunStep.run_id, RunStep.ref).where(
             RunStep.run_id.in_(ids), RunStep.kind == "tool_call").order_by(RunStep.run_id, RunStep.seq))).all():
         per.setdefault(run_id, []).append(((ref or {}).get("tool"), bool((ref or {}).get("ok"))))
         walled.setdefault(run_id, []).append(bool((ref or {}).get("sandbox_denied")))
+        if unfinished := background_tasks.as_read(run_id, (ref or {}).get("unfinished")):
+            commands.setdefault(run_id, []).append(unfinished)
     out: dict[int, dict] = {}
     for run_id, run in runs.items():
         steps, failed = counts(per.get(run_id, []))
@@ -339,6 +379,8 @@ async def summaries(db, run_ids: list[int]) -> dict[int, dict]:
             "tools": used, "sandboxed": sandboxed,
             # v0.1.66: the turn kept a plan, so its reply opens with the plan card showing (the approved mock)
             "plan": any(tool == "update_plan" and ok for tool, ok in per.get(run_id, [])),
+            # v0.1.69 (slow commands, rule 6): the turn's commands that run on, or were stopped before they ended
+            **({"commands": commands[run_id]} if run_id in commands else {}),
             "usage": {"tokens_in": run.tokens_in, "tokens_out": run.tokens_out, "tokens_total": run.task_tokens or 0,
                       "estimated": bool(run.tokens_estimated), "usd": usd,
                       "models": [{"model": run.model, "provider": run.provider}] if run.model else []},

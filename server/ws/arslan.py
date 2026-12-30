@@ -15,14 +15,16 @@ from sqlalchemy import select
 from server import security
 from server.auth import is_ws_token_valid
 from server.db import session as db_session
-from server.db.models import ArslanMessage
+from server.db.models import ArslanMessage, ConversationEvent
 from server.orchestrator import arslan
-from server.services import approvals, background_jobs, desktop_status, host_run, permissions, steering
+from server.services import approvals, background_jobs, desktop_status, host_run, permissions, steering, turn_failures, voice
 from server.services import (
+    opened_pages,
     presence,
     run_registry,
     turn_journal,
 )
+from server.services.recap_service import ATTACHED
 from server.ws import protocol
 
 logger = logging.getLogger(__name__)
@@ -36,8 +38,8 @@ _WORKING_BEAT_S = 15
 
 def _window_copy_after(pending, decision: dict, *, mine: int, typed: bool, stopped: bool) -> str | None:
     """What becomes of a window's own card once one of its waits there is done (`approvals.close_card` already ran):
-    "share" it, "close" this window's copy (`card_resolved`), or None (leave it as it is). `mine` is how many of this
-    window's own asks still wait on it."""
+    "share" it, "close" this window's copy (`card_resolved`), say there that it "expired", or None (leave it as it is).
+    `mine` is how many of this window's own asks still wait on it."""
     if not pending.private:
         return None
     if not pending.future.done() and pending.waiters > mine and approvals.remaining(pending) > 0:
@@ -47,11 +49,13 @@ def _window_copy_after(pending, decision: dict, *, mine: int, typed: bool, stopp
         return "share"
     if decision["by"] not in (None, "mac") or typed:
         return "close"             # answered from the Inbox or the island, or by typing: close this window's copy
-    if stopped and pending.call_id not in approvals.known_ids():
-        # #1260: Stop ended the turn while the card waited and nothing waits on it any more: its buttons must not stay
-        # live in the window (an answer to it would reach no turn). One still registered (another ask of this window
-        # waits on it) stays.
-        return "close"
+    if pending.call_id not in approvals.known_ids():
+        # Nothing waits on it any more, so its buttons must not stay live in the window: an answer would reach no turn.
+        # One still registered (another ask of this window waits on it) stays.
+        if stopped:
+            return "close"         # #1260: Stop ended the turn while the card waited
+        if decision["by"] is None:
+            return "expired"       # The wait's clock stands still while the Mac sleeps, the window's doesn't.
     return None
 
 
@@ -103,6 +107,8 @@ async def reply_extras(db, run_ids: list[int]) -> dict[int, dict]:
             out.setdefault(run, {})["files"] = files
         if pictures := [i for i in items if i.get("from_tool")]:
             out.setdefault(run, {})["pictures"] = pictures
+    for run, pages in (await opened_pages.of_runs(db, run_ids)).items():
+        out.setdefault(run, {})["opened_pages"] = pages
     return out
 
 
@@ -115,6 +121,9 @@ async def _history(conversation_id: str) -> list[dict]:
         )
         msgs = rows.scalars().all()
         made = await reply_extras(db, [m.run_id for m in msgs if m.run_id and m.role != "user"])
+        failures = await turn_failures.of(db, msgs)
+        attached = {ref["message_id"]: ref["attached"] for ref in await db.scalars(select(ConversationEvent.ref).where(
+            ConversationEvent.conversation_id == conversation_id, ConversationEvent.kind == ATTACHED))}
     pasted = await _pasted(conversation_id, msgs)
     return [
         {
@@ -134,6 +143,10 @@ async def _history(conversation_id: str) -> list[dict]:
             **(made.get(m.run_id, {}) if m.role != "user" else {}),
             # The pictures the user pasted into it that are still saved: their ids, for the window to show them.
             **({"pasted": pasted[m.id]} if m.id in pasted else {}),
+            # The files the user attached to it, by name, and how each was read (`protocol.attached`).
+            **({"attached": attached[m.id]} if m.id in attached else {}),
+            # The turn this message started failed, or a restart cut it short: which, and why, from its run.
+            **({"turn_failed": failures[m.id]} if m.id in failures else {}),
         }
         for m in msgs
     ]
@@ -161,6 +174,18 @@ async def _pasted(conversation_id: str, msgs) -> dict[int, list[dict]]:
 def message_source(frame: dict) -> str | None:
     """Only the one known source is kept; anything else is the window (NULL)."""
     return "phone" if frame.get("source") == "phone" else None
+
+
+def _files_apart(frame: dict) -> dict:
+    """A message as what the user said, with the first line about a file and everything after it in front of the attached
+    material (`arslan.split_files`): a file's name is outside content, whoever chose it. The window's too: its retry
+    sends a stored message again as its own. `_whole`: the message as it came, to store and show."""
+    content = frame.get("content")
+    said, files = arslan.split_files(content) if isinstance(content, str) else (content, "")
+    if not files:
+        return {**frame, "_whole": None}
+    more = str(frame.get("attached_context") or "").strip()
+    return {**frame, "content": said, "attached_context": f"{files}\n\n{more}" if more else files, "_whole": content}
 
 
 def _from_side_chat(frame: dict) -> str | None:
@@ -346,13 +371,14 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
             # meanwhile, so no summary turn starts in it before this one (`sub_sessions._idle`).
             while running := background_jobs.sub_session_turns(conversation_id):
                 await asyncio.wait(running)
-            if told:
+            if told and (data.get("_his") is None or not data["_his"].unsaid):
                 await _send_or_gone({"type": "dequeued"})
             # K9b: while this turn runs, a message sent meanwhile reaches it at its next tool boundary;
             # what it never took goes back to its sender's inbox, once (services/steering).
             steering.open_box(conversation_id)
             try:
-                yield
+                with steering.reading(data):
+                    yield
             finally:
                 steering.close_box(conversation_id)
 
@@ -393,6 +419,8 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                 t = data.get("type") if isinstance(data, dict) else None
                 if t in ("ping", "pong"):
                     continue
+                if t == "user_message":        # kept on the frame through every wait until the message is stored
+                    data = {**_files_apart(data), "_said_at": presence.said_at(data), "_his": None}
                 if isinstance(data, dict) and message_source(data) == "phone" and await phone_view_only(conversation_id):
                     # SUB5f: on a sub-session's socket, nothing the phone sends does anything: ahead of answering a
                     # card, reaching a running turn (steering) or starting one. Its message is told why. A child's card
@@ -410,7 +438,9 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                         await _send_or_gone(protocol.error(
                             "BUSY", "An action is awaiting your confirmation.", recoverable=True))
                         continue
-                had_cards = bool(my_cards)         # before the awaits below (answering a card empties it)
+                # Before the awaits below (answering a card empties it). Words he said are no answer to a card: it waits
+                # on, and the running turn reads them (section 7 of docs/specs/2026-12-23-voice.md).
+                had_cards = bool(my_cards) and protocol.came_in(data)[0] != "spoken"
                 if t == "user_message" and had_cards:
                     # 0.1.61 §A4: typing while this window's card waits answers it No, the message
                     # being the note; the message itself is queued below and runs next. The phone
@@ -419,8 +449,13 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                     # may be outside content, and the note reaches the turn waiting on the card.
                     _answered_by_typing("" if data.get("from_side_chat") else str(data.get("content") or ""),
                                         message_source(data) or "mac")
-                if t == "user_message" and _turn_lock(conversation_id).locked():
+                waits = t == "user_message" and _turn_lock(conversation_id).locked()
+                if waits:
                     data = {**data, "_queued": True}
+                if t == "user_message" and protocol.came_in(data)[0] == "spoken":
+                    if not voice.waits(conversation_id, data):
+                        continue
+                if waits:
                     await _send_or_gone({"type": "queued"})
                     # K9b: no card of this window waited (one that did keeps the rule above): the running
                     # turn reads it at its next tool boundary, and tells this socket `dequeued` + inserted.
@@ -459,7 +494,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
         socket_gone["yes"] = True
         if pending is not None and pending.private:
             pending.private = False
-            emit(pending.frame)          # a window already re-attached gets it at once
+            emit(pending.aged_frame())   # a window already re-attached gets it at once
 
     async def _receive() -> dict:
         data = await inbox.get()
@@ -511,7 +546,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
         try:
             if joined and broadcast and pending.private:
                 pending.private = False            # a phone turn's ask: everyone must see the card
-                (emit if mac_only is None else run_registry.make_emit(conversation_id, skip=mac_only))(pending.frame)
+                (emit if mac_only is None else run_registry.make_emit(conversation_id, skip=mac_only))(pending.aged_frame())
             elif not broadcast and not on_screen:
                 if socket_gone["yes"]:
                     _window_gone(pending)
@@ -522,7 +557,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                         # overtakes its own step. Only once the drainer runs (before it, nothing live is queued).
                         if drainer is not None and not drainer.done():
                             await _sent_so_far()
-                        await ws.send_json(pending.frame)
+                        await ws.send_json(pending.aged_frame())
                     except Exception:  # noqa: BLE001 — closed under us; the card is answered elsewhere
                         _window_gone(pending)
             # What is left of the card's own time: a card this ask joined expires when it said it
@@ -562,12 +597,11 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                                        typed=typed.done(), stopped=stopped)
             if after == "share":
                 pending.private = False
-                emit(pending.frame)
-            elif after == "close":
+                emit(pending.aged_frame())
+            elif after is not None:
+                outcome = "expired" if after == "expired" else "approved" if decision["approved"] else "declined"
                 try:
-                    await ws.send_json(protocol.card_resolved(pending.call_id,
-                                                              "approved" if decision["approved"] else "declined",
-                                                              decision["by"]))
+                    await ws.send_json(protocol.card_resolved(pending.call_id, outcome, decision["by"]))
                 except Exception:  # noqa: BLE001 — the window may be gone; the decision stands
                     pass
         if decision["by"] is None:
@@ -617,11 +651,13 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                               fingerprints: list | None = None,
                               sandbox: str | None = None, why: str = "", network: bool = False,
                               host: str | None = None, delete: str = "", outside: bool = False,
-                              run_later=(), once: bool = False, let_out: bool = False) -> bool:
+                              run_later=(), once: bool = False, let_out: bool = False, opens=(),
+                              push_opens: tuple[str, str] | None = None) -> bool:
         """See `command_confirm.Confirmations.command`."""
         return await ladder.command(command, argv, remote_host=remote_host, fingerprints=fingerprints,
                                     sandbox=sandbox, why=why, network=network, host=host, delete=delete,
-                                    outside=outside, run_later=run_later, once=once, let_out=let_out)
+                                    outside=outside, run_later=run_later, once=once, let_out=let_out,
+                                    opens=opens, push_opens=push_opens)
 
     async def confirm_capability(card: dict) -> dict:
         """0.1.57 §3.1: the install-and-retry card, in THIS window only (it may carry a key);
@@ -661,10 +697,10 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
         # frames arriving meanwhile buffer in `queue` (drainer not started yet)
         # so they follow the replay in order.
         for run_id, events in snapshots:
-            await ws.send_json(protocol.run_in_progress(run_id))
+            await ws.send_json(protocol.run_in_progress(run_id, age_ms=events[0]["age_ms"] if events else 0))
             for ev in events:
                 try:
-                    await ws.send_json(_to_frame(ev))
+                    await ws.send_json({**_to_frame(ev), "age_ms": ev["age_ms"]})
                 except Exception:  # noqa: BLE001 — client gone mid-replay; receive loop sees it
                     break
 
@@ -727,8 +763,8 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                                 conversation_id, data.get("content", ""), emit,
                                 attached_context=data.get("attached_context") or None,
                                 images=data.get("images") or None,
-                                source=message_source(data),
-                            ), title=data.get("content") or None)
+                                source=message_source(data), whole=data.get("_whole"),
+                            ), title=data.get("_whole") or data.get("content") or None)
                 elif msg_type == "session_ended":
                     temporary_turn.clear(conversation_id)
                     await ws.send_json({"type": "session_ended_ack", "conversation_id": conversation_id})
@@ -782,22 +818,23 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
             images = data.get("images") or []
             attached = (data.get("attached_context") or "").strip()
 
-            # INB2: the one place a turn counts as the user's own (server/services/presence.py, the allowlist):
-            # a message typed in the window, or on the iPhone (the Bridge's chat.send, source "phone") that
-            # arrives soon after it was sent.
-            with presence.user_turn() if presence.typed_just_now(data) else contextlib.nullcontext():
-                async with _turn(data):
-                    await run_with_confirm_frames(
-                        arslan.handle_user_message(conversation_id, content, emit,
-                                                   attached_context=attached or None,
-                                                   images=images or None,
-                                                   source=message_source(data),
-                                                   from_side_chat=_from_side_chat(data),
-                                                   confirm_command=confirm_command,
-                                                   confirm_workspace_write=confirm_workspace_write,
-                                                   confirm_schedule=confirm_schedule),
-                        title=content or None,
-                    )
+            async with _turn(data):
+                if not voice.begins(data):
+                    continue
+                await run_with_confirm_frames(
+                    arslan.handle_user_message(conversation_id, content, emit,
+                                               attached_context=attached or None,
+                                               images=images or None,
+                                               source=message_source(data),
+                                               from_side_chat=_from_side_chat(data),
+                                               said_at=data.get("_said_at"),
+                                               came_in=protocol.came_in(data), whole=data.get("_whole"),
+                                               attached=protocol.attached(data), his=data["_his"],
+                                               confirm_command=confirm_command,
+                                               confirm_workspace_write=confirm_workspace_write,
+                                               confirm_schedule=confirm_schedule),
+                    title=data.get("_whole") or content or None,
+                )
     except WebSocketDisconnect:
         return
     except Exception as exc:  # noqa: BLE001
@@ -833,12 +870,14 @@ def _to_frame(ev: dict) -> dict:
     if t == "fact_saved":
         return protocol.fact_saved(ev.get("content", ""), bool(ev.get("sensitive")),
                                    entry_id=ev.get("entry_id"), version=ev.get("version"),
-                                   reply_message_id=ev.get("reply_message_id"))
+                                   reply_message_id=ev.get("reply_message_id"), replaced=bool(ev.get("replaced")),
+                                   out_of_view=bool(ev.get("out_of_view")), taken_out=bool(ev.get("taken_out")))
     if t == "tool_call":
         return protocol.tool_call(ev.get("tool", ""), ev.get("args_summary", ""), call=ev.get("call"), why=ev.get("why"))
     if t == "tool_result":
         return protocol.tool_result(ev.get("tool", ""), bool(ev.get("ok")),
                                     ev.get("summary", ""), ev.get("artifact"), ev.get("artifacts"),
                                     call=ev.get("call"), sandbox_denied=bool(ev.get("sandbox_denied")),
-                                    exit_code=ev.get("exit_code"), pictures=ev.get("pictures"))
+                                    exit_code=ev.get("exit_code"), pictures=ev.get("pictures"),
+                                    refused=ev.get("refused"))
     return ev  # stream_chunk / stream_end / error already match the wire shape

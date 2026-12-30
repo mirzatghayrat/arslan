@@ -189,6 +189,12 @@
           "markdownDescription": "Enables the get_app_icon command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_desktop_cat command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-desktop-cat",
+          "markdownDescription": "Enables the get_desktop_cat command without any pre-configured scope."
+        },
+        {
           "description": "Enables the install_update command without any pre-configured scope.",
           "type": "string",
           "const": "allow-install-update",
@@ -219,6 +225,12 @@
           "markdownDescription": "Enables the set_app_icon command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_desktop_cat command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-desktop-cat",
+          "markdownDescription": "Enables the set_desktop_cat command without any pre-configured scope."
+        },
+        {
           "description": "Enables the update_status command without any pre-configured scope.",
           "type": "string",
           "const": "allow-update-status",
@@ -243,6 +255,12 @@
           "markdownDescription": "Enables the voice_mute command without any pre-configured scope."
         },
         {
+          "description": "Enables the voice_open_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-voice-open-settings",
+          "markdownDescription": "Enables the voice_open_settings command without any pre-configured scope."
+        },
+        {
           "description": "Enables the voice_start command without any pre-configured scope.",
           "type": "string",
           "const": "allow-voice-start",
@@ -253,6 +271,12 @@
           "type": "string",
           "const": "allow-voice-stop",
           "markdownDescription": "Enables the voice_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the voice_stop_speaking command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-voice-stop-speaking",
+          "markdownDescription": "Enables the voice_stop_speaking command without any pre-configured scope."
         },
         {
           "description": "Enables the voice_unmute command without any pre-configured scope.",
@@ -271,6 +295,12 @@
           "type": "string",
           "const": "deny-get-app-icon",
           "markdownDescription": "Denies the get_app_icon command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_desktop_cat command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-desktop-cat",
+          "markdownDescription": "Denies the get_desktop_cat command without any pre-configured scope."
         },
         {
           "description": "Denies the install_update command without any pre-configured scope.",
@@ -303,6 +333,12 @@
           "markdownDescription": "Denies the set_app_icon command without any pre-configured scope."
         },
         {
+          "description": "Denies the set_desktop_cat command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-desktop-cat",
+          "markdownDescription": "Denies the set_desktop_cat command without any pre-configured scope."
+        },
+        {
           "description": "Denies the update_status command without any pre-configured scope.",
           "type": "string",
           "const": "deny-update-status",
@@ -327,6 +363,12 @@
           "markdownDescription": "Denies the voice_mute command without any pre-configured scope."
         },
         {
+          "description": "Denies the voice_open_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-voice-open-settings",
+          "markdownDescription": "Denies the voice_open_settings command without any pre-configured scope."
+        },
+        {
           "description": "Denies the voice_start command without any pre-configured scope.",
           "type": "string",
           "const": "deny-voice-start",
@@ -337,6 +379,12 @@
           "type": "string",
           "const": "deny-voice-stop",
           "markdownDescription": "Denies the voice_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the voice_stop_speaking command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-voice-stop-speaking",
+          "markdownDescription": "Denies the voice_stop_speaking command without any pre-configured scope."
         },
         {
           "description": "Denies the voice_unmute command without any pre-configured scope.",

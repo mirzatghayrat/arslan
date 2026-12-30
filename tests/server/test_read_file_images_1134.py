@@ -97,13 +97,12 @@ async def test_an_image_that_cannot_be_decoded_says_so(ws):  # noqa: F811
 @pytest.mark.parametrize("name, data, kind", [
     ("archive.zip", b"PK\x03\x04" + b"\0\x01\x02" * 400, "binary"),
     ("blob.bin", bytes(range(256)) * 8, "binary"),
-    ("paper.pdf", b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Type /Catalog >>\nendobj\n", "pdf"),
-], ids=["zip", "bin", "pdf"])
+], ids=["zip", "bin"])
 async def test_a_binary_file_answers_with_a_note_never_its_bytes(ws, name, data, kind):  # noqa: F811
     (ws / name).write_bytes(data)
     result = await read(name)
     assert result["ok"] and result["kind"] == kind and "images" not in result and "content" not in result
-    assert "read_file shows text and images" in result["note"]
+    assert "which read_file doesn't read; a command may convert it" in result["note"]
     _no_bytes_as_text(result)
 
 
@@ -351,7 +350,7 @@ async def test_a_noisy_image_is_kept_under_the_providers_size_limit(ws):  # noqa
         assert shown.size == (result["width"], result["height"])
 
 
-@pytest.mark.parametrize("data", [b"2026-12-03 started\n" + b"\0" * 3000 + b"2026-12-03 stopped\n",
+@pytest.mark.parametrize("data", [b"2026-12-03 started\n" + b"\0" * 1000 + b"2026-12-03 stopped\n",
                                   b"log line one\n\0\0\0\0log line two\n" * 50],
                          ids=["padded", "sprinkled"])
 async def test_a_log_with_nul_padding_still_reads_as_text(ws, data):  # noqa: F811

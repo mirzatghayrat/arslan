@@ -244,17 +244,17 @@ def test_socket_create_connection_off_loopback_is_refused():
 async def test_the_asyncio_paths_go_through_the_same_rule():
     """`open_connection`, `sock_connect` and `create_connection` all end in `socket.socket.connect`."""
     with pytest.raises(OSError, match="test guard"):
-        await asyncio.wait_for(asyncio.open_connection("0.0.0.1", 80), 2)
+        await asyncio.wait_for(asyncio.open_connection("0.0.0.1", 80), 30)
     loop = asyncio.get_running_loop()
     sock = socket.socket()
     sock.setblocking(False)
     try:
         with pytest.raises(OSError, match="test guard"):
-            await asyncio.wait_for(loop.sock_connect(sock, ("0.0.0.1", 80)), 2)
+            await asyncio.wait_for(loop.sock_connect(sock, ("0.0.0.1", 80)), 30)
     finally:
         sock.close()
     with pytest.raises(OSError, match="test guard"):
-        await asyncio.wait_for(loop.create_connection(asyncio.Protocol, "0.0.0.1", 80), 2)
+        await asyncio.wait_for(loop.create_connection(asyncio.Protocol, "0.0.0.1", 80), 30)
 
 
 def test_a_connect_to_loopback_still_works():

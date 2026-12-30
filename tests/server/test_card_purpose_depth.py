@@ -12,6 +12,7 @@ from server.orchestrator import command_gate, tool_loop, untrusted
 from server.orchestrator.turn_state import ToolTurn
 from server.orchestrator import tool_gates
 from server.services import approvals, card_purpose, command_confirm, command_sandbox, permissions
+from tests.server.conftest import computing
 
 READ_DEPTH = card_purpose.READ_DEPTH
 READ_WORK = card_purpose.READ_WORK
@@ -120,9 +121,9 @@ def test_a_line_whose_readings_take_more_than_the_budget_says_arslan_could_not_r
 def test_finds_inside_finds_are_read_in_bounded_time(depth):
     """Each `-exec` reads the rest of its line, and each `-exec` in that reads it again; READ_WORK bounds it all."""
     line = "find . -exec " * depth + "rm x"
-    start = time.process_time()
-    assert card_purpose.summarize(line) == _not_all_read("find")
-    assert time.process_time() - start < 5
+    with computing(time.process_time) as took:
+        assert card_purpose.summarize(line) == _not_all_read("find")
+    assert took.seconds < 5
 
 
 #: Downloads piped one into the next, `count` of them: as a line, and as one word that holds the pipe in a `$( … )`.

@@ -295,14 +295,15 @@ async def test_b_with_no_save_a_path_that_cant_be_checked_asks_the_card(monkeypa
 @pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
 async def test_a_a_command_moved_to_the_background_hears_before_its_first_change(monkeypatch, tmp_path, windows,
                                                                                  chosen):
-    """After #1271 (L6): a command still running at its time limit is moved to the background and makes its first
-    change only after the move. The windows heard that undo is off at the gate, before it started, and a later
+    """After #1271 (L6): a command still running after the wait is handed back and makes its first
+    change only after that. The windows heard that undo is off at the gate, before it started, and a later
     save-checking read while it runs sends nothing new."""
     import asyncio
     import time
     from server.registry.executors import RunCommandExecutor
-    from server.services import background_tasks, command_sandbox, tool_outputs
+    from server.services import background_tasks, command_sandbox, terminal_exec, tool_outputs
     monkeypatch.setattr("server.config.data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 5)
     (tmp_path / "data").mkdir()
     background_tasks._reset_for_tests()
 
@@ -329,8 +330,8 @@ async def test_a_a_command_moved_to_the_background_hears_before_its_first_change
             assert not await command_gate._asks_for_everything()            # the gate's save-checking read
             windows.events.append(("start", None))
             sandbox(False)
-            out = await RunCommandExecutor().execute({"command": command, "timeout_s": 5})
-            assert out.get("moved") is True and not late.exists(), out       # moved before its first change
+            out = await RunCommandExecutor().execute({"command": command})
+            assert out.get("handed_back") is True and not late.exists(), out     # handed back before its first change
             sandbox(True)
             assert (await permissions.mode_for(CONV, check_save=True)).undo_off is True
         end = time.monotonic() + 20
@@ -359,12 +360,13 @@ def test_b_only_a_write_undo_cant_put_back_is_marked_on_the_window_frame():
     ("write_file", {"path": ".env", "content": "DEBUG=false\n"}),
     ("edit_file", {"path": ".env", "old_string": "DEBUG=true", "new_string": "DEBUG=false"}),
     ("write_file", {"path": ".env.local", "content": "DEBUG=false\n"}),
+    ("write_file", {"path": "credentials", "content": "DEBUG=false\n"}),
 ])
 async def test_with_undo_a_write_over_a_file_undo_skips_asks_a_card_the_mode_cant_answer(monkeypatch, tmp_path,
                                                                                         chosen, tool, args):
-    """Checkpoints never copy `.env` (`is_secret_name`), so undo can't put it back: the card no mode answers."""
+    """Checkpoints never copy `.env` or `credentials` (`NEVER_COPIED_FOR_UNDO`), so undo can't put it back: the card no mode answers."""
     await _set(CONV, chosen)
-    for name in (".env", ".env.local"):
+    for name in (".env", ".env.local", "credentials"):
         (tmp_path / "work" / name).write_text("DEBUG=true\n")
     checkpoints._reset_for_tests()
     with execution_context.bind_run(_RUN):

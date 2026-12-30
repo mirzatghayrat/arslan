@@ -1,8 +1,8 @@
 /**
  * FMT1 PR 3 (0.1.64): what only the real App shows, on a fake socket and a stubbed fetch. The live text reaches the chat once
  * per frame, and nothing renders the chat in between. A finished reply's footer keeps its props across those frames. A chat
- * following the bottom follows a model-error notice, or the way out of a failed model lands below the fold. A first reply gets
- * one title.
+ * following the bottom follows a model-error notice, or the way out of a failed model lands below the fold. The window
+ * asks no model for a title.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,18 +24,21 @@ class FakeSocket {
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
-  constructor(readonly url: string) { sockets.push(this); queueMicrotask(() => this.onopen?.()); }
-  send() {}
+  // As the server does it: the conversation's history is the first thing a connection brings.
+  constructor(readonly url: string) { sockets.push(this); queueMicrotask(() => { this.onopen?.(); this.onmessage?.({ data: '{"type":"history","messages":[]}' }); }); }
+  send(data: string) { sent.push(JSON.parse(data)); }
   close() {}
 }
 let sockets: FakeSocket[];
+let sent: { type: string; client_id?: string; sent_at?: string; came_in?: string; pasted_at?: number[][]; attached?: object[] }[];
 let titles: string[];
 const realSocket = globalThis.WebSocket;
 
 const LISTS = /brain\/notes|brain\/proposals|collections|conversations|facts|runs|scheduled-tasks|spawns|settings\/(providers|search-providers)/;
-function reply(url: string, init?: RequestInit): unknown {
-  if (url.includes('/orchestrator/title')) { titles.push(JSON.parse(String(init?.body)).first_message); return { title: 'A title' }; }
+function reply(url: string): unknown {
+  if (/title/.test(url)) titles.push(url);
   if (/provider-configs\/\d+\/models/.test(url)) return { models: [] };
+  if (url.endsWith('/extract')) return { text: '', chars: 0, truncated: false };
   if (url.includes('provider-configs')) return [{ id: 1, provider: 'a', model: 'one', label: 'A', is_primary: true }, { id: 2, provider: 'b', model: 'two', label: 'B', is_primary: false }];
   if (LISTS.test(url)) return [];
   return /\/settings(\?|$)/.test(url) ? { first_run_seen: true, language: 'en' } : {};
@@ -65,14 +68,15 @@ function scroller() {
 
 beforeEach(async () => {
   sockets = [];
+  sent = [];
   titles = [];
   footer.props = [];
   localStorage.clear();
   sessionStorage.clear();
   useArslanStore.setState(initialArslanState(), true);
   globalThis.WebSocket = FakeSocket as never;
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
-    new Response(JSON.stringify(reply(String(input), init)), { status: 200, headers: { 'content-type': 'application/json' } }));
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+    new Response(JSON.stringify(reply(String(input))), { status: 200, headers: { 'content-type': 'application/json' } }));
   render(<App />);
   await waitFor(() => expect(sockets.some((s) => s.url.includes('/ws/arslan/'))).toBe(true));
   await settled();
@@ -115,6 +119,75 @@ describe('the real App while a reply streams', () => {
   });
 });
 
+describe('a sent message', () => {
+  it('says when it was sent: it can wait for a connection, and a memory deleted meanwhile stays gone', async () => {
+    const box = document.querySelector('textarea')!;
+    fireEvent.change(box, { target: { value: 'hello' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(sent.filter((f) => f.type === 'user_message')).toHaveLength(1));
+    const at = sent.find((f) => f.type === 'user_message')!.sent_at!;
+    expect(at).toMatch(/Z$/);
+    expect(Math.abs(Date.now() - Date.parse(at))).toBeLessThan(5000);
+  });
+
+  it('goes out with an id of its own, by which an error finds it again', async () => {
+    for (const value of ['one', 'two']) {
+      const box = document.querySelector('textarea')!;
+      fireEvent.change(box, { target: { value } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await settled();
+    }
+    const ids = sent.filter((f) => f.type === 'user_message').map((f) => f.client_id!);
+    expect(new Set(ids).size).toBe(2);
+    frame({ type: 'error', code: 'LLM_ERROR', message: 'no', answers: ids[0] });
+    expect(useArslanStore.getState().errorMessage?.text).toBe('one');
+  });
+
+  it('stays on screen when it was sent without a connection, and goes out with the next one', async () => {
+    const chat = () => sockets.filter((s) => s.url.includes('/ws/arslan/'));
+    const before = chat().length;
+    chat().at(-1)!.readyState = 3;
+    act(() => { (chat().at(-1)!.onclose as unknown as (e: { code: number }) => void)({ code: 1006 }); });
+    const box = document.querySelector('textarea')!;
+    fireEvent.change(box, { target: { value: 'written offline' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await screen.findByText('written offline');
+    expect(sent.filter((f) => f.type === 'user_message')).toHaveLength(0);
+    await waitFor(() => expect(chat().length).toBe(before + 1));
+    await waitFor(() => expect(sent.filter((f) => f.type === 'user_message')).toHaveLength(1));
+    await settled();
+    expect(screen.getByText('written offline')).toBeInTheDocument();
+  });
+
+  it('says how it came in when the composer knows, and has no such field otherwise', async () => {
+    for (const inputType of ['insertCompositionText', undefined]) {
+      const box = document.querySelector('textarea')!;
+      fireEvent.input(box, { target: { value: 'hello' }, inputType, data: 'hello' });
+      if (inputType) fireEvent.input(box, { target: { value: 'hello X' }, inputType: 'insertFromPaste' });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await settled();
+    }
+    const [mixed, none] = sent.filter((f) => f.type === 'user_message');
+    expect([mixed.came_in, mixed.pasted_at]).toEqual(['mixed', [[6, 7]]]);
+    expect(['came_in' in none, 'pasted_at' in none]).toEqual([false, false]);
+  });
+
+  it('names the files attached to it and how each was read, once, and has no such field without one', async () => {
+    for (const name of ['blank.txt', undefined]) {
+      if (name) fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], name, { type: 'text/plain' })] } });
+      if (name) await screen.findAllByText(name);
+      await settled();
+      const box = document.querySelector('textarea')!;          // the first message moves it
+      fireEvent.change(box, { target: { value: 'hello' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await settled();
+    }
+    const [withFile, without] = sent.filter((f) => f.type === 'user_message');
+    expect(withFile.attached).toEqual([{ name: 'blank.txt', status: 'empty' }]);
+    expect('attached' in without).toBe(false);
+  });
+});
+
 describe('a model error', () => {
   const error = { type: 'error', message: 'The model refused.', call: { role: 'chat', provider: 'a', model: 'one' } };
 
@@ -131,7 +204,10 @@ describe('a model error', () => {
     ask('first');
     await answer('An earlier reply.', 1);
     const box = scroller();
-    fireEvent.scroll(box);        // far from the bottom: 5000 tall, at 0
+    box.scrollTop = 5000;
+    fireEvent.scroll(box);
+    box.scrollTop = 0;            // up, far from the bottom
+    fireEvent.scroll(box);
     frame(error);
     expect(screen.getByTestId('chat-error-switch')).toBeInTheDocument();
     expect(box.scrollTop).toBe(0);
@@ -139,19 +215,12 @@ describe('a model error', () => {
 });
 
 describe('the title', () => {
-  it('one once the first reply is in, from the first message only, and no more after it', async () => {
+  it('is the server\'s to give: the window sends no message out for one', async () => {
     ask('the first question');
-    await settled();
-    expect(titles).toEqual([]);
     await answer('The first reply.', 1);
-    await waitFor(() => expect(titles).toEqual(['the first question']));
-    // Still one exchange: a job's result, say, arrives before the user writes again.
-    act(() => useArslanStore.setState((s) => ({ items: [...s.items, { id: 3, kind: 'message', role: 'arslan', content: 'A job finished.' }] })));
-    await settled();
-    expect(titles).toEqual(['the first question']);
     ask('another question');
     await answer('The second reply.', 2);
     await settled();
-    expect(titles).toEqual(['the first question']);
+    expect(titles).toEqual([]);
   });
 });

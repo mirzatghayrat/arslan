@@ -2522,5 +2522,105 @@
       }
     ],
     "commit_count_no_merges_since_previous_tag": 46
+  },
+  {
+    "version": "v0.1.66",
+    "title": "沙箱即边界、沿用 Claude Code 的默认做法、保留工具结果和图片",
+    "date": "2026-12-14",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-12-14T02:27:54Z",
+    "published_at_shanghai": "2026-12-14T10:27:54+08:00",
+    "summary": "沙箱成为边界：在里面问得更少，离开沙箱逐条命令询问；工具结果和粘贴的图片跨回合保留；撤销默认只放回该回合确实写过的文件；不执行工作文件夹之外的删除；凭据文件遮蔽后交给模型；卡片移进对话。",
+    "status": "published_stable",
+    "tagged_commit": "753c73d76f092a234b115e886f29a67c61056f9f",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66",
+        "published_at": "2026-12-14T02:27:54Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.65...v0.1.66"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 238
+  },
+  {
+    "version": "v0.1.67",
+    "title": "更安静的对话页、三种权限模式、没有美元上限",
+    "date": "2026-12-22",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-12-22T01:45:52Z",
+    "published_at_shanghai": "2026-12-22T09:45:52+08:00",
+    "summary": "结束的回合只占一行；提供三种权限模式；去掉每个任务的美元上限；敏感记忆改为设置里的一个开关；当前 Claude 模型使用 1M 窗口，Claude Fable 5.2 用短提示词；粘贴的图片显示在消息里；数据库打开后旧版本无法再打开。",
+    "status": "published_stable",
+    "tagged_commit": "4fd55e4d15086b9b9372359c05998a3aef04b9c6",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67",
+        "published_at": "2026-12-22T01:45:52Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.66...v0.1.67"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 65
+  },
+  {
+    "version": "v0.1.68",
+    "title": "删除的文件进废纸篓、撤销会说明哪些找不回、记忆保留你的原话",
+    "date": "2026-12-24",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-12-24T08:30:52Z",
+    "published_at_shanghai": "2026-12-24T16:30:52+08:00",
+    "summary": "Arslan 删除的文件进废纸篓，工作文件夹之外的删除用一张卡片列出全部条目；撤销前说明哪些找不回，不为密钥类文件留副本；「抹掉」会去掉一次运行的工具和卡片说过的内容，删除的文字离开搜索索引；用你原话记下的笔记不再过期，纠正不再被当作重复丢掉；不保留凭据文件内容的副本；询问卡片统一样式，「不」在左边；新的进度页。数据库打开后旧版本无法再打开。",
+    "status": "published_stable",
+    "tagged_commit": "180a1879e0f5ddce8feb1e3f0a6b2e5bf174a2b5",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.68",
+        "published_at": "2026-12-24T08:30:52Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.67...v0.1.68"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 68
+  },
+  {
+    "version": "v0.1.69",
+    "title": "慢活在后台继续、只运行一次的任务、项目里的文件、访问没人点名的网站前先问",
+    "date": "2026-12-29",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-12-29T05:39:51Z",
+    "published_at_shanghai": "2026-12-29T13:39:51+08:00",
+    "summary": "运行 30 秒仍未结束的命令转到后台继续，停止一个回合也会停掉它在后台启动的命令；任务可以只运行一次，单纯的提醒放进「提醒事项」；项目存放单个文件，Arslan 自己读取 PDF、Word、Excel 和 PowerPoint 文件；没人点名过的网站每个对话问一次；你让 Arslan 记住的内容立即生效；图标栏、每个对话自己的标签页，设置合为一页。数据库打开后旧版本无法再打开。",
+    "status": "published_stable",
+    "tagged_commit": "9f291cae1d06139cf90c81aa8ffe18df7e3e9fd1",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.69",
+        "published_at": "2026-12-29T05:39:51Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.68...v0.1.69"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 112
   }
 ]

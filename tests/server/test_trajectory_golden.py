@@ -125,6 +125,13 @@ def _pin_workspace(monkeypatch):
         return Path.home() / "Arslan", True
     monkeypatch.setattr(tool_loop, "_status_workspace", fixed)
 
+    # No database here. Where the work folder can't be read, no file's text is kept in a call's line (tool_loop._note_unkept),
+    # and the lists below would show that instead of an ordinary write.
+    async def folder():
+        return Path(__file__).parent
+    from server.registry import file_tools
+    monkeypatch.setattr(file_tools, "_workspace_root", folder)
+
 
 async def _run(name, monkeypatch):
     spec = SCENARIOS[name]

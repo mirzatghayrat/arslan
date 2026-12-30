@@ -28,6 +28,10 @@ if (import.meta.env.DEV && location.hash.startsWith('#kit-gallery')) {
   // v0.1.66: dev-only preview of the reply area (running block, pill, opened list) with sample steps (never in a build).
   document.documentElement.classList.toggle('dark', location.hash.includes('&dark'));
   void import('./__tests__/gallery/ReplyAreaGallery').then(({ default: ReplyAreaGallery }) => root.render(<ReplyAreaGallery />));
+} else if (import.meta.env.DEV && location.hash.startsWith('#call-gallery')) {
+  // Dev-only preview of a call: no microphone, no server (never in a build).
+  document.documentElement.classList.toggle('dark', location.hash.includes('&dark'));
+  void import('./__tests__/gallery/CallGallery').then(({ default: CallGallery }) => root.render(<CallGallery />));
 } else if (import.meta.env.DEV && location.hash.startsWith('#first-run')) {
   // 0.1.60: dev-only preview of the first-run film over a stand-in for the app (never in a build).
   document.documentElement.classList.toggle('dark', location.hash.includes('&dark'));

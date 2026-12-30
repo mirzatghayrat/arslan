@@ -183,15 +183,6 @@ def test_a_target_the_host_cant_even_stat_stays_failed_never_a_crash(tmp_path):
         locked.chmod(0o755)
 
 
-def test_a_goal_that_wrapped_up_at_its_soft_dollar_limit_says_so():
-    # #993 review r1 MF2: `/goal $1`, $0.70 spent (the soft dollar limit is the cap / 1.5)
-    from server.services import background_jobs
-    budget = {**_T20_STOP, "used": {"model_requests": 9, "tool_calls": 12, "tokens": 50000, "wall_seconds": 210.0},
-              "spend": {"usd": 0.70, "usd_cap": 1.0}}
-    stop = background_jobs.budget_stop_of(budget, pause_reason="task_budget_exhausted", tier="standard")
-    assert stop == {"reason": "usd", "used": "$0.70", "limit": "$0.67", "soft": True, "tier": "standard"}
-
-
 def test_the_hard_clock_wins_over_a_soft_count_it_fired_after():
     # #993 review r1 MF2: past 80 tool calls (soft) and then the hard wall clock fired: the clock stopped it
     from server.services import background_jobs

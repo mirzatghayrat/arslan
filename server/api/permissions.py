@@ -1,7 +1,7 @@
 """Standing answers ("Always" rules) and "in this conversation" grants: listed and taken back (0.1.61 §A5, S4a, S6).
 
-S6 (v0.1.64): Settings › What Arslan may do › "Remembered answers" lists both, each with a way to take it back:
-`GET /permissions/rules` (the apps allowed for good, which Settings › Hands also lists: the same rows) and
+S6 (v0.1.64): Settings › Permissions › "Remembered answers" lists both, each with a way to take it back:
+`GET /permissions/rules` (the apps allowed for good, which "Use Mac apps" there also lists: the same rows) and
 `GET /permissions/grants` (every conversation's grants, by conversation). Nothing is added from that page. A
 site's, a Shortcut's and an MCP tool's "Always" is still not offered (`permissions._NEVER_ALWAYS`, the user's
 choice of 2026-11-11). The only way to add a rule here is the
@@ -23,22 +23,22 @@ from pathlib import PurePath
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.auth import require_auth
 from server.db.companion_models import ConversationContext
-from server.db.models import ApprovalEvent, ArslanMessage, MCPServer, PermissionGrant, PermissionRule, Tool
+from server.db.models import ApprovalEvent, MCPServer, PermissionGrant, PermissionRule, Tool
 from server.db.session import get_session
 from server.mcp.discovery import mcp_server_key
-from server.services import hands_service, net_policy, permission_store, permissions, sub_sessions
+from server.services import conversation_titles, hands_service, net_policy, permission_store, permissions, sub_sessions
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
 #: S6: the grant kinds the page has words for, as `what`. A command grant is one of two (`_what`); any other kind
 #: is listed as "other", in the target's own words, so a standing yes is never hidden.
 _SHOWN = frozenset({"outside", "network", "workspace_write", "schedule", "mcp_tool", "destructive", "app", "site",
-                    "shortcut"})
+                    "shortcut", "git_config"})
 _MCP_KEY = re.compile(r"mcp_(\d+)__(.+)")
 _MCP_SERVER = re.compile(r"mcp_server:(\d+):.*")        # every destructive tool of one server (`mcp_server_key`)
 
@@ -53,7 +53,7 @@ class AllowRefused(BaseModel):
 @router.get("/permissions/rules")
 async def list_rules(db: AsyncSession = Depends(get_session)) -> list[dict]:
     """Every "Always" rule, newest first, with when it was last used and how often. S6: an app still in the old
-    Settings › Hands list becomes its rule first, as Hands' own list does (`hands_service.always_apps`)."""
+    Hands list in Settings becomes its rule first, as Hands' own list does (`hands_service.always_apps`)."""
     await hands_service.migrate_always()
     rows = await permission_store.list_rules(db)
     # v0.1.66 (remembered sites): each rule names the conversation it was given in, by its title (as grants do)
@@ -198,6 +198,7 @@ async def _names(db: AsyncSession, grants: list[PermissionGrant]) -> dict[int, d
         name = (g.target[len("text:"):] if what == "command"
                 else PurePath(g.target).name or g.target if what == "workspace_write"
                 else apps.get(g.target) or g.target if what == "app"
+                else "git" if what == "git_config" and g.target == "*"      # another program's row has its name
                 else g.target[len("network:"):] if what == "network" and g.target != "network:*"   # NET-a: one site
                 else "" if what in ("outside", "unsandboxed", "network", "schedule") else g.target)
         out[g.id] = {"name": name, "server": "", "server_gone": False}
@@ -213,22 +214,13 @@ async def _app_names(db: AsyncSession, grants: list[PermissionGrant]) -> dict[st
     extras = (await db.execute(select(ApprovalEvent.extra).where(
         ApprovalEvent.grant_id.in_([g.id for g in grants])))).scalars().all()
     for extra in extras:
-        for item in [extra, *(extra.get("items") or [])] if isinstance(extra, dict) else []:
-            if isinstance(item, dict) and isinstance(item.get("bundle_id"), str) and isinstance(item.get("app"), str):
-                names[item["bundle_id"]] = item["app"]
+        names |= {item["bundle_id"]: item["app"] for item in permission_store.app_items(extra)}
     return names
 
 
 async def _titles(db: AsyncSession, conversation_ids: set[str]) -> dict[str, str]:
-    """Each conversation's first message from the user, on one line, cut to 60 characters."""
-    if not conversation_ids:
-        return {}
-    first = select(ArslanMessage.conversation_id, func.min(ArslanMessage.id).label("mid")).where(
-        ArslanMessage.role == "user", ArslanMessage.conversation_id.in_(conversation_ids)
-    ).group_by(ArslanMessage.conversation_id).subquery()
-    rows = (await db.execute(select(first.c.conversation_id, ArslanMessage.content).join(
-        ArslanMessage, ArslanMessage.id == first.c.mid))).all()
-    return {cid: " ".join((content or "").split())[:60] for cid, content in rows}
+    """What each conversation is called."""
+    return {cid: name for cid, (name, _) in (await conversation_titles.shown(db, conversation_ids)).items()}
 
 
 def _out(row: PermissionRule) -> dict:

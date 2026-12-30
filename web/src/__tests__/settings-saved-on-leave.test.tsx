@@ -16,7 +16,6 @@ vi.mock("../api/client", () => ({
   ApiError: class ApiError extends Error {},
   api: {
     updateSettings: (...a: unknown[]) => mockUpdateSettings(...a),
-    embeddingStatus: vi.fn().mockResolvedValue(null),
     getAccessToken: vi.fn().mockResolvedValue({ token_required: false, token: null }),
     resetAccessToken: vi.fn().mockResolvedValue({ token: "t" }),
   },
@@ -46,7 +45,7 @@ import type { AppSettings } from "../types";
 
 const base: AppSettings = {
   searchProvider: "tavily", searchBaseUrl: "", apiKeySearch: "tvly-••••", githubToken: "",
-  language: "en", theme: "dark", telemetry: false, orchestratorShellEnabled: false,
+  language: "en", theme: "dark", orchestratorShellEnabled: false,
   defaultPermissionMode: "ask", backgroundJobBudget: "standard", workspaceDir: "",
   heartbeatEnabled: false, heartbeatChecklist: "", lanDiscoveryEnabled: false, sshEnabled: false,
   defaultReadEnabled: true, voiceInputLocale: "", voiceMode: "push_to_talk", voiceEndpointSilenceMs: 900,

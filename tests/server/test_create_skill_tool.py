@@ -86,6 +86,8 @@ async def test_a_yes_saves_exactly_the_text_shown_as_the_users_skill_on_at_once(
 async def test_a_no_or_no_answer_saves_nothing_but_its_ledger_row(outcome, decided):
     out = await _propose(ask=_window(approved=False, outcome=outcome))
     assert out["ok"] is False and out["declined"] is True and outcome in out["note"]
+    assert out["executed"] is False                                   # its step reads as never run, not as failed
+    assert out.get("code") == ("no_answer" if outcome == "expired" else None)
     assert "weekly-report" not in await _skills()
     [row] = await _rows()
     assert (row.decided_by, row.decision) == decided and row.target == "skill:weekly-report"

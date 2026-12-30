@@ -5,6 +5,7 @@ executor. A gate answers with the refusal to record (enrolling, with its card's 
 is `command_gate.check`, which answers with its plan instead."""
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import uuid
@@ -29,6 +30,13 @@ def _declined(refused: str, subject: str) -> str:
         return (f"Nobody answered the card for {subject} in 30 minutes. This is NOT a refusal. "
                 "Don't retry it in this turn. Finish what you can and tell the user what is waiting.")
     return refused
+
+
+def _not_run(refused: str, subject: str) -> dict:
+    """The result of a call its card kept from running: `_declined`'s words, and that it never ran (its step's row says
+    so), with the code for a card nobody answered."""
+    from server.services import approvals
+    return {"ok": False, "executed": False, "error": _declined(refused, subject), **approvals.unanswered()}
 
 
 async def _unattended(error: str, req, conversation_id: str | None) -> str:
@@ -128,19 +136,19 @@ async def _writes_over_something(tool_key: str, args: dict) -> bool:
 
 async def _over_a_file_undo_skips(tool_key: str, args: dict) -> bool:
     """#1113 (max review of #1322, P3): whether the write lands over an existing file a checkpoint never copies, so undo
-    can't put it back: one named like a secret (`.env`, `.env.*`, a key name: `checkpoints` skips `is_secret_name`),
-    by the name it lands on or the name it was asked by. A path the tool refuses to resolve is the tool's to refuse (no);
+    can't put it back: one that may hold a secret by its name (`workspace_paths.NEVER_COPIED_FOR_UNDO`), the name it
+    lands on or the name it was asked by. A path the tool refuses to resolve is the tool's to refuse (no);
     one whose existence it can't read counts as yes."""
     from server.registry import file_tools
     from server.services import root_pin
-    from server.services.workspace_paths import is_secret_name
+    from server.services.workspace_paths import goes_by, is_never_copied_name
     asked = str(args.get("path") or "")
     _root, _walk, pin, path, err = await file_tools._pinned(args, for_write=True,
                                                             make_parents=tool_key == "write_file")
     try:
         if err is not None or path is None:
             return False
-        if not (is_secret_name(path.name) or is_secret_name(Path(asked).name)):
+        if not (goes_by(path, is_never_copied_name) or is_never_copied_name(Path(asked).name)):
             return False
         os.lstat(path)
         return True
@@ -297,15 +305,21 @@ async def _run_later_card(path: Path, conversation_id: str | None, tool_key: str
     """HR-2a: a once-only `run_later` card for this one write, in every folder (Arslan's own too) and whatever grant
     exists: no grant or rule answers the kind. A yes gives this call's executor the path (`approve_run_later`), which
     it checks again as it writes. With nobody to ask, `decide` refuses and lists it in the Inbox. ACM: the card
-    shows what is written (`_run_later_detail`)."""
+    shows what is written (`_run_later_detail`); a credential file's row in the ledger doesn't when no card was shown."""
     from server.registry import file_tools
-    from server.services import background_jobs, permissions
+    from server.services import background_jobs, permissions, tool_review
+    unseen, args = "", args or {}
+    if await asyncio.to_thread(file_tools._never_kept, path, args.get("path"), await _workspace_root_or_none()):
+        size = tool_review.capture(tool_key, args, {"no_copy": True})
+        unseen = f"{path}\n" + (f"Size: {size['bytes']} bytes" if tool_key == "write_file" else
+                                f"Lines added: {size['added']}, removed: {size['removed']}")
     decision = await permissions.decide(permissions.Request(
-        kind="run_later", target=str(path), detail=_run_later_detail(path, tool_key, args or {}), once_only=True,
+        kind="run_later", target=str(path), detail=_run_later_detail(path, tool_key, args), once_only=True,
+        unseen_detail=unseen,
         title=title or f"Write {path.name}? Another program runs it or loads it as settings later."),
         permissions.Context(conversation_id, job_id=background_jobs._inside_job.get()))
     if not decision.allowed:
-        return {"ok": False, "error": _declined(f"the user declined writing {path.name}", f"writing {path.name}")}
+        return _not_run(f"the user declined writing {path.name}", f"writing {path.name}")
     file_tools.approve_run_later(path)
     return None
 
@@ -345,9 +359,8 @@ async def app_data(tool_key, args, turn: ToolTurn) -> dict | None:
         frame=protocol.propose_action(uuid.uuid4().hex, "app_data_file", held.app, shown)),
         permissions.Context(turn.conversation_id, job_id=background_jobs._inside_job.get()))
     if not (decision.allowed and decision.by == "user"):
-        return {"ok": False, "code": "app_data",
-                "error": _declined(f"the user did not let Arslan {verb} {held.app}'s private data",
-                                   f"{verb}ing {held.app}'s private data")}
+        return {"code": "app_data", **_not_run(f"the user did not let Arslan {verb} {held.app}'s private data",
+                                               f"{verb}ing {held.app}'s private data")}
     file_tools.approve_app_data(held.path)
     return None
 
@@ -356,6 +369,48 @@ async def file_arguments_then_app_data(tool_key, args, turn: ToolTurn) -> dict |
     """read_file's two gates: its arguments, then the app-data card (SBX-5b)."""
     refused = await file_arguments(tool_key, args, turn)
     return refused if refused is not None else await app_data(tool_key, args, turn)
+
+
+async def trash(tool_key, args, turn: ToolTurn) -> dict | None:
+    """move_to_trash: one card for the whole call when an item lies outside the work folder or is what other programs run
+    later (`move_to_trash.judge`), or where every step asks. It lists every item that would move, the inside ones too, and
+    only its yes moves them (`move_to_trash.approve`); a no moves nothing. No card where all of it is inside: it stays in the Trash, and undo brings back what was saved. With
+    nobody to ask, what is inside still goes. The mode is read with the save checked, so the windows hear that undo is off
+    first."""
+    from server.orchestrator import command_gate
+    from server.services import background_jobs, card_purpose, move_to_trash, permissions
+    move_to_trash.approve(None)
+    mode = await permissions.mode_for(turn.conversation_id, check_save=True)
+    paths, work = args.get("paths"), await command_gate.run_folder()
+    if work is None or not isinstance(paths, list) or not 0 < len(paths) <= move_to_trash.MAX_ITEMS:
+        return None                                                              # the executor says what is wrong
+    judged = await move_to_trash.in_time(move_to_trash.judge, paths, work, True)
+    if judged is None:
+        return dict(move_to_trash.NO_ANSWER)
+    asked = (move_to_trash.CARD, move_to_trash.INSIDE) if mode.mode == "ask" else (move_to_trash.CARD,)
+    if not any(item.verdict in asked and item.within is None for item in judged):
+        return None
+    listed = await move_to_trash.in_time(move_to_trash.look_at, judged, work)
+    if listed is None:
+        return dict(move_to_trash.NO_ANSWER)
+    if not listed.seen:
+        return None
+    req = move_to_trash.request(listed, str(args.get("why") or "").strip(), await card_purpose.language())
+    if permissions.current_asker() is not None:
+        size = sum(len(item["path"]) for item in req.frame["items"])
+        if size > move_to_trash.CARD_MAX:
+            return {"ok": False, "code": "too_long_to_show",
+                    "error": f"Nothing was moved: the paths are {size} characters, more than one card can show the user "
+                             f"({move_to_trash.CARD_MAX}). Ask with fewer items in each call, or name the folder they are in."}
+    decision = await permissions.decide(req, permissions.Context(turn.conversation_id,
+                                                                 job_id=background_jobs._inside_job.get()))
+    if decision.allowed and decision.by == "user":
+        move_to_trash.approve(listed)
+        return None
+    if decision.by == "policy" and mode.mode != "ask":
+        return None                                                              # the executor moves what is inside
+    return {"ok": False, "code": "not_moved",
+            "error": f"Nothing was moved. {_declined('The user said no.', 'this delete')} {move_to_trash.NOT_BY_OTHER_MEANS}"}
 
 
 async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
@@ -382,6 +437,10 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
         # path: ValueError) is a tool error, as the executor reported it on main, never an exception out of the tool
         # call; closed: no card, no write.
         return {"ok": False, "error": f"cannot check {args.get('path')}: {exc}"}
+    # A file this conversation hasn't read as it is now: said before a card asks for a write that is refused anyway.
+    if tool_key == "write_file" and (unread := await file_tools.not_as_read(
+            args, held.path if held is not None else None)) is not None:
+        return unread
     if held is not None:
         # #1285 review round 2: the run-later card stands in for the folder's card, so the windows hear that undo is
         # off before it too (the run's first change may be this write)
@@ -428,8 +487,7 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
         finally:
             permissions.NO_UNDO_WRITE.reset(no_undo)
         if not granted:
-            result = {"ok": False, "error": _declined("user declined workspace write access", "writing to the workspace")}
-            return result
+            return _not_run("user declined workspace write access", "writing to the workspace")
     return None
 
 
@@ -454,7 +512,12 @@ async def schedule(tool_key, args, turn: ToolTurn) -> dict | None:
             permissions.Request(kind="schedule", target="*", title=f"Schedule “{name}”?",
                                 detail=str(args.get("when") or "")), conversation_id)}
         return result
+    from server.registry import schedule_tools
     from server.ws import protocol as _protocol
+    try:
+        schedule_tools.settle(str(args.get("when") or ""))       # no card for a time that can't be
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
     prompt = str(args.get("prompt") or "").strip()
     if len(prompt) > _protocol.DETAIL_MAX:
         # S1 (U14 d): the card shows the task's text in full or not at all (as an MCP call's arguments).
@@ -465,8 +528,7 @@ async def schedule(tool_key, args, turn: ToolTurn) -> dict | None:
     granted = await confirm_schedule(str(args.get("name") or ""),
                                      str(args.get("when") or ""), prompt=prompt)
     if not granted:
-        result = {"ok": False, "error": _declined("user declined to schedule this task", "scheduling this task")}
-        return result
+        return _not_run("user declined to schedule this task", "scheduling this task")
     return None
 
 
@@ -511,8 +573,7 @@ async def remote_command(tool_key, args, turn: ToolTurn) -> dict | None:
         # Un-stage: a declined command must not leave an approved host key
         # sitting where the next call would silently consume it.
         ssh_exec.take(prep["host"])
-        result = {"ok": False, "error": _declined("user declined this remote command", "this remote command")}
-        return result
+        return _not_run("user declined this remote command", "this remote command")
     return None
 
 

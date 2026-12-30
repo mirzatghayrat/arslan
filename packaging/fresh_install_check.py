@@ -114,7 +114,8 @@ def _check_empty_user_storage(conn, c: Checks) -> None:
     for name in ("user_facts", "learnings", "legacy_user_facts", "legacy_learnings", "memory_legacy_map"):
         c.ok(name not in objects, f"memory v1 {name} is absent")
     for name in ("arslan_messages", "arslan_summaries", "conversation_events", "runs",
-                 "memory_entries", "memory_revisions", "memory_sources", "notes", "knowledge_chunks"):
+                 "memory_entries", "memory_revisions", "memory_sources", "notes", "knowledge_chunks",
+                 "materials", "project_materials"):
         if not c.ok(objects.get(name) == "table", f"{name} table exists"):
             continue
         count = conn.execute(f"SELECT count(*) FROM {name}").fetchone()[0]  # noqa: S608
@@ -196,6 +197,7 @@ def check_bundle_contents(app: pathlib.Path, c: Checks) -> None:
 
 
 BRIDGE_ID = "com.arslan.desktop.bridge"
+CAT_ID = "com.arslan.desktop.cat"
 BRIDGE_CONTAINER = "iCloud.dev.aralem.arslan"   # docs/specs/mobile-bridge-protocol.md §2
 
 
@@ -281,6 +283,33 @@ def check_bridge(app: pathlib.Path, c: Checks) -> None:
         print("  NOTE  Arslan Bridge has no provisioning profile; iCloud entitlements not expected")
 
 
+def check_cat(app: pathlib.Path, c: Checks) -> None:
+    """The desktop cat (desktop/cat) at Contents/Helpers: its own bundle id, the app's version, its page in the bundle,
+    and, when the app is signed, signed by the same team with hardened runtime."""
+    cat = app / "Contents/Helpers/ArslanCat.app"
+    binary = cat / "Contents/MacOS/Comma"
+    if not c.ok(binary.is_file() and os.access(binary, os.X_OK), "the desktop cat ships at Contents/Helpers", str(binary)):
+        return
+    info = plistlib.loads((cat / "Contents/Info.plist").read_bytes())
+    app_info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    c.ok(info.get("CFBundleIdentifier") == CAT_ID, "the desktop cat has its own bundle id", str(info.get("CFBundleIdentifier")))
+    c.ok(info.get("CFBundleShortVersionString") == app_info.get("CFBundleShortVersionString"),
+         "the desktop cat carries the app's version", str(info.get("CFBundleShortVersionString")))
+    probe = subprocess.run([str(binary), "--selftest"], capture_output=True, text=True, timeout=30, env={"PATH": "/usr/bin:/bin"})
+    c.ok(probe.returncode == 0 and probe.stdout.strip() == "ok", "the desktop cat's page is in the bundle and parses",
+         (probe.stdout + probe.stderr)[-500:])
+    outer = _codesign_info(app)
+    if "Developer ID Application" not in outer.get("Authority", ""):
+        print("  NOTE  the app is not Developer ID signed; the desktop cat's signature checks skipped")
+        return
+    nested = _codesign_info(cat)
+    verify = subprocess.run(["codesign", "--verify", "--strict", "--deep", str(cat)], capture_output=True, text=True)
+    c.ok(verify.returncode == 0, "the desktop cat's signature verifies (strict)", verify.stderr[-500:])
+    c.ok(bool(nested.get("TeamIdentifier")) and nested.get("TeamIdentifier") == outer.get("TeamIdentifier"),
+         "the desktop cat is signed by the app's team", f"{nested.get('TeamIdentifier')} vs {outer.get('TeamIdentifier')}")
+    c.ok("runtime" in nested.get("flags", ""), "the desktop cat has hardened runtime", str(nested.get("flags")))
+
+
 def check_hands_bundle(app: pathlib.Path, c: Checks) -> None:
     """0.1.53 Arslan Hands: the helper that alone holds Accessibility. Its own
     bundle id (macOS grants the permission to IT, never to Arslan.app), the same
@@ -316,6 +345,18 @@ def check_hands_bundle(app: pathlib.Path, c: Checks) -> None:
     c.ok((hands / "Contents/Resources/NOTICE").is_file()
          and (hands / "Contents/Resources/LICENSE-agent-desktop").is_file(),
          "the Apache-2.0 notice and license ship with agent-desktop")
+
+
+def check_ear(app: pathlib.Path, c: Checks) -> None:
+    """The second ear of a call ships whole. Started without a model it ends with 2, and only if its libraries loaded: under the
+    hardened runtime they must carry the app's own team."""
+    ear = app / "Contents/Resources/listen/ear"
+    c.ok((ear / "ear.sb").is_file() and (ear / "licenses/LICENSE").is_file(), "the second ear ships with its sandbox and licences", str(ear))
+    try:
+        ran = subprocess.run([str(ear / "arslan-ear")], capture_output=True, text=True, timeout=30)
+        c.ok(ran.returncode == 2, "the second ear runs from the shipped bundle", f"exit {ran.returncode}: {ran.stderr[-500:]}")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        c.ok(False, "the second ear runs from the shipped bundle", str(exc))
 
 
 def check_version(app: pathlib.Path, port: int, token: str, c: Checks) -> None:
@@ -833,6 +874,8 @@ def main() -> int:
     check_bundle_contents(app, c)
     check_notices(app, c)
     check_bridge(app, c)
+    check_cat(app, c)
+    check_ear(app, c)
 
     home = pathlib.Path(tempfile.mkdtemp(prefix="arslan-fresh-"))
     proc = None

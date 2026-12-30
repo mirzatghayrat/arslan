@@ -44,16 +44,18 @@ holds a layer ③ command, and a command outside it runs with the user's own per
 from __future__ import annotations
 
 import functools
+import itertools
 import os
 import posixpath
 import re
 import shlex
 import stat
 import urllib.parse
+from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
-from server.services import command_sandbox, run_later, shell_grammar, shell_text
+from server.services import command_sandbox, run_later, shell_copy, shell_grammar, shell_text
 
 MAX_COMMAND_CHARS = 8000
 
@@ -75,27 +77,31 @@ _ROOTS = "|".join(f"/{name}(?:/\\*)?" for name in (
 _RAW_DISK = r"/dev/r?disk\d"
 # (rule, pattern, why, quote_masked): a positionless rule (no command word to anchor: a redirect,
 # a function definition) is matched with quoted prose masked out, so `echo "x > /dev/disk2"` is data.
+# A system program is refused by its full path as by its name; `rm` by its path asks (`delete-outside`).
+_SYSTEM = r"(?:(?:/usr)?/s?bin/)?"
 _FORBID = [
-    ("keychain-secrets", _POS + r"security\s+(?:[^\n]*\s)?(?:find-(?:generic|internet)-password[^\n]*\s-w\b|"
-                                r"find-(?:generic|internet)-password[^\n]*\s-g\b|dump-keychain|export\b)",
+    ("keychain-secrets", _POS + _SYSTEM + r"security\s+(?:[^\n]*\s)?(?:find-(?:generic|internet)-password[^\n]*\s-[wg]\b|"
+                                # options written together: `-ws NAME`; a letter that takes a value ends them (`-sw`)
+                                r"find-(?:generic|internet)-password[^\n;&|#]*\s(?P<q>['\"]?)(?-i:-h*[wg][wgh]*(?:[acCdDGjlpPrst]\S*?)?)(?P=q)"
+                                r"(?=$|[\s;&|)`'\"<>])|dump-keychain|export\b)",
      "reads passwords out of the keychain", False),
     ("arslan-keys", r"(?:\.arslan/secret_key|\.arslan-updater\.key|arslan-signing-backup)",
      "touches Arslan's own key files", False),
     # Arslan has no terminal to type an admin password into, and should not act as root:
     # a command that needs sudo is one to hand to the user.
-    ("sudo", r"(?:^|[\n;&|`(]|\$\()\s*sudo\b", "needs administrator rights; run it yourself", False),
+    ("sudo", r"(?:^|[\n;&|`(]|\$\()\s*" + _SYSTEM + r"sudo\b", "needs administrator rights; run it yourself", False),
     # Any root-anchored path that collapses to "/" ("/", "//", "/.", "/../..", a trailing glob), or
     # `rm -rf / *` (Hermes' rule, unchanged).
     ("wipe-root", _RM + _rm_path(r"/(?:(?:\.\.?)?/)*(?:\.\.?)?\**|/ \*"), "recursive delete of the whole disk", False),
     ("wipe-home", _RM + _rm_path(r"(?:~|\$\{?HOME\}?)(?:/?|/\*)?"), "recursive delete of your home folder", False),
     ("macos-roots", _RM + _rm_path(_ROOTS), "recursive delete of a macOS system folder", False),
-    ("raw-disk", _POS + r"(?:dd\b[^\n]*\bof=" + _RAW_DISK
+    ("raw-disk", _POS + _SYSTEM + r"(?:dd\b[^\n]*\bof=" + _RAW_DISK
                  + r"|diskutil\s+(?:erase\w*|zeroDisk|secureErase|randomDisk|partitionDisk|reformat)\b"
                  + r"|newfs_\w+)", "erases or overwrites a disk", False),
     ("raw-disk", r">\s*" + _RAW_DISK, "overwrites a disk", True),
     ("fork-bomb", r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", "a fork bomb (freezes the Mac)", True),
-    ("kill-all", _POS + r"kill\s+(?:-[^\s]+\s+)*-1\b", "kills every process", False),
-    ("shutdown", _POS + r"(?:shutdown|reboot|halt|poweroff)\b", "shuts down or restarts the Mac", False),
+    ("kill-all", _POS + _SYSTEM + r"kill\s+(?:-[^\s]+\s+)*-1\b", "kills every process", False),
+    ("shutdown", _POS + _SYSTEM + r"(?:shutdown|reboot|halt|poweroff)\b", "shuts down or restarts the Mac", False),
 ]
 
 # ── layer ②: this time only ──────────────────────────────────────────────────
@@ -191,12 +197,13 @@ _PROTECTED_NAME = (r"(?:\.ssh(?=/|\b)|\.(?:zshrc|zshenv|zprofile|zlogin|zlogout|
                    # other agents' settings start programs (hooks, MCP servers) the next time they run
                    r"|\.(?:cursor|codex|claude|gemini|hermes|continue)/|\.claude\.json\b"
                    r"|Library/Application Support/Claude/)")
-#: #1131: every file the commands sandbox closes as the user's secrets (`command_sandbox._SECRETS`), so a command writing
-#: one asks this time only as the names above do, and the file tools answer the same list (`protected_home_name`). Only
-#: as a path from home (`_PROTECTED_PATH`): never searched for in a script's text (`_PROTECTED_NAME_C`), where a name
-#: such as `private_keys` or `Library/Safari` is ordinary code (max review, finding 4).
-_SECRET_NAMES = "|".join(re.escape(name) for name in command_sandbox._SECRETS)
-_PROTECTED_HOME_NAME = _PROTECTED_NAME[:-1] + r"|(?:" + _SECRET_NAMES + r")(?=/|(?![\w.-])))"
+#: The one list of the protected places at home (`command_sandbox.HOME_PROTECTED`), which the commands' profile holds: a
+#: command writing one asks this time only as the names above do, and the file tools answer the same list
+#: (`protected_home_name`). Only as a path from home (`_PROTECTED_PATH`): never searched for in a script's text
+#: (`_PROTECTED_NAME_C`), where a name such as `private_keys` or `Library/Safari` is ordinary code (max review, finding
+#: 4). Another AI tool's folder counts with a name in it, as above: a copy of the whole folder reads it.
+_HOME_NAMES = "|".join(re.escape(name) for name in command_sandbox.HOME_PROTECTED if name not in run_later.HOME_TOOL_FOLDERS)
+_PROTECTED_HOME_NAME = _PROTECTED_NAME[:-1] + r"|(?:" + _HOME_NAMES + r")(?=/|(?![\w.-])))"
 _PROTECTED_REL_C = re.compile(_PROTECTED_HOME_NAME, re.I)
 
 
@@ -326,6 +333,8 @@ _ASK = [
 #: (scripts/kernel_bench/arslan_driver.py) and task_service reads the outbound ones.
 SEND_OUT_RULES = frozenset({"send-mail", "send-message", "upload", "remote-shell", "git-push", "publish",
                             "secret-write"})
+#: v0.1.69: the ones whose card, clicked, is a yes to using a sign-in at a package registry or GitHub (`net_policy`).
+SENDS_RULES = frozenset({"publish", "git-push", "upload"})
 #: What may have left something behind elsewhere when it fails (task_service.known_local_failure).
 OUTBOUND_RULES = SEND_OUT_RULES | {"apple-events", "shortcuts"}
 #: The two whose approved plain call may run with no sandbox at all (U11, task_service.unwrapped_once).
@@ -729,6 +738,88 @@ _PUBLISH_MORE = {
     "render": {("deploy",), ("deploys", "create")}, "pulumi": {("up",), ("update",)}, "eas": {("submit",)},
     "fastlane": {("deliver",), ("pilot",)}, "gcloud": {("app", "deploy"), ("run", "deploy"), ("functions", "deploy")},
 }
+# The publish verbs of git's and the registries' own tools and of the cloud CLIs beside them, read the same way. Apart from
+# the table above only so its measured corpus stays as it is. gh's `api` counts where it writes (`_write_verbs`).
+_PUBLISH_FIRST = {
+    **{program: {("publish",)} for program in ("npm", "pnpm", "yarn", "cargo")}, "twine": {("upload",)},
+    "gh": {(group, verb) for group in ("pr", "issue", "release", "repo", "gist")
+           for verb in ("create", "delete", "merge", "close", "edit", "comment")},
+    "docker": {("push",), ("image", "push")}, "terraform": {("apply",), ("destroy",)},
+    "kubectl": {(verb,) for verb in ("apply", "create", "delete", "replace", "patch", "scale", "rollout")},
+}
+# The options of these programs, (with a value, without), each from the tool's own help or source. Any other option may take
+# the next word or not, so both are read (`_placed`).
+_NPM_VALUES = """--_auth --access --also --audit-level --auth-type --before --ca --cache --cache-max --cache-min --cafile
+    --cert --cidr --cpu --depth --diff --diff-dst-prefix --diff-src-prefix --diff-unified --editor --expect-result-count
+    --fetch-retries --fetch-retry-factor --fetch-retry-maxtimeout --fetch-retry-mintimeout --fetch-timeout --git
+    --globalconfig --heading --https-proxy --include --init-author-email --init-author-name --init-author-url --init-license
+    --init-module --init-version --install-strategy --key --libc --local-address --location -L --lockfile-version --loglevel
+    --logs-dir --logs-max --maxsockets --message -m --node-options --noproxy --omit --only --os --otp --package
+    --pack-destination --prefix -C --preid --provenance-file --proxy --registry --reg --replace-registry-host --save-prefix
+    --sbom-format --sbom-type --scope --script-shell --searchexclude --searchlimit --searchopts --searchstaleness --shell
+    --tag --tag-version-prefix --umask --user-agent --userconfig --viewer --which --workspace -w"""
+_NPM_FLAGS = """--all -a --audit --bin-links --commit-hooks --dev --dry-run --engine-strict --force -f --foreground-scripts
+    --fund --git-tag-version --global -g --if-present --ignore-scripts --include-workspace-root -iwr --json
+    --legacy-peer-deps --link --long -l --offline --package-lock --package-lock-only --prefer-dedupe --prefer-offline
+    --prefer-online --production --progress --provenance --quiet -q --save -S --save-dev -D --save-exact -E --save-optional -O
+    --save-prod -P --silent -s --strict-peer-deps --strict-ssl --timing --verbose -d --workspaces -ws --yes -y"""
+_UV_OPTIONS = (
+    """--allow-insecure-host --build-constraints -b --cache-dir --color --config-file --config-setting -C
+    --config-settings-package --constraints -c --default-index --directory --env-file --exclude-newer --exclude-newer-package
+    --extra --extra-index-url --find-links -f --fork-strategy --from --group --index --index-strategy --index-url -i
+    --keyring-provider --link-mode --no-binary-package --no-build-isolation-package --no-build-package --no-extra --no-group
+    --no-sources-package --only-group --overrides --package --prerelease --project --python -p --python-platform
+    --refresh-package --reinstall-package --resolution --torch-backend --upgrade-group --upgrade-package -P --with -w
+    --with-editable --with-requirements""",
+    """--active --all-extras --all-groups --all-packages --exact --frozen --isolated --locked --managed-python --module -m
+    --no-cache -n --no-config --no-dev --no-editable --no-progress --no-project --no-sync --offline --quiet -q --script -s
+    --verbose -v""")
+_LEADING_OPTIONS = {program: tuple(frozenset(words.split()) for words in row) for program, row in {
+    # `gh help`, `gh pr --help` (2.92). An option of a single command (`gh api -f k=v`, `gh pr create -f`) isn't one of these.
+    "gh": ("-R --repo", "--help --version"),
+    # npm 10's own definitions (@npmcli/config, lib/definitions): each option's type, and the short forms. Not `-c, --call`:
+    # its value is a command, read as one (`_started`). npx's `-p` is npm exec's `--package`.
+    "npm": (_NPM_VALUES, _NPM_FLAGS), "npx": (_NPM_VALUES + " -p", _NPM_FLAGS),
+    # pnpm.io: pnpm-cli, filtering, cli/publish
+    "pnpm": ("-C --dir -F --filter --filter-prod --workspace-packages --env-file --registry --loglevel --tag --access --otp"
+             " --publish-branch", "-r --recursive -w --workspace-root --ignore-workspace -y --yes -s --silent --dry-run --json"),
+    # Yarn 1's src/cli/index.js. Later versions have others for each command (yarnpkg.com/cli): those are read both ways
+    "yarn": ("--cwd --registry --use-yarnrc --link-folder --global-folder --modules-folder --preferred-cache-folder --cache-folder"
+             " --mutex --proxy --https-proxy --network-concurrency --network-timeout --otp",
+             "-s --silent --verbose --offline --prefer-offline --json --ignore-scripts --force --non-interactive --no-progress"
+             " --frozen-lockfile"),
+    "cargo": ("--color --config -C --explain", "-v --verbose -q --quiet --locked --offline --frozen --dry-run -n"),  # cargo(1)
+    "twine": ("", "--no-color --version"),                                      # twine/cli.py
+    # docs.docker.com/reference/cli/docker
+    "docker": ("--config -c --context -H --host -l --log-level --tlscacert --tlscert --tlskey", "-D --debug --tls --tlsverify"),
+    # kubernetes.io/docs/reference/kubectl/kubectl
+    "kubectl": ("--as --as-group --as-uid --cache-dir --certificate-authority --client-certificate --client-key --cluster --context"
+                " --kubeconfig -n --namespace --password --profile --profile-output --request-timeout -s --server"
+                " --tls-server-name --token --user --username -v --v --vmodule",
+                "--insecure-skip-tls-verify --match-server-version --warnings-as-errors"),
+    "terraform": ("", "-help -version"),        # developer.hashicorp.com/terraform/cli/commands; `-chdir=DIR` is one word
+    "uv": _UV_OPTIONS, "uvx": _UV_OPTIONS,      # `uv run --help`, `uvx --help` (0.11)
+}.items()}
+# Other verbs of these programs and of their groups, from the same places. One right after an option Arslan doesn't know is
+# the verb, not the option's value: `npm --new view publish` looks a package up. Only what publishes nothing by itself belongs
+# here; and not gh's and kubectl's: they give such an option the next word.
+_OTHER_VERBS = {program: frozenset(words.split()) for program, words in {
+    "npm": "install i ci add run run-script exec x test t start stop restart list ls view info outdated audit pack help explain"
+           " why init create config pkg version whoami ping doctor uninstall remove rm update link prune rebuild cache search docs"
+           " root bin prefix fund dedupe query sbom diff",
+    "pnpm": "install i add run exec dlx create test t start build lint list ls why outdated audit pack help remove rm update up"
+            " link prune rebuild store fetch",
+    "yarn": "install add run exec dlx node create test start build lint why info list outdated audit pack help remove up upgrade"
+            " link init version cache dedupe",
+    "cargo": "build b check c test t run r bench doc d clippy fmt fix fetch tree metadata package install uninstall add remove"
+             " search update vendor init new clean help",
+    "twine": "check help",
+    "docker": "run ps build images ls logs exec pull inspect history tag compose buildx info version start stop restart kill rm rmi"
+              " cp create attach commit save load search stats top volume network system help",
+    "docker image": "build history import inspect load ls prune pull rm save tag help",
+    "terraform": "plan init validate fmt output show state providers version graph import workspace get console help",
+}.items()}
+_OTHER_VERBS["yarn workspaces foreach"] = _OTHER_VERBS["yarn"]
 # `secret-write`: a secret or setting that CI or production reads, set or removed remotely (fly's, heroku's and
 # wrangler's moved from `publish`, so the card says "secret").
 _SECRET_WRITE = {
@@ -742,9 +833,11 @@ _SECRET_WRITE = {
     "gcloud": {("secrets", "create"), ("secrets", "delete"), ("secrets", "versions", "add")},
 }
 _SECRET_WRITE["flyctl"] = _SECRET_WRITE["fly"]
-# A second program name the same package installs: netlify-cli's `ntl`, the vercel package's `vc`. `_named_rules`
-# reads it as the first name, with that name's options and verbs.
-_PROGRAM_ALIASES = {"ntl": "netlify", "vc": "vercel"}
+# A second program name the same package installs (netlify-cli's `ntl`, the vercel package's `vc`), or the name of a
+# package that isn't its program's, as a package runner is given it (each package.json's `bin`). `_named_rules` reads it as
+# the first name, with that name's options and verbs.
+_PROGRAM_ALIASES = {"ntl": "netlify", "vc": "vercel", "netlify-cli": "netlify", "firebase-tools": "firebase",
+                    "eas-cli": "eas"}
 _DEPLOY_SHELL = {"fly": {("ssh", "console")}, "flyctl": {("ssh", "console")}, "heroku": {("run",)}}
 _DEPLOY_PROGRAMS = frozenset(_DEPLOY_PUBLISH) | {"vercel"}
 _TWO_WORD_HEADS = {program: frozenset(verb[0] for verb in _DEPLOY_PUBLISH.get(program, set())
@@ -795,75 +888,149 @@ def _track(program: str, lower: tuple[str, ...]) -> tuple[str, ...]:
     return lower[1:] if program == "gcloud" and lower[:1] in (("alpha",), ("beta",)) else lower
 
 
-_READINGS_CAP = 4096
+def _takes_next(program: str, word: str, after: str, others: frozenset[str]) -> tuple[bool, ...]:
+    """Whether the option `word` takes the word `after` it as its value: one answer where that is known, else both. A known
+    option's value is taken with it; an attached or `=` value, a known flag or a known cluster takes no word. Both, too,
+    where tools differ: a flag before `false` (npm reads it as the flag's value), a missing value before an option. An option
+    that isn't known takes none of `others`, the verbs that may stand there (`_OTHER_VERBS`)."""
+    values, flags = _LEADING_OPTIONS.get(program) or (_OPTION_VALUES.get(program, frozenset()),
+                                                      _OPTION_FLAGS.get(program, frozenset()))
+    either = (False,) if after.lower() in others else (False, True)
+    if "=" in word:
+        return (False,)
+    if word in flags:
+        return either if after.lower() in _BOOLEAN_WORDS else (False,)
+    if word in values:
+        return either if after.startswith("-") else (True,)
+    if word.startswith("--"):
+        return either
+    for offset, letter in enumerate(word[1:], 2):
+        if "-" + letter in values:
+            return (offset == len(word),)
+        if "-" + letter not in flags:
+            return either
+    return (False,)
 
 
-def _verb_readings(program: str, args: tuple[str, ...], depth: int) -> set[tuple[str, ...]] | None:
-    """The first `depth` words that are not options, lowercased, in each way the options can be read (#897 review):
-    these CLIs read an option wherever it stands, so `gcloud app --project X deploy` is `gcloud app deploy`. A known
-    option's value (`_OPTION_VALUES`) is skipped with it; an attached or `=` value, a known flag or a known cluster
-    takes no word. An unknown option may or may not take the next word, so both readings are kept. After `--` every
-    word is an operand. None: more readings than `_READINGS_CAP` (only a crafted line), which the caller asks on."""
-    values = _OPTION_VALUES.get(program, frozenset())
-    flags = _OPTION_FLAGS.get(program, frozenset())
-    out: set[tuple[str, ...]] = set()
-    seen: set[tuple[int, tuple[str, ...]]] = set()
-    todo = [(0, ())]
+def _placed(program: str, args: tuple[str, ...], verbs) -> Iterator[tuple[tuple[str | None, ...], int]]:
+    """Each of `verbs` that the words of `args` start with, past the options before and between them, and the place after it,
+    in every way the options can be read (#897 review): these CLIs read an option wherever it stands, so
+    `gcloud app --project X deploy` is `gcloud app deploy`. None in a verb stands for any word. After `--` every word is an
+    operand. A word the shell may still change can turn out to be options, or nothing: it is read past too, but for the
+    deploy CLIs, which ask at such a word already (`_verb_unplaceable`). Linear: only words that can still become one of
+    `verbs` are kept."""
+    todo: list[tuple[int, tuple[str, ...], bool]] = [(0, (), True)]
+    seen = set(todo)
     while todo:
-        if len(seen) > _READINGS_CAP:
-            return None
-        i, words = todo.pop()
-        if (i, words) in seen:
-            continue
-        seen.add((i, words))
-        if len(words) == depth or i >= len(args):
-            out.add(words)
+        i, words, options = todo.pop()
+        if i >= len(args):
             continue
         word = args[i]
-        if word == "--":
-            out.add(words + tuple(w.lower() for w in args[i + 1:i + 1 + depth - len(words)]))
-            continue
-        if not word.startswith("-") or word == "-":
-            todo.append((i + 1, words + (word.lower(),)))
-            continue
-        option, equals, _ = word.partition("=")
-        if equals or word in flags:
-            takes = (False,)
-        elif option in values:
-            takes = (True,)
-        elif word.startswith("--"):
-            takes = (False, True)
+        if options and word == "--":
+            more = [(i + 1, words, False)]
+        elif not words and program == "cargo" and word.startswith("+"):          # rustup's toolchain
+            more = [(i + 1, words, options)]
+        elif options and word.startswith("-") and word != "-":
+            others = _OTHER_VERBS.get(" ".join((program, *words)), frozenset())
+            more = [(i + 1 + takes, words, True) for takes in _takes_next(program, word, "".join(args[i + 1:i + 2]), others)]
         else:
-            takes = (False, True)
-            for offset, letter in enumerate(word[1:], 2):
-                if "-" + letter in values:
-                    takes = (offset == len(word),)
-                    break
-                if "-" + letter not in flags:
-                    break
-            else:
-                takes = (False,)
-        todo.extend((i + 1 + take, words) for take in takes)
-    return out
+            more = [(i + 1, words, options)] if program not in _DEPLOY_PROGRAMS and _expands(word) else []
+            words = _track(program, (*words, word.lower()))
+            alike = [verb for verb in verbs if len(verb) >= len(words)
+                     and all(part in (None, word) for part, word in zip(verb, words))]
+            yield from ((verb, i + 1) for verb in alike if len(verb) == len(words))
+            if any(len(verb) > len(words) for verb in alike):
+                more.append((i + 1, words, options))
+        todo += (state for state in more if state not in seen)
+        seen.update(more)
 
 
 def _write_verbs(program: str, args: tuple[str, ...]) -> set[str]:
-    """`publish` or `secret-write` when a reading of the verb path past its options (`_verb_readings`) is one of the
-    tables' write verbs; the stricter reading wins, so either one placing a write asks."""
-    tables = [(rule, table[program]) for rule, table in (("publish", _DEPLOY_PUBLISH), ("publish", _PUBLISH_MORE),
-                                                        ("secret-write", _SECRET_WRITE)) if program in table]
-    if not tables:
-        return set()
-    readings = _verb_readings(program, args, 4)
-    if readings is None:
-        return {rule for rule, _ in tables}
-    found = {rule for rule, table in tables for reading in readings if _deploy_verb(table, _track(program, reading))}
-    if any(program == "eas" and reading[:1] == ("build",) and any(w.lower().startswith("--auto-submit") for w in args)
-           or program == "fastlane" and reading[:1] and reading[0].startswith("upload_to_") for reading in readings):
-        found.add("publish")
-    if "publish" in found and _dry_run(program, args):    # uv's and poetry's publish, a dry run (item 3)
+    """`publish` or `secret-write` when a reading of the verb path past its options (`_placed`) is one of the tables' write
+    verbs; the stricter reading wins, so either one placing a write asks."""
+    verbs = {verb: rule for rule, table in (("publish", _DEPLOY_PUBLISH), ("publish", _PUBLISH_MORE),
+                                           ("publish", _PUBLISH_FIRST), ("secret-write", _SECRET_WRITE))
+             for verb in table.get(program, ())}
+    if program == "eas" and any(word.lower().startswith("--auto-submit") for word in args):
+        verbs["build",] = "publish"
+    elif program == "fastlane":
+        verbs.update(((word.lower(),), "publish") for word in args if word.lower().startswith("upload_to_"))
+    elif program == "gh" and _api_writes(args):
+        verbs["api",] = "publish"
+    found = {verbs[verb] for verb, _ in _placed(program, args, verbs)}
+    if "publish" in found and _dry_run(program, args):    # a registry publish that is a dry run (item 3)
         found.discard("publish")
     return found
+
+
+# Programs that start another one from a package, by the words in front of it (None: any word), each from its own help or
+# documentation: npm-exec(1), `pnpm exec|dlx|<bin>`, `yarn run|exec|dlx|<bin>` and its workspace commands (which take a
+# yarn command), `bun x`, `corepack npm`, `uv run`, `uv tool run`, `pipx run`, and the project runners of the other package managers.
+_RUNNERS = {
+    **{program: {(None,)} for program in ("npx", "bunx", "pnpx", "uvx", "corepack")},
+    "npm": {("exec", None), ("x", None)}, "pnpm": {("exec", None), ("dlx", None), (None,)},
+    "yarn": {("run", None), ("exec", None), ("dlx", None), (None,), (None, "npm"), ("workspace", None, None), ("workspaces", "foreach", None)},
+    "bun": {("run", None), ("x", None), (None,)}, "uv": {("run", None), ("tool", "run", None)}, "bundle": {("exec", None)},
+    **{program: {("run", None)} for program in ("pipx", "poetry", "pipenv", "pdm", "rye", "hatch", "conda")},
+}
+#: What a command behind a package runner asks for: the kinds the sandbox doesn't hold by itself, so the card must be right.
+#: A shell on a deployed machine (`_DEPLOY_SHELL`) is one too.
+_BEHIND_RUNNER = frozenset({"git-push", "publish", "secret-write", "upload"})
+_STARTS_CAP = 64
+#: The programs with a rule of these kinds.
+_SENDERS = frozenset().union(_OPTION_VALUES, _PUBLISH_FIRST, _PUBLISH_MORE, _DEPLOY_PROGRAMS, _SECRET_WRITE, _PROGRAM_ALIASES)
+#: What the reader reads through to the command it starts: it reads these here too.
+_READ_THROUGH = shell_grammar._PLAIN_WRAPPERS | {"env", "timeout", "gtimeout", "bash", "sh"}
+_PYTHON = re.compile(r"(?:python|pypy)[0-9.]*")
+#: Python's options before `-m MODULE`: a cluster of flags, then one that takes the rest of the word or the next one.
+_PYTHON_OPTION = re.compile(r"-[bBdEiIOPqRsSuvx]*(?:(?P<takes>[cmWX])(?P<value>.*))?", re.S)
+#: `vercel@latest`, `twine==6.1`, `twine[extra]`: the package's name. One with a scope is no program a rule names.
+_PACKAGE = re.compile(r"[^@=<>~!\[]+")
+
+
+def _module(args: tuple[str, ...]) -> tuple[str, ...]:
+    """The words from the module on that `python … -m MODULE` starts, or ()."""
+    while args and (option := _PYTHON_OPTION.fullmatch(args[0])) and args[0] != "-":
+        value = (option["value"],) if option["value"] else args[1:2] if option["takes"] else ()
+        args = args[1 + bool(option["takes"] and not option["value"]):]
+        if option["takes"] == "m":
+            return value + args
+        if option["takes"] == "c":
+            break
+    return ()
+
+
+@functools.lru_cache(maxsize=256)       # the forbid floor, the rules and the card's line all ask
+def _started(words: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
+    """The commands a package runner or `python -m` in `words` starts, each as its own words, in every way the runner's
+    options can be read; and what those start, one behind `env` or in a `bash -c` too.
+    Past `_STARTS_CAP`, or four times the longest line in all (only a crafted one), a publish stands for the rest."""
+    out: list[tuple[str, ...]] = []
+    todo, size = [words], 0
+    while todo:
+        program, *args = todo.pop()
+        program, args = program.lower(), tuple(args)
+        starts = [(program,) * str(verb[0]).startswith("workspace") + args[after - 1:]     # what it starts is a yarn command
+                  for verb, after in _placed(program, args, _RUNNERS.get(program, ()))]
+        if _PYTHON.fullmatch(program):
+            starts = [_module(args)]
+        elif program in ("npx", "npm"):                          # `--call='…'`; with a blank it is a word of its own
+            starts += [(word[7:],) for word in args if word.startswith("--call=")]
+        for first, *rest in filter(None, starts):
+            name = _PACKAGE.match(first.rsplit("/", 1)[-1]) if first[:1] != "@" else None
+            if re.search(r"\s", first):                          # a command line in one word
+                commands = _parsed(first).commands
+            elif name and name.group().lower() in _READ_THROUGH:
+                commands = _parsed(shlex.join([name.group(), *rest])).commands
+            else:
+                commands = ((name.group(), *rest),) if name else ()
+            new = [command for command in commands if command not in out]
+            out += new
+            todo += new
+            size += sum(len(word) + 3 for command in new for word in command)       # with a blank and quotes
+            if len(out) > _STARTS_CAP or size > 4 * MAX_COMMAND_CHARS:
+                return (*out, ("npm", "publish"))
+    return tuple(out)
 
 
 def _verb_unplaceable(program: str, args: tuple[str, ...]) -> bool:
@@ -938,6 +1105,10 @@ def _options(args: tuple[str, ...], values: frozenset[str]):
                 yield option, value
 
 
+#: The find-…-password options that take a value, even one that looks like another option.
+_SECURITY_VALUES = frozenset("-" + letter for letter in "acCdDGjlpPrst")
+
+
 def _security_verb(args: tuple[str, ...]) -> tuple[str, ...]:
     return shell_grammar.security_operation(args)[0]
 
@@ -950,6 +1121,13 @@ def _dispatch_args(program: str, args: tuple[str, ...]) -> tuple[tuple[str, ...]
 
 
 def _named_rules(words: tuple[str, ...]) -> set[str]:
+    """What a command asks for by its own words (`_own_rules`), and by those of what it starts from a package."""
+    return _own_rules(words).union(*(
+        _own_rules(command) & (_BEHIND_RUNNER | {"remote-shell"} if command[0].lower() in _DEPLOY_SHELL else _BEHIND_RUNNER)
+        for command in _started(words) if command[0].lower() in _SENDERS))
+
+
+def _own_rules(words: tuple[str, ...]) -> set[str]:
     """Named operations on parsed argv, never on a flattened or reparsed command.
 
     Each program decides which words are verbs, flags, option values or paths.
@@ -981,7 +1159,7 @@ def _named_rules(words: tuple[str, ...]) -> set[str]:
         subcommand = operation[0].lower() if operation else ""
         add("keychain-secrets", subcommand in {"dump-keychain", "export"} or
             subcommand in {"find-generic-password", "find-internet-password"} and
-            any(w in {"-w", "-g"} for w in _security_flags(operation[1:])))
+            any(option in {"-w", "-g"} for option, _ in _options(operation[1:], _SECURITY_VALUES)))
         add("keychain-write", bool(re.fullmatch(r"(?:add-|delete-|set-)[\w-]+|import", subcommand)))
     if program in _DELETE_PROGRAMS:
         targets = _operands(args)
@@ -1023,15 +1201,7 @@ def _named_rules(words: tuple[str, ...]) -> set[str]:
         add("protected-write", bool(verb) and verb[0].lower() == "config"
             and bool({"--global", "--system"}.intersection(verb[1:]))
             and not any(w in {"-l", "--list"} or w.startswith(("--get", "--show-")) for w in verb[1:]))
-    add("publish", program in {"npm", "pnpm", "yarn", "cargo"} and first == "publish" and not _dry_run(program, words[1:])
-        or program == "twine" and first == "upload"
-        or program == "gh" and (len(lower) >= 2 and first in {"pr", "issue", "release", "repo", "gist"}
-                                and lower[1] in {"create", "delete", "merge", "close", "edit", "comment"}
-                                or first == "api" and _api_writes(args[1:]))
-        or program == "docker" and (first == "push" or lower[:2] == ("image", "push"))
-        or program == "terraform" and first in {"apply", "destroy"}
-        or program == "kubectl" and first in {"apply", "create", "delete", "replace", "patch", "scale", "rollout"}
-        or program == "vercel" and (not args or first in {"deploy", "--prod"} or "--prod" in operations))
+    add("publish", program == "vercel" and (not args or first in {"deploy", "--prod"} or "--prod" in operations))
     add("force-kill", program in {"killall", "pkill"})
     add("login-items", program == "launchctl" and first in {"load", "bootstrap", "enable", "submit"}
         or program == "defaults" and first == "write" or program == "crontab" and first != "-l")
@@ -1049,21 +1219,6 @@ def _named_rules(words: tuple[str, ...]) -> set[str]:
                    "chmod", "chown", "chflags", "xattr", "dd", "sed", "perl", "ruby"}:
         add("protected-write", any(re.match(_PROTECTED_PATH, w.split("=", 1)[-1], re.I) for w in args))
     return found
-
-
-def _security_flags(args: tuple[str, ...]) -> tuple[str, ...]:
-    # These options consume a value, even when that value looks like another option.
-    flags = []
-    skip = False
-    for word in args:
-        if skip:
-            skip = False
-        elif word == "--":
-            break
-        elif word.startswith("-"):
-            flags.append(word)
-            skip = word in {"-a", "-s", "-c", "-C", "-D", "-j", "-l", "-r", "-p", "-P", "-t"}
-    return tuple(flags)
 
 
 def _api_writes(args: tuple[str, ...]) -> bool:
@@ -1329,6 +1484,28 @@ def _launchctl_words(commands: tuple[tuple[str, ...], ...]) -> tuple[tuple[str, 
 def runs_launchctl(command: str) -> bool:
     """One of the reader's commands is launchctl, whatever its verb (`_launchctl_words`)."""
     return bool(_launchctl_words(_command_words(str(command or ""))))
+
+
+#: v0.1.69: commands that hand their work to another program, which has the network whatever the command's own is:
+#: `open` (an address, a file in its app), launchctl (a job) and the simulator's tool. After outside content the card
+#: that lets one out of the sandbox asks for the network too (`command_gate._hands_work_over`): with the network off
+#: it can't work, and "outside the sandbox" alone doesn't say what a yes to `open <address>` sends.
+#: This list only saves clicks; it is no wall. A command that isn't on it fails closed with a note and asks then. So
+#: there is no reason to add one for safety.
+_HANDS_OVER = frozenset({"open", "launchctl", "simctl"})
+_THEIR_FOLDER = re.compile(r"(?<![^\s;&|(])/(?:usr/)?bin/(?=(?:open|launchctl|xcrun)\s)")     # the reader reads no path
+
+
+def hands_work_over(command: str, *, launchctl: bool = True) -> bool:
+    """One of the reader's commands is in `_HANDS_OVER`, by its name or macOS's own path to it; the simulator's tool as
+    `xcrun simctl` too. `launchctl` False: that one doesn't count (it won't start, so the network is no use to it)."""
+    for words in _command_words(_THEIR_FOLDER.sub("", str(command or ""))):
+        if words[:1] == ("xcrun",):
+            words = words[3:] if words[1:2] == ("--sdk",) else words[1:]
+        name = words[0].rsplit("/", 1)[-1].lower() if words else ""
+        if name in _HANDS_OVER and (launchctl or name != "launchctl"):
+            return True
+    return False
 
 
 def runs_crontab(command: str) -> bool:
@@ -1657,6 +1834,37 @@ def _safe_fold_prefix(prefix: str, cwd: str | os.PathLike[str] | None, checked: 
     return True
 
 
+# The scripts that macOS's sed and GNU's read alike and that write nothing: commands joined by `;`, each one letter or a
+# substitution, after an address or two. Everything else is "not sure": labels, braces, a text or a name, a newline.
+def _sed_field(end: str) -> str:
+    """What stands before the next `end`: no control character, only escapes both know, brackets that hold
+    something and no `end` (`[^]` is still open to both)."""
+    plain = rf"(?!{end})[^][\\\x00-\x1f\x7f]"
+    return rf"(?:{plain}|\\(?!{end})[][.*^$(){{}}+?|\\&nt0-9]|\[\^?(?!\^)(?:{plain}|\[(?!{end}):[a-z]+:\])+\])*"
+
+
+_SED_ADDRESS = rf"(?:[0-9]+|\$|/{_sed_field('/')}/)"
+_SED_READS = re.compile(
+    rf"(?: *(?:{_SED_ADDRESS}(?:,{_SED_ADDRESS})?!?)?(?:[pd=qnNgGhHxDPl]|s(?P<d>[/|,#@%:!]){_sed_field('(?P=d)')}(?P=d)"
+    rf"{_sed_field('(?P=d)')}(?P=d)[gpI0-9]*) *(?:;|\Z))+")
+
+
+def _sed_only_reads(args: tuple[str, ...]) -> bool:
+    """A few options, then a script or each `-e` with one, then files; for words the shell doesn't change
+    (`Reading.fixed`). macOS's sed reads a script in pieces of 2048 bytes, so only short ones."""
+    scripts, i = [], 0
+    while i < len(args) and (option := re.fullmatch(r"-(?:[nErsuz]+|[nErsuz]*(e))", args[i])):
+        i += 1
+        if option[1]:
+            scripts.append(args[i] if i < len(args) else "")
+            i += 1
+    if not scripts:
+        scripts, i = [*args[i:i + 1]], i + 1
+    return (len("".join(scripts).encode("utf-8", "surrogatepass")) < 1000
+            and all(_SED_READS.fullmatch(script) for script in scripts)
+            and not any(word.startswith("-") and word != "-" for word in args[i:]))
+
+
 def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outside_run: bool = False) -> tuple[bool, bool]:
     """(deletes outside the working folder, writes a protected file) once a change of folder is followed.
 
@@ -1672,7 +1880,8 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
         return False, False
     # Parse without partial work-relative folds, then choose each candidate at assessment time.
     # No filesystem verdict is cached across assessments.
-    reading = shell_grammar.read(text, fold_partial=False)
+    # Past quoted braces too: the line is refused for them, and what is found here only adds to that.
+    reading = shell_grammar.read(text, fold_partial=False, past_braces=True)
     checked: dict[str, bool] = {}
     anchor_checked = False
     anchor = None
@@ -1703,7 +1912,7 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
         return real[0]
 
     if reading.understood:
-        reading = shell_grammar.read(text, fold_partial=False, fold_guard=guard)
+        reading = shell_grammar.read(text, fold_partial=False, fold_guard=guard, past_braces=True)
         if not reading.understood:
             # Vetoed complete returns can grow the folder union past its cap.
             # Losing that extent must not discard all path evidence toward run.
@@ -1759,7 +1968,7 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
             starts = _find_starts(args)                    # #1109 review 3: every start, not the first
             outside |= unknown or any(_outside_target(_joined(f, start)) for f in moved for start in starts)
             outside |= any(_links_out(real_folder, f, start) for f in folders for start in starts)
-        elif name in _MOVED_WRITERS:
+        elif name in _MOVED_WRITERS and not (unknown and name == "sed" and reading.fixed[index] and _sed_only_reads(args)):
             protected |= any(_protected(moved, w) or (unknown and _relative(w)) for w in operands)
     protected |= any(_protected(folders, target) or (not folders and _relative(target))
                      for target, folders in reading.writes)
@@ -1843,31 +2052,97 @@ def _layer_two(texts: tuple[str, ...], commands: tuple[tuple[str, ...], ...], *,
     return [(k, w) for k, w in found if not (k in seen or seen.add(k))]
 
 
+# `vercel` alone on a line publishes. Read in the copy only: in the text itself such a line may be data.
+_BARE_VERCEL = re.compile(r"\b(vercel|vc)\n")
+
+
+@functools.lru_cache(maxsize=64)        # both second looks ask, several times a call
+def _copy(text: str) -> tuple[str, tuple[str, ...]]:
+    """The shorter copy of a command Arslan doesn't understand (`shell_copy.without_data`) and the forms of it the rules
+    read: none where one is past a limit, or where reading them is slow."""
+    short = shell_copy.without_data(text)
+    if short.count("<") + short.count(">") > 200:         # each redirection reads the ones after it again
+        return short, ()
+    forms = _forms(short)
+    return short, (() if _over_limit(forms) else forms)
+
+
+#: A program with a rule that sends (`_SENDERS`), or one that starts such a one, at the start of a command; and its words.
+_WRITTEN = re.compile(_CMD + r"(?P<words>(?:python[\d.]*|pypy[\d.]*|" + "|".join(sorted(map(
+    re.escape, {*_RUNNERS, *_SENDERS}), key=len, reverse=True)) + r")(?:" + _H + r"+(?:\\.|[^\s\"'\\;&|()`]|\"[^\"\n]*\"|'[^'\n]*')+)+)", re.I)
+
+
+def _written_commands(forms: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
+    """The words of each such command in `forms`, for a line the reader stops in: the rules above read its text there, where
+    options or a runner would hide the verb."""
+    out = {}
+    for text in dict.fromkeys(match["words"] for form in forms for match in _WRITTEN.finditer(form)):
+        try:
+            out[tuple(shlex.split(text))] = None
+        except ValueError:
+            continue
+    return tuple(out)
+
+
+def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> tuple[list[tuple[str, str]], ...]:
+    """The named rules a command matches, and those only a second look finds where Arslan doesn't understand it: past a
+    limit, a quote that doesn't close, a step the reader stops at. So a long text or an apostrophe hides no other part of
+    the line. The second look reads the reader's own words, then a shorter copy without what is data
+    (`shell_copy.without_data`), and where that is past a limit too, or a quote or a bracket never closes, each word that
+    could start a command as one that does (`shell_copy.every_start`), which may ask too much.
+    It only adds: the command stays `unreadable` too. `force-kill` alone adds nothing, since the sandbox holds it."""
+    words, unparseable = _command_words(text), _unparseable(text)
+    found = [] if unparseable else _layer_two(_detection_texts(text), words, text=text, cwd=cwd, outside=outside)
+    if not unparseable and not _parsed(text).refused:
+        return found, []
+    short, forms = _copy(text)
+    more = dict(_layer_two((), words, text=text, cwd=cwd, outside=outside) if unparseable else [])
+    forms = tuple(_BARE_VERCEL.sub(r"\1;\n", form) for form in forms) + shell_copy.every_start(text, forms)
+    more |= _layer_two(forms, _command_words(short), text=short, cwd=cwd, outside=outside)
+    behind = set().union(*map(_named_rules, _written_commands(forms)))
+    more |= {rule: describe(rule) for rule in sorted(behind & (_BEHIND_RUNNER | {"remote-shell"})) if rule not in more}
+    more = [(rule, why) for rule, why in more.items() if rule not in dict(found)]
+    return found, [] if not found and dict(more).keys() == {"force-kill"} else more
+
+
+def _assessed(command: str, cwd: str | os.PathLike[str] | None, outside: bool, places: bool = True) -> tuple[Assessment, frozenset[str]]:
+    """The verdict and every layer ② rule it comes from, in one reading. `places` False: without `protected-write`."""
+    text = str(command or "")
+    if not text.strip():
+        return Assessment("forbid", "empty", "no command"), frozenset()
+    if len(text) > MAX_COMMAND_CHARS:
+        return Assessment("forbid", "too-long", "command is too long to review"), frozenset()
+    texts = _detection_texts(text)
+    forbidden = _forbid(text, texts)
+    if forbidden is None and _parsed(text).refused:      # once more, where Arslan doesn't understand it
+        forbidden = _forbid(*_copy(text))
+    if forbidden is not None:
+        return forbidden, frozenset()
+    named, more = _ask_found(text, cwd, outside)
+    if not places:
+        named, more = ([found for found in rules if found[0] != "protected-write"] for rules in (named, more))
+    # With no named rule, what asks is unreadable: its code is hidden, or the reader does not understand it.
+    why = _unparseable(text) or _hidden_code(texts) or _option_command(_command_words(text)) or (
+        "" if named else _not_understood(text))
+    rules = frozenset(dict(named + more)) | ({UNREADABLE} if why else set())
+    if named or more:
+        return Assessment("ask", *(named + more)[0]), rules     # the named rule first: its card says what it is
+    return Assessment("ask", UNREADABLE, why) if why else Assessment("run"), rules
+
+
 def assess(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> Assessment:
     """The layer and first rule; without cwd, folder observations never change the verdict. `outside`: the command
     runs outside the sandbox (S2a-3 step 5, `outside-reach`); False reads exactly as before it."""
-    text = str(command or "")
-    if not text.strip():
-        return Assessment("forbid", "empty", "no command")
-    if len(text) > MAX_COMMAND_CHARS:
-        return Assessment("forbid", "too-long", "command is too long to review")
-    texts = _detection_texts(text)
-    forbidden = _forbid(text, texts)
-    if forbidden is not None:
-        return forbidden
-    unparseable = _unparseable(text)
-    if unparseable:
-        return Assessment("ask", UNREADABLE, unparseable)
-    found = _layer_two(texts, _command_words(text), text=text, cwd=cwd, outside=outside)
-    if found:
-        return Assessment("ask", found[0][0], found[0][1])     # the named rule first: its card says what it is
-    hidden = _hidden_code(texts) or _option_command(_command_words(text))
-    if hidden:
-        return Assessment("ask", UNREADABLE, hidden)
-    not_read = _not_understood(text)
-    if not_read:
-        return Assessment("ask", UNREADABLE, not_read)
-    return Assessment("run")
+    return _assessed(command, cwd, outside)[0]
+
+
+def forbidden_by_its_text(command: str) -> bool:
+    """Whether a forbidden command is one by a text it only passes on: Arslan understands it, and the commands it runs and
+    the files they write, without that text, aren't forbidden. For a note to the model, never for a verdict."""
+    if "<<" not in command or len(command) > MAX_COMMAND_CHARS or (read := _parsed(command)).refused:
+        return False
+    steps = [*map(shlex.join, read.commands), *("> " + shlex.quote(name) for name, _ in read.writes)]
+    return assess("\n".join(steps)).level != "forbid"
 
 
 def _not_understood(text: str) -> str:
@@ -1878,20 +2153,26 @@ def _not_understood(text: str) -> str:
     return (prefix.why or "Arslan does not understand all of it") if prefix.refused else ""
 
 
+#: A name that only starts as a protected one does, or may (`~/.ssh-old`, a numbered backup of Claude Code's own file,
+#: `~/.ssh*`): it asks, and isn't on the list, so the sandbox doesn't hold it.
+_BESIDE_A_NAME = re.compile(_PROTECTED_NAME + r"(?<!/)(?=[\w.~@+%*?\[{$-])", re.I)
+
+
+def held_reading(command: str, *, cwd: str | os.PathLike[str] | None = None) -> tuple[Assessment, set[str]] | None:
+    """The verdict and the rules without `protected-write`, for a command in the sandbox whose card could open nothing: the
+    commands' profile holds every place on the list, whatever Arslan can read of the line. None when the line has a name
+    that asks and isn't held (`_BESIDE_A_NAME`): that card stays."""
+    text = str(command or "")
+    if any(map(_BESIDE_A_NAME.search, (text, *_detection_texts(text)))):
+        return None
+    verdict, rules = _assessed(text, cwd, False, places=False)
+    return verdict, set(rules)
+
+
 def ask_rules(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> set[str]:
     """Every layer ② rule the command matches (and `unreadable`). `assess` names only the first,
     which is what the card shows; a card's target lists all of them (`rules:<rule>|<rule>`)."""
-    verdict = assess(command, cwd=cwd, outside=outside)
-    if verdict.level != "ask":
-        return set()
-    text = str(command or "")
-    if _unparseable(text):
-        return {UNREADABLE}
-    texts = _detection_texts(text)
-    named = {key for key, _why in _layer_two(texts, _command_words(text), text=text, cwd=cwd, outside=outside)}
-    # With no named rule, what asks is unreadable: its code is hidden, or the reader does not understand it (`assess`).
-    hidden = _hidden_code(texts) or _option_command(_command_words(text))
-    return named | ({UNREADABLE} if not named or hidden else set())
+    return set(_assessed(command, cwd, outside)[1])
 
 
 # ── HR-3 part 1: the direct forms of a write into a file that runs later ─────
@@ -2430,7 +2711,7 @@ def run_later_targets(command: str) -> list[str]:
         return []
     if len(text) > MAX_COMMAND_CHARS:
         return [RUN_LATER_UNKNOWN]
-    reading = shell_grammar.read(text)
+    reading = shell_grammar.read(text, past_braces=True)    # what it names there is named, and the line is unknown still
     carriers = _parsed(text).carriers                       # the same pass: its commands are read's, in order
     if not reading.understood or len(_parsed(text).commands) != len(reading.commands):
         return [RUN_LATER_UNKNOWN]
@@ -2440,7 +2721,119 @@ def run_later_targets(command: str) -> list[str]:
     for index, (words, folders) in enumerate(zip(reading.commands, reading.folders)):
         if index not in carriers:                           # a wrapper's words are its command's, read there
             found += _command_targets(words, folders)
+    if _parsed(text).refused:                               # for its quoted braces: the words they make aren't known
+        found.append(RUN_LATER_UNKNOWN)
     return list(dict.fromkeys(found))
+
+
+#: What takes the place of the named file with a new one it wrote beside it, by the letters after which an option of its
+#: own ends (`-e` takes the rest of the word).
+_EDITORS = {"sed": "ef", "gsed": "ef", "perl": "eEIMmCDFx", "ruby": "eEIrCFKx"}
+
+
+#: The copiers that put a new file where the old one was.
+_REPLACERS = frozenset({"mv", "install", "gmv", "ginstall"})
+#: What only changes a file that is there, with a mode, an owner, a flag or an attribute among its words.
+_CHANGERS = frozenset({"chmod", "chown", "chgrp", "chflags", "xattr", "gchmod", "gchown", "gchgrp"})
+
+
+def _edits_in_place(program: str, args: tuple[str, ...]) -> bool:
+    """`sed -i`, `perl -pi -e …`, `ruby -i`: whether an option says so."""
+    value = False
+    for word in args:
+        if value:
+            value = False
+        elif word.startswith("--in-place"):
+            return True
+        elif not word.startswith("-") or word in ("-", "--"):
+            if "sed" not in program:
+                return False                                # perl's and ruby's options end at the first other word
+        elif not word.startswith("--"):
+            for at, letter in enumerate(word[1:], 2):
+                if letter == "i" or letter == "I" and "sed" in program:
+                    return True
+                if letter in _EDITORS[program]:
+                    value = at == len(word) and letter in "eEf"
+                    break
+    return False
+
+
+def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
+    """The protected places (`command_sandbox.opens_on_click` knows them) that `command` writes by a name on its line, as
+    absolute paths: (written by its name, edited in place, moved or replaced where the opening doesn't cover that). For the card that opens them and for what is refused without
+    one, so a name the shell makes, a script's text or a line Arslan can't read names nothing here. A link isn't
+    followed: its own name is what is named."""
+    text, home = str(command or ""), str(Path.home())
+    reading, real = shell_grammar.read(text), os.path.realpath(home)
+    written: list[str] = []
+    edited: list[str] = []
+    made: list[str] = []
+    # a work folder in an AI tool's folder (Codex keeps its worktrees there) isn't held, so nothing in it has to open
+    work = os.path.realpath(cwd) + "/" if cwd else ""
+
+    def paths(word: str, folders: tuple[str, ...]) -> list[str]:
+        word = re.sub(r"\A(?:~|\$HOME|\$\{HOME\})(?=/|\Z)", lambda _: real, word)
+        if not word.startswith("/"):
+            if len(folders) != 1 or folders[0] == "" and not cwd:
+                return []                                   # it can't be told which folder it runs in
+            word = posixpath.join(os.path.realpath(cwd or "/"), re.sub(r"\A~(?=/|\Z)", lambda _: real, folders[0]), word)
+        path = posixpath.normpath(word)
+        if path.startswith(home + "/"):
+            path = real + path[len(home):]
+        return [] if _expands(path) else [path]
+
+    def name(into: list[str], words, folders, there: bool = False) -> None:
+        """`there`: a word that is no file's name may be among them, so only what is there counts."""
+        for path in (p for word in words for p in paths(word, folders)):
+            if path in into or command_sandbox.opens_on_click(path) is None or there and not os.path.lexists(path):
+                continue
+            if not (work and (path + "/").startswith(work) and command_sandbox.in_tool_folder(work)
+                    and command_sandbox.in_tool_folder(path)):
+                into.append(path)
+    for target, folders in reading.writes:
+        name(written, [target], folders)
+    # an edit in place is seen in a line the reader refuses too (perl's script is code to it), its folders not
+    for words, folders in itertools.zip_longest(_parsed(text).commands, reading.folders, fillvalue=()):
+        if not words:
+            continue
+        program, args = words[0].lower(), words[1:]
+        if program in _EDITORS and _edits_in_place(program, args):
+            name(edited, filter(None, args), folders, there=True)       # its script and options are words too
+        elif program == "git" and "protected-write" in _named_rules(words):
+            name(edited, ["/etc/gitconfig" if "--system" in args else "~/.gitconfig"], folders)
+        elif not reading.understood:
+            continue
+        elif program == "dd":
+            name(written, [w[3:] for w in args if w.startswith("of=")], folders)
+        elif program == "xattr" and not any(re.match(r"-\w*[wdc]", word) for word in args):
+            continue                                        # it only reads
+        elif program in _FILE_WRITERS:
+            for word in _non_options(args):                 # a path from home or `/` is no mode and no owner
+                name(written, [word], folders, there=program in _CHANGERS and word[:1] not in ("~", "/", "$"))
+        elif program == "mkdir":                            # what isn't there yet, with the folders on the way
+            new = [p for word in _non_options(args) for p in paths(word, folders)]
+            made += new
+            name(written, [q for p in new for q in map(str, (*reversed(Path(p).parents), p))
+                           if command_sandbox.opens_on_click(q) is not None and not os.path.lexists(q)], folders)
+        elif program in _COPIERS:
+            operands = _non_options(args)
+            sources, into = operands[:-1], operands[-1] if len(operands) > 1 else ""
+            # the disk is asked about home and what is on the list, never about a share the line only reads
+            folder = into.endswith("/") or any(p in made or os.path.isdir(p) for p in paths(into, folders)
+                                               if (p + "/").startswith(real + "/"))
+            here: list[str] = []
+            if program in ("mv", "gmv"):                    # it takes them away from where they are
+                name(here, sources, folders)
+            name(here, [posixpath.join(into, posixpath.basename(s.rstrip("/"))) for s in sources] if folder else [into],
+                 folders)
+            if here and program not in ("mv", "gmv") and any(
+                    os.path.isdir(path) for source in sources for path in paths(source, folders)):
+                continue                                    # a whole folder's names aren't on the line
+            for path in here:                               # the others copy into the file that is there
+                never = program in ("ln", "gln", "rsync")   # a link; a file made beside it first
+                replaced = program in _REPLACERS and os.path.lexists(path)
+                name(edited if never or replaced else written, [path], folders)
+    return written, edited
 
 
 def run_later_file(targets) -> str:
@@ -2522,7 +2915,9 @@ _PUBLIC_REGISTRY = {"npm": {"registry.npmjs.org"}, "pnpm": {"registry.npmjs.org"
                     "gem": {"rubygems.org"}}
 _REGISTRY_ENV = re.compile(r"(?<![\w$])(?:npm_config_[\w@:./-]*registry|yarn_\w*registry\w*|cargo_registr\w+"
                            r"|twine_repository\w*|uv_publish_(?:url|index)|poetry_repositories_\w+|gem_host\w*"
-                           r"|rubygems_host)=", re.I)
+                           r"|rubygems_host|npm_config_(?:user|global)config|uv_config_file)=", re.I)
+#: Options that have a registry tool read other settings, which can name a registry.
+_SETTINGS_OPTIONS = ("--userconfig", "--globalconfig", "--use-yarnrc", "--config", "--config-file")
 _REGISTRY_VERBS = {("publish",), ("npm", "publish"), ("upload",), ("push",)}
 _DEPLOYS = {"vercel": {("deploy",)}, "netlify": {("deploy",)}, "fly": {("deploy",)}, "flyctl": {("deploy",)},
             "heroku": {("container:release",)}, "railway": {("up",)}, "firebase": {("deploy",), ("hosting:channel:deploy",)},
@@ -2610,8 +3005,12 @@ def _registry(program: str, args: tuple[str, ...], text: str) -> str | None:
     """Where a registry tool publishes (#897 review, item 5): None when the command proves the public registry (no
     option or environment setting choosing another, or each naming the public one); else the host they all name; ""
     when that can't be read (a name from the tool's config, a variable, a value that is no URL, a scope's registry,
-    two that differ). Every word is read, past options this can't place: such an option never hides `--registry`."""
+    two that differ, other settings (`_SETTINGS_OPTIONS`), an address after an option Arslan doesn't know). Every word is
+    read, past options this can't place: such an option never hides `--registry`. These tools take the start of an option's
+    name for the whole, so that counts as the option too, its value unread."""
     options = _REGISTRY_OPTIONS.get(program, ())
+    known = frozenset().union(*_LEADING_OPTIONS.get(program, ()), _OPTION_VALUES.get(program, ()), _OPTION_FLAGS.get(program, ()))
+    last = ""                                         # the option Arslan doesn't know right before this word
     chosen = [""] if _REGISTRY_ENV.search(text) else []
     for i, word in enumerate(args):
         if word == "--":
@@ -2621,17 +3020,28 @@ def _registry(program: str, args: tuple[str, ...], text: str) -> str | None:
             chosen.append(value if equals else args[i + 1] if i + 1 < len(args) else "")
         elif any(len(short) == 2 and word.startswith(short) for short in options):
             chosen.append(word[2:])                   # an attached short value (`-rtestpypi`)
-        elif word.startswith("-") and "registry" in word.lower():
+        elif word.startswith("-") and ("registry" in word.lower() or _starts(option, options)
+                                       or option in _SETTINGS_OPTIONS or option not in known and _starts(option, _SETTINGS_OPTIONS)):
             chosen.append("")                         # another spelling choosing one (npm's `--@scope:registry=…`)
+        elif (last or word.startswith("-") and option not in known) and ("//" in word or "\\" in word):
+            chosen.append("")
+        last = option if word.startswith("-") and not equals and option not in known and option not in options else ""
     hosts = {_registry_host(program, value) for value in chosen}
     if hosts <= {None}:
         return None
     return hosts.pop() if len(hosts) == 1 else ""
 
 
+def _starts(option: str, names: tuple[str, ...]) -> bool:
+    """`option` is the start of one of the long `names`, with one dash or two. One letter is a short option."""
+    word = option.lstrip("-").lower()
+    return len(word) > 1 and any(name.startswith("--" + word) for name in names)
+
+
 def _registry_host(program: str, value: str) -> str | None:
-    """None: `value` names the program's public registry; else the host of the URL it is; "" when it is no URL."""
-    if not value or _expands(value):
+    """None: `value` names the program's public registry; else the host of the URL it is; "" when it is no URL, or has a
+    backslash, which these tools don't all read alike."""
+    if not value or _expands(value) or "\\" in value:
         return ""
     if value.lower() in _PUBLIC_REGISTRY[program]:
         return None
@@ -2664,8 +3074,10 @@ def _program_line(program: str, rules: set[str]) -> tuple[str, dict[str, str]] |
     return None
 
 
-def _words_line(program: str, args: tuple[str, ...], rules: set[str], text: str) -> tuple[str, dict[str, str]] | None:
-    """One command's line from its own words (`consequence`), else its program's (`_program_line`)."""
+def _words_line(program: str, args: tuple[str, ...], rules: set[str], text: str,
+                runner: tuple[str, ...] = ()) -> tuple[str, dict[str, str]] | None:
+    """One command's line from its own words (`consequence`), else its program's (`_program_line`). `runner`: the words of
+    the npx or npm that starts it, which hands its own `--registry` on."""
     placed = _place(program, args, _SECRET_WRITE.get(program, set()))
     if "secret-write" in rules and placed:
         verb, options, rest = placed
@@ -2679,14 +3091,15 @@ def _words_line(program: str, args: tuple[str, ...], rules: set[str], text: str)
         return None
     placed = _place(program, args, _REGISTRY_VERBS) if program in _REGISTRIES else None
     if placed:
-        _, options, rest = placed
+        verb, options, rest = placed
         more, word = _scan(rest, program)
         found = _ARTIFACT.fullmatch(word.rsplit("/", 1)[-1])
         package = _shown({**_scan(options, program)[0], **more}, _PACKAGE_NAMES.get(program, ())) or (
             found and found["name"]) or ""
         version = found["version"] if found and package == found["name"] else ""
         package = f"{package}@{version}" if version else package
-        where = _registry(program, args, text)
+        # yarn 2's `npm publish` reads no setting of npm's
+        where = _registry(program, (*(runner if verb != ("npm", "publish") else ()), *args), text)
         if where is None:
             return ("publishes", {"package": package, "registry": _REGISTRIES[program]}) if package else (
                 "publishesTo", {"registry": _REGISTRIES[program]})
@@ -2720,6 +3133,25 @@ _RULE_TEXT = {key: pattern for key, pattern, _ in _ASK_C if key in {"publish", "
 _SPAN_END = re.compile(r"[;&|\n]")
 
 
+def told_step(commands: tuple[tuple[str, ...], ...], text: str
+              ) -> tuple[int, tuple[str, ...], tuple[str, dict[str, str]]] | None:
+    """The step of `commands`, the words of `text`, that `consequence` tells of: the index of its command, its own words
+    (those of what a runner starts, where that is the step) and its line. What the click on the card opens goes by it too
+    (`sent_to`)."""
+    for i, command in enumerate(commands):
+        for words in (command, *_started(command)):
+            program = words[0].rsplit("/", 1)[-1].lower()
+            program = _PROGRAM_ALIASES.get(program, program)
+            runner = ()
+            if words is not command and program in ("npm", "pnpm", "yarn"):
+                runner = tuple(itertools.dropwhile(lambda word: word.lower() not in ("npx", "npm"), command))
+                runner = runner[1:runner.index("--") if "--" in runner else None]
+            found = _words_line(program, words[1:], _own_rules((program, *words[1:])), text, runner)
+            if found:
+                return i, words, found
+    return None
+
+
 def consequence(command: str) -> tuple[str, dict[str, str]] | None:
     """The first publish, deploy or secret write in `command` as a card line's key (card-purposes.json `fact`) and its
     values: `publishes` (package, registry), `publishesHost` (package, host) or `publishesSomewhere` (package) by the
@@ -2727,12 +3159,8 @@ def consequence(command: str) -> tuple[str, dict[str, str]] | None:
     `…To…`/`…A…` form when the words don't name it. A command the rule's text catches but the reader did not read gets
     its program's line (#897 review, item 4). None: no such step."""
     text = str(command or "")
-    for words in _command_words(text):
-        program = words[0].rsplit("/", 1)[-1].lower()
-        program = _PROGRAM_ALIASES.get(program, program)
-        found = _words_line(program, words[1:], _named_rules((program, *words[1:])), text)
-        if found:
-            return found
+    if step := told_step(_command_words(text), text):
+        return step[2]
     for form in _detection_texts(text):
         for match in _COVERED_AT.finditer(form):
             # the rules on this command's own span only (#897 round 2): `gh secret list; heroku config:unset K` is Heroku's

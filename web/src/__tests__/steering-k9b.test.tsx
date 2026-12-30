@@ -80,6 +80,6 @@ describe('a message added to the running reply', () => {
     fireEvent.click(screen.getByTestId('ptt-final'));
     expect((container.querySelector('#chat-message-input') as HTMLInputElement).value).toBe('also check the logs');
     fireEvent.click(container.querySelector('#chat-send-submit') as HTMLButtonElement);
-    expect(onSendMessage).toHaveBeenCalledWith('also check the logs', undefined);
+    expect(onSendMessage).toHaveBeenCalledWith('also check the logs', undefined, { cameIn: { came_in: 'spoken' } });
   });
 });

@@ -13,10 +13,13 @@ unbounded read is a context bomb rather than a capability.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import errno
 import base64
 import codecs
 import io
+import json
 import os
 import hashlib
 import secrets
@@ -26,14 +29,27 @@ import re
 import subprocess
 import threading
 import time
+import unicodedata
 
 import logging
+from collections import deque
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
+from arslan.aio import within
 from server.db import session as db_session
-from server.services import checkpoints, execution_context, masked_view, root_pin, settings_service, workspace_paths
+from server.services import (
+    checkpoints,
+    document_reader,
+    execution_context,
+    last_read,
+    masked_view,
+    move_to_trash,
+    root_pin,
+    settings_service,
+    workspace_paths,
+)
 from server.services.workspace_paths import (
     PathEscape,
     SecretFile,
@@ -45,7 +61,7 @@ from server.services.workspace_paths import (
 
 logger = logging.getLogger(__name__)
 
-MAX_READ_CHARS = 40_000        # one file into context, tail-truncated
+THERE_NOW_CHARS = 2_000        # the lines a failed edit_file returns
 MAX_ENTRIES = 400              # directory listing
 MAX_MATCHES = 60               # search hits
 MAX_SEARCH_FILE_BYTES = 2_000_000
@@ -241,8 +257,110 @@ async def _pinned(args: dict, *, for_write: bool = False, make_parents: bool = F
 _NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW
 
 
+class NotAsRead(Exception):
+    """The file isn't one this conversation was shown, as it is now and to its end. Nothing is written."""
+
+    def __init__(self, rel: str, code: str, error: str):
+        super().__init__(f"{rel} {error}")
+        self.code = code
+
+
+def _refused_unread(exc: NotAsRead) -> dict:
+    return {"ok": False, "executed": False, "code": exc.code, "error": str(exc)}
+
+
+def _check_as_read(folder: int, path: Path, seen: last_read.Seen | None, edit: bool) -> None:
+    """NotAsRead unless the file now at `path`, in the open folder `folder`, is the version in `seen`, shown to its end
+    (`last_read.last`; for edit_file, the version its text was taken from). No file there is a new file, but for an edit;
+    an empty one that was never read has nothing to lose. `seen` None: no version to compare with. And NotAsRead for a
+    file that isn't text now, read or not: these tools write text, and a document read by read_file would be replaced."""
+    name = path.name
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    except FileNotFoundError:
+        if edit:
+            raise NotAsRead(name, "changed_file", "was deleted just now, so nothing was written. Look with list_dir "
+                                                  "or read_file before you go on.") from None
+        return
+    except OSError as exc:
+        if seen is None:
+            return
+        raise NotAsRead(name, "unread_file", f"is there but can't be read ({exc.strerror or exc}), so nothing was "
+                                             "written over it. read_file won't open it either: use another name, or "
+                                             "ask the user.") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            if seen is None:
+                return
+            raise NotAsRead(name, "unread_file", "isn't a file, so nothing was written over it. read_file won't open "
+                                                 "it either: use another name.")
+        if (what := _what_it_is(os.pread(fd, _SNIFF_BYTES, 0), name)) is not None:
+            raise NotAsRead(name, "not_text", f"is {what}, not text, so nothing was written: write_file and edit_file "
+                                              "would put plain text in its place. Use a new file name, or a command "
+                                              "that writes that format. For text under this very name, the old file "
+                                              "has to go to the Trash first, if the user wants that.")
+        if seen is None or (seen == last_read.NEVER and st.st_size == 0):
+            return
+        if (same := last_read.version(fd) == seen.version) and seen.whole:
+            return
+    finally:
+        os.close(fd)
+    if seen == last_read.NEVER:
+        raise NotAsRead(name, "unread_file", "already exists and this conversation hasn't read it, so nothing was "
+                                             "written. Read it to its end with read_file first, then write it; or change "
+                                             "a part of it with edit_file, or use a new file name.")
+    if same:
+        far = f"to line {seen.shown} of its {seen.of}" if seen.shown else f"none of its {seen.of} lines from the start"
+        on = ("the next line is longer than read_file shows, so change a part of the file with edit_file, or use a "
+              "command or a new file name" if seen.long else
+              f"read it to its end with read_file ({f'offset {seen.shown} goes on' if seen.shown else 'without offset'}), "
+              "then write it; or change a part of it with edit_file")
+        raise NotAsRead(name, "unread_file", f"was shown to this conversation only in part, {far}, so nothing was "
+                                             f"written: {on}.")
+    raise NotAsRead(name, "changed_file", "changed while the edit was being made, so nothing was written. Read it again "
+                                          "with read_file, then make your change." if edit else
+                    "has changed since this conversation last read it, so nothing was written. Read it to its end again "
+                    "with read_file, keep what changed, then write it; or change a part of it with edit_file.")
+
+
+def _check_now(pin: root_pin.Pin, path: Path, seen: last_read.Seen | None) -> None:
+    """`_check_as_read` before anything is asked, saved or made. A folder that isn't there yet, or can't be opened, is the
+    write's own to answer for."""
+    try:
+        folder = workspace_paths.open_inside(pin, path.parent.relative_to(pin.path).parts)
+    except (PathEscape, SecretFile, OSError):
+        return
+    try:
+        _check_as_read(folder, path, seen, edit=False)
+    finally:
+        os.close(folder)
+
+
+async def not_as_read(args: dict, run_later: Path | None = None) -> dict | None:
+    """The refusal this write_file would get for a file this conversation hasn't read as it is now, before any card
+    asks for it; None: none, or another refusal, which the executor reports. `run_later`: the path its card would name.
+    The executor checks again: the file can change while a card waits."""
+    try:
+        root, _walk, pin, path, err = await _pinned(args, for_write=True, make_parents=True,
+                                                    run_later_ok=run_later)
+    except Exception:  # noqa: BLE001 — a folder that can't be read or a path that can't be checked: the executor's too
+        return None
+    if err is not None:
+        return None
+    try:
+        if not _hidden(path, args.get("path"), root):          # a masked file has its own refusal
+            await asyncio.to_thread(_check_now, pin, path, last_read.last(path))
+        return None
+    except NotAsRead as exc:
+        return _refused_unread(exc)
+    finally:
+        root_pin.release([pin])
+
+
 def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok: Path | None = None,
-                  walk_root: Path | None = None, app_data_ok: Path | None = None) -> None:
+                  walk_root: Path | None = None, app_data_ok: Path | None = None, *, seen: last_read.Seen | None = None,
+                  edit: bool = False) -> str:
     """0.1.62 F4b (R1): write `text` to `path` without following a link out of the workspace.
 
     The path is resolved again now that its folders exist (a segment swapped for a link since
@@ -259,7 +377,10 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok
     (`open_inside`), and the new file is made, and swapped in, relative to that folder's descriptor; right before
     each, the pinned path is checked to still name that same folder (`check_root`).
     SBX-10 parity: `walk_root`, a sub-session's commander's workspace (`_pinned`), is walked again in this check.
-    SBX-5b: another app's private data is written only if it still resolves to `app_data_ok`, the path its card named."""
+    SBX-5b: another app's private data is written only if it still resolves to `app_data_ok`, the path its card named.
+    `seen`: the version it may replace (`_check_as_read`), looked at right before the swap: the save for undo, a card or
+    the write itself can take seconds, in which somebody else saves the file. What is left is the moment between that look
+    and the rename. Returns the version it left."""
     resolve_in_workspace(str(path), pin.path, for_write=True, pin=pin, run_later_ok=run_later_ok,
                          walk_root=walk_root, app_data_ok=app_data_ok)
     folder = workspace_paths.open_inside(pin, path.parent.relative_to(pin.path).parts)
@@ -273,17 +394,21 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok
         # 200 bytes of it (cut on a character boundary).
         stem = path.name.encode("utf-8")[:200].decode("utf-8", errors="ignore")
         tmp = f".{stem}.{secrets.token_hex(4)}.tmp"
+        # #1317 review: `text` comes as bytes when it keeps a file's own encoding; else as UTF-8, as before.
+        content = text if isinstance(text, bytes) else text.encode("utf-8")
         workspace_paths.check_root(pin)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o666, dir_fd=folder)
         try:
-            # #1317 review: `text` comes as bytes when it keeps a file's own encoding; else as UTF-8, as before.
             with os.fdopen(fd, "wb") as f:
-                f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+                f.write(content)
                 f.flush()
                 if keep is not None:
                     os.fchmod(f.fileno(), keep)
                 os.fsync(f.fileno())
+                st = os.fstat(f.fileno())
             workspace_paths.check_root(pin)
+            before = checkpoints.replacing(run_id := execution_context.current_run_id(), path.name, folder)
+            _check_as_read(folder, path, seen, edit)
             workspace_paths.replace_in(folder, tmp, path.name)
         except BaseException:
             try:
@@ -291,14 +416,17 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok
             except OSError:
                 pass
             raise
+        checkpoints.left(run_id, st, content, before)    # undo knows this version by the open file, not a later look
+        return last_read.version_of(content, st)
     finally:
         os.close(folder)
 
 
-def _read_inside(pin: root_pin.Pin, path: Path, limit: int = -1) -> bytes:
+def _read_inside(pin: root_pin.Pin, path: Path, limit: int = -1, version: list | None = None) -> bytes:
     """#1131 max review: edit_file's read of the file it just checked, through the pinned working folder one name at a
     time (`open_inside`: a link on the way is refused, never followed) and the file itself opened with no link: a
-    folder or the file swapped since the check is never read. `limit`: at most that many bytes (the head)."""
+    folder or the file swapped since the check is never read. `limit`: at most that many bytes (the head). `version`:
+    takes the file's version, from before the text: a save in between makes the write refuse, never pass."""
     folder = workspace_paths.open_inside(pin, path.parent.relative_to(pin.path).parts)
     try:
         # O_NONBLOCK: a FIFO swapped in after the check opens at once and S_ISREG refuses it, instead of blocking the
@@ -312,7 +440,13 @@ def _read_inside(pin: root_pin.Pin, path: Path, limit: int = -1) -> bytes:
         # the text edit_file writes back.
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise PathEscape(f"not a file: {path.name}")
+        # A `.env` whose own name was asked for is read here and shown masked; one the asked name hid is refused.
+        if workspace_paths.goes_by(path, workspace_paths.is_secret_name, fd) \
+                and not workspace_paths.is_env_name(path.name):
+            raise SecretFile(f"refusing to touch a credential-shaped file: {path.name}")
         workspace_paths.blocking(fd)
+        if version is not None:
+            version.append(last_read.version(fd))
         with os.fdopen(fd, "rb", closefd=False) as f:
             return f.read(limit)
     finally:
@@ -355,7 +489,8 @@ _IMAGES_NOT_SHOWN = frozenset({"ico", "tiff"})
 _BMP_HEADERS = {12, 40, 52, 56, 64, 108, 124}          # the BITMAPINFOHEADER family's sizes
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 # A share of control bytes (not tab, newlines, form feed, backspace, escape, nor NUL) above which a head is binary.
-# NUL alone never decides it: a log padded with NULs is still text (#1135 review L2).
+# NUL alone never decides it: a log padded with NULs is still text (#1135 review L2). Nor does a single one of the
+# others: a short text can end in one (the end mark of an old DOS file).
 _CONTROL = frozenset(range(32)) - {8, 9, 10, 11, 12, 13, 27} | {127}
 _BINARY_SHARE = 0.05
 # The neutral label the image travels under, in every rendering: a file's name is never written outside the framed
@@ -365,6 +500,23 @@ IMAGE_LABEL = "image from read_file"
 # sends to (Claude on Bedrock; the Claude API takes 10 MB). A PNG over it (a noisy photo at 1,568 px) is sent as a
 # JPEG, shrunk until it fits (#1135 review L1).
 MAX_IMAGE_BYTES = 3_700_000
+
+
+# Archives, and what is built as one (an Office file, a Pages document), by their first bytes: one whose parts aren't
+# compressed starts almost as text does. The older Office files' container is among them, and two kinds of file that
+# hold mostly words between their marks.
+_CONTAINER_MAGIC = ((b"PK\x03\x04", "ZIP archive"), (b"PK\x05\x06", "ZIP archive"), (b"\x1f\x8b", "gzip archive"),
+                    *((b"BZh%d1AY&SY" % n, "bzip2 archive") for n in range(1, 10)),
+                    (b"\xfd7zXZ\0", "compressed xz archive"), (b"7z\xbc\xaf\x27\x1c", "7-Zip archive"),
+                    (b"Rar!\x1a\x07", "RAR archive"), (b"\x28\xb5\x2f\xfd", "Zstandard archive"),
+                    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "older Office file"),
+                    (b"bplist00", "binary property list"), (b"SQLite format 3\0", "SQLite database"))
+
+
+def _container(head: bytes) -> str | None:
+    if head[257:262] == b"ustar" and b"\0" in head[:257]:      # a tar begins with a name, filled up with NULs
+        return "tar archive"
+    return next((what for magic, what in _CONTAINER_MAGIC if head.startswith(magic)), None)
 
 
 def _sniff(head: bytes) -> str | None:
@@ -382,13 +534,56 @@ def _sniff(head: bytes) -> str | None:
         return "ico"
     if head.startswith(b"%PDF-"):
         return "pdf"
+    if _container(head) is not None:
+        return "binary"
     if head.startswith(_UTF16_BOMS):
         return None                     # UTF-16 text: NUL bytes, but text
     rest = head.replace(b"\0", b"")
     if head and not rest:
         return "binary"                 # nothing but NUL
+    # one alone is a text's (a terminal's bell, an old file's end), but not beside a NUL
     controls = sum(byte in _CONTROL for byte in rest)
-    return "binary" if rest and controls / len(rest) > _BINARY_SHARE else None
+    return "binary" if (controls > 1 or controls and b"\0" in head) and controls / len(rest) > _BINARY_SHARE else None
+
+
+#: What a file with one of these endings is, when its first bytes are a container's: the kinds read_file doesn't read.
+_BY_ENDING = {
+    "doc": "an older Word document (.doc)", "xls": "an older Excel workbook (.xls)",
+    "ppt": "an older PowerPoint deck (.ppt)", "docm": "a Word document with macros (.docm)",
+    "xlsm": "an Excel workbook with macros (.xlsm)", "pptm": "a PowerPoint deck with macros (.pptm)",
+    "xlsb": "a binary Excel workbook (.xlsb)", "pages": "a Pages document", "numbers": "a Numbers spreadsheet",
+    "odt": "an OpenDocument text (.odt)", "ods": "an OpenDocument spreadsheet (.ods)",
+    "odp": "an OpenDocument presentation (.odp)", "epub": "an e-book (.epub)"}
+
+
+def _document_kind(head: bytes, name: str) -> str | None:
+    """The kind `document_reader` reads this file as: a PDF by its first bytes (a file named .pdf may have a few before
+    the mark, as the attachment readers allow); an Office file by its container and its name's ending."""
+    ending = Path(name).suffix.lower().removeprefix(".")
+    if head.startswith(b"%PDF-") or (ending == "pdf" and b"%PDF-" in head[:1024]):
+        return "pdf"
+    return ending if ending in ("docx", "xlsx", "pptx") and head.startswith(b"PK\x03\x04") else None
+
+
+def _a(what: str) -> str:
+    return f"{'an' if what[0] in 'aeioAEIO' else 'a'} {what}"
+
+
+def _what_it_is(head: bytes, name: str) -> str | None:
+    """A file that isn't text, in words ("a PDF"); None for text, by `_sniff`."""
+    if (kind := _document_kind(head, name)) is not None:
+        return _a(document_reader.KINDS[kind])
+    if (kind := _sniff(head)) is None:
+        return None
+    if kind != "binary":
+        return _a(f"{kind.upper()} image")
+    container = _container(head)
+    ending = Path(name).suffix.lower().removeprefix(".")
+    if container is None:
+        return "a binary file"
+    if container == "older Office file" and ending in document_reader.KINDS:
+        return f"{_a(document_reader.KINDS[ending])} locked with a password"
+    return _BY_ENDING.get(ending) or _a(container)
 
 
 # #1141: a text file that isn't valid UTF-8 is most often a legacy East Asian export (GBK/GB18030, Big5, Shift-JIS,
@@ -479,6 +674,109 @@ def _shown_part(text: str, limit: int) -> tuple[str, bool]:
     if cut != -1 and shown.find("\u27e9", cut) >= limit:
         return shown[:cut], True
     return shown[:limit], True
+
+
+def _json_chars(text: str) -> int:
+    return len(json.dumps(text, ensure_ascii=False)) - 2
+
+
+def _on_pages(lines: list[str], start: int, end: int, pages: tuple[int, tuple[int, ...]]) -> str:
+    """" (pages 3-12 of 80)" for these lines of a PDF's text; `pages`: how many it has, and those with a place mark."""
+    count, listed = pages
+    first, last, at, marks = None, None, 0, dict(document_reader.marks(lines, listed))
+    for i in range(end):
+        at = marks.get(i, at)
+        if i >= start and at:
+            first, last = first or at, at
+    if first is None:
+        return ""
+    return f" (page{'s' * (first != last)} {first}{f'-{last}' * (first != last)} of {count})"
+
+
+def _pages_read(text: str, start: int, limit: int | None, about: dict,
+                pages: tuple[int, tuple[int, ...]] = (0, ())) -> tuple[dict, tuple[int, int, int, bool]]:
+    """read_file's result for the lines from `start` (from 0), `limit` of them: as many whole lines as one result holds
+    for this turn's model, so the result isn't cut again on its way there (`tool_loop`). `pages_read` says which part of
+    how much it is, and is there exactly when something was left out. The room is counted as the JSON it is sent as.
+    And the lines it shows whole, as `last_read.note` takes them."""
+    from server.orchestrator import context_window
+    room = context_window.current().result_chars - len(json.dumps(about, ensure_ascii=False)) - 300     # `pages_read`
+    lines = text.splitlines(keepends=True)
+    stop = len(lines) if limit is None else min(len(lines), start + limit)
+    shown, end, left = [], start, room
+    while end < stop:
+        piece, cut = _shown_part(lines[end], left)
+        if cut or (size := _json_chars(piece)) > left:
+            break
+        shown.append(piece)
+        left -= size
+        end += 1
+    count, long = len(lines), not shown and end < stop
+    if long:                                    # not even one line fits: its start, and on with the next
+        piece, _ = _shown_part(lines[end], room)
+        while (size := _json_chars(piece)) > room:
+            piece, _ = _shown_part(lines[end], len(piece) * room // size)
+        shown, end = [piece], end + 1
+        part = (f"the start of line {end} of {count}, which has {len(lines[start].splitlines()[0]):,} characters: "
+                f"read_file can't show the rest of it{'' if about.get('masked') else ', a command can'}")
+    elif start and start >= count:
+        part = f"nothing: line {count} is the last" if count else "nothing: the file is empty"
+    else:
+        part = f"lines {start + 1}-{end} of {count}{_on_pages(lines, start, end, pages)}"
+    if end < count:
+        part += f"; offset {end} goes on"
+    cut = long or end < count
+    return ({**about, **({"pages_read": part} if start or cut else {}), "content": "".join(shown), "truncated": cut},
+            (start, end - long, count, long))
+
+
+def _shown_after(seen: last_read.Seen, text: str, updated: str) -> tuple[int, int, int, bool]:
+    """The lines a conversation that was shown a part of `text` has been shown of `updated`, its own edit of it. An edit
+    past them, or one that reaches past them, shows it nothing of what lies between."""
+    old, new = text.splitlines(), updated.splitlines()
+    first = next((i for i, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
+    most = min(len(old), len(new)) - first
+    tail = next((i for i in range(most) if old[-1 - i] != new[-1 - i]), most)
+    if len(old) - tail <= seen.shown:                               # the edit is inside what was shown
+        return 0, seen.shown + len(new) - len(old), len(new), seen.long
+    return 0, min(seen.shown, first), len(new), seen.long and first >= seen.shown
+
+
+def _line_of(text: str, at: int, start: int = 0) -> int:
+    """The line (from 0, as read_file's `offset` counts them) that position `at` is on, counted from `start`. By
+    `str.count`, a line end at a time (those of `splitlines`): a large file is neither copied nor split."""
+    if text[start - 1:start + 1] == "\r\n":
+        start += 1                                  # one line end, counted before `start`
+    return sum(text.count(end, start, at) for end in "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029") \
+        - text.count("\r\n", start, at)
+
+
+def _there_now(text: str, old: str, rel: str) -> dict:
+    """edit_file's answer when `old` isn't in the file: the lines that are there now, around the longest of its own that
+    is, for the next call to copy; none is there: read the file again."""
+    failed = f"'old_string' does not appear in {rel}"
+    wanted = old.splitlines()
+    for index in sorted(range(len(wanted)), key=lambda i: -len(wanted[i].strip()))[:20]:
+        at = text.find(wanted[index].strip()) if wanted[index].strip() else -1
+        if at >= 0:
+            lines = text.splitlines(keepends=True)
+            start = max(0, _line_of(text, at) - index - 3)
+            end = min(len(lines), start + len(wanted) + 6)
+            shown, cut = _shown_part("".join(lines[start:end]), THERE_NOW_CHARS)
+            return {"ok": False, "there_now": shown,
+                    "error": f"{failed}. `there_now` is what lines {start + 1}-{end} of {len(lines)} hold"
+                             f"{' (cut)' if cut else ''}: copy old_string from it, spaces and line endings included"}
+    return {"ok": False, "error": f"{failed}, nor does any line of it: read the file again with read_file"}
+
+
+def _which_lines(text: str, old: str, hits: int) -> str:
+    """"on lines 3, 40, 77": where `old`'s `hits` matches start, the first eight."""
+    found, line, last, at = [], 1, 0, -len(old)
+    for _ in range(min(hits, 8)):
+        at = text.index(old, at + len(old))
+        line, last = line + _line_of(text, at, last), at
+        found.append(str(line))
+    return f"on lines {', '.join(found)}" + (f" and {hits - 8} more" if hits > 8 else "")
 
 
 def _unshown(text: str) -> str:
@@ -784,11 +1082,27 @@ def _touch_rules(path: Path) -> None:
     folder_rules.note_touch(ctx.conversation_id if ctx is not None else None, path)
 
 
+_CHANGED_SINCE = ("The file changed since this conversation last read it: read it from the start to its end before you rely "
+                  "on what you saw of it before, or write it whole.")
+
+
 class ReadFileExecutor:
-    """Read a text file or an image from any readable folder (green ring + workspace)."""
+    """Read a text file, an image, a PDF or an Office file from any readable folder (green ring + workspace)."""
     key = "read_file"
+    # The two bounds of a document end it first, with words of their own. Longer than it was (60 s and 15): with 15 s to
+    # wait, a reply that reads ten documents would have some of them refused.
+    timeout_s = document_reader.WAIT + document_reader.SECONDS + 15
 
     async def execute(self, args: dict) -> dict:
+        seen: list = []
+        result = await self._read(args, seen)
+        # With the lines a text's part showed: the version counts as read once its end was. A picture or "a binary file"
+        # does at once: read_file gives no more of it.
+        if result.get("ok") and seen:
+            last_read.note(*seen)
+        return result
+
+    async def _read(self, args: dict, seen: list) -> dict:
         approved = _take_app_data()            # first: an early return leaves no click for a later call (SBX-5b)
         roots, ws = await _read_ctx()
         await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
@@ -819,6 +1133,8 @@ class ReadFileExecutor:
             # and the text. Nothing re-opens or stats the path.
             with workspace_paths.open_checked(path, args.get("path", ""), roots,
                                               allowed=allowed) as (handle, info):
+                # before the text, as `_read_inside`
+                seen[:] = path, await asyncio.to_thread(last_read.version, handle.fileno())
                 real = workspace_paths.fd_path(handle.fileno())
                 hide = hide or real is None or workspace_paths.masked(real)    # and judged on what was opened
                 head = handle.read(_SNIFF_BYTES)
@@ -840,11 +1156,13 @@ class ReadFileExecutor:
                     return {"ok": True, "path": rel, "kind": "image", "format": kind,
                             "note": f"This is {article} {kind.upper()} image, a format read_file doesn't show; it shows "
                                     f"{_shown_formats()} images."}
-                if kind is not None:
-                    what = "a PDF" if kind == "pdf" else "a binary file"
+                document = None if hide else _document_kind(head, path.name)
+                if kind is not None and document is None:
                     return {"ok": True, "path": rel, "kind": kind,
-                            "note": f"This is {what} ({_size_text(info.st_size)}), not text: read_file shows text "
-                                    "and images, so its bytes are not shown."}
+                            "note": f"This is {_what_it_is(head, path.name)} ({_size_text(info.st_size)}), which "
+                                    "read_file doesn't read; a command may convert it or list what is in it."}
+                if document is not None:
+                    return await _read_document(handle, head, info, document, path, rel, args, seen)
                 if not hide:
                     raw = head + handle.read()
         except (PathEscape, SecretFile) as exc:
@@ -862,21 +1180,100 @@ class ReadFileExecutor:
                                   "as they are.")
         else:
             text, about = _decode_text(raw, head)                    # #1141
-        offset, limit = args.get("offset"), args.get("limit")
-        if offset is not None or limit is not None:
-            if (offset is not None and (type(offset) is not int or offset < 0)) or \
-                    (limit is not None and (type(limit) is not int or limit < 1)):
-                return {"ok": False, "error": "offset must be an integer >= 0 and limit an integer >= 1"}
-            lines = text.splitlines(keepends=True)
-            start = offset or 0
-            end = len(lines) if limit is None else start + limit
-            page, truncated = _shown_part("".join(lines[start:end]), MAX_READ_CHARS)
-            return {"ok": True, "path": _home_rel(path), "content": page,
-                    "offset": start, "lines_returned": len(lines[start:end]), "total_lines": len(lines),
-                    "truncated": truncated or end < len(lines), **about}
-        content, truncated = _shown_part(text, MAX_READ_CHARS)
-        return {"ok": True, "path": _home_rel(path),
-                "content": content, "truncated": truncated, **about}
+        if (error := _bad_part(args)) is not None:
+            return error
+        return await _part(text, {"ok": True, "path": rel, **about}, path, args, seen)
+
+
+def _bad_part(args: dict) -> dict | None:
+    offset, limit = args.get("offset"), args.get("limit")
+    if (offset is not None and (type(offset) is not int or offset < 0)) or \
+            (limit is not None and (type(limit) is not int or limit < 1)):
+        return {"ok": False, "error": "offset must be an integer >= 0 and limit an integer >= 1"}
+    return None
+
+
+async def _part(text: str, shown: dict, path: Path, args: dict, seen: list,
+                pages: tuple[int, tuple[int, ...]] = (0, ())) -> dict:
+    """The part of `text` the call asked for (`_pages_read`, off the loop: the lines of the whole file are counted), and
+    in `seen` its lines. A part of a file that changed since this conversation last read it says so."""
+    offset, limit = args.get("offset") or 0, args.get("limit")
+    part, lines = await asyncio.to_thread(_pages_read, text, offset, limit, shown, pages)
+    if "pages_read" in part and (before := last_read.last(path)) and before.version not in ("", seen[1]):
+        told = {**shown, "note": f"{shown['note']} {_CHANGED_SINCE}" if "note" in shown else _CHANGED_SINCE}
+        part, lines = await asyncio.to_thread(_pages_read, text, offset, limit, told, pages)
+    seen += lines
+    return part
+
+
+async def _read_document(handle, head: bytes, info: os.stat_result, kind: str, path: Path, rel: str, args: dict,
+                         seen: list) -> dict:
+    """A PDF or an Office file, from read_file's checked open file (`handle`, past `head`), never by its path. Its text is
+    kept for the next part (`last_read.keep_document`), by the version of the bytes it was read from."""
+    from server.services import ocr_fallback
+    if (error := _bad_part(args)) is not None:
+        return error
+    size = _size_text(info.st_size)
+    out = {"ok": True, "path": rel, "kind": kind}
+    languages = await ocr_fallback._ocr_settings()
+    doc, before = last_read.document(key := (seen[1], kind, *languages)), None
+    # Pages there was no time for are read by the call that starts at them, as the note tells the model, or at the start:
+    # the lines after the first one move then, so a call for any other part gets the text its offset counts in.
+    if doc is not None and doc.late and (args.get("offset") or 0) in (0, doc.goes_on):
+        doc, before = None, doc
+    why = ""
+    if doc is None:
+        most = document_reader.MAX_BYTES
+        data = b"" if info.st_size > most else head + await asyncio.to_thread(handle.read, most + 1 - len(head))
+        if info.st_size > most or len(data) > most:
+            return {**out, "note": f"This {document_reader.KINDS[kind]} is too large to read ({size}; read_file reads "
+                                   f"documents up to {_size_text(most)})."}
+        same = await asyncio.to_thread(last_read.version_of, data, info) == seen[1]   # not one saved in between
+        if not same:
+            before = None
+        try:
+            doc = await document_reader.read(kind, data, ui_language=languages[0], ocr_languages=languages[1],
+                                             before=before)
+        except document_reader.NotRead as exc:
+            why = document_reader.why_not(kind, exc.code, size)
+            if before is None:
+                # its turn didn't come, stopped, or not possible here: nothing was learnt of the file, so it isn't read
+                return {"ok": False, "path": rel, "error": why} if exc.code in ("busy", "slow", "memory", "no_sandbox") \
+                    else {**out, "note": why}
+            # what the call before read is still there; only one whose turn didn't come is worth a third
+            why = f"This is what an earlier call read. {why} "
+            doc = before if exc.code == "busy" else document_reader.settled(before)
+            same = last_read.document(key) is before        # another call may have got further meanwhile
+        if same:
+            last_read.keep_document(key, doc)
+    missing = why + document_reader.left_out(kind, doc)
+    if doc.pages:
+        out["pages"] = doc.pages
+    if not doc.text:
+        no_text = (f"No text was {'read yet from' if doc.late else 'found in'} this {document_reader.KINDS[kind]} "
+                   f"({size}{f', {doc.pages} pages' * bool(doc.pages)}).")
+        return {**out, "note": f"{no_text} {missing}".strip()}
+    return await _part(doc.text, {**out, **({"note": missing} if missing else {})}, path, args, seen,
+                       (doc.pages, doc.listed))
+
+
+#: Folders the Finder shows as one file.
+_PACKAGE = re.compile(r"\.(app|bundle|plugin|kext|pkg|mpkg|prefpane|component|vst3?|saver|workflow|xcodeproj|xcworkspace"
+                      r"|playground|xcarchive|photoslibrary|photolibrary|aplibrary|tvlibrary|musiclibrary|imovielibrary"
+                      r"|fcpbundle|logicx|band|pages|numbers|key|rtfd|scriv|sparsebundle)$", re.I)
+
+
+def _kind(name: str, st: os.stat_result) -> str:
+    """What list_dir and the search by name call an entry that isn't a link."""
+    if not stat.S_ISDIR(st.st_mode):
+        return "file"
+    return "package" if _PACKAGE.search(name) else "dir"
+
+
+def _walked(name: str) -> bool:
+    """Whether the search by name looks inside a folder of this name. Not one whose name isn't shown: the paths in it
+    would give it."""
+    return not (_skipped_dir(name) or _PACKAGE.search(name) or is_refused_name(name))
 
 
 def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set, apps: list[Path]) -> dict | None:
@@ -888,6 +1285,8 @@ def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set
         st = os.stat(name, dir_fd=fd, follow_symlinks=False)
     except OSError:
         return None
+    if not workspace_paths.may_be_listed(name, st):
+        return None
     if stat.S_ISLNK(st.st_mode):
         target = workspace_paths.link_target(fd, name)
         if target is None:
@@ -898,15 +1297,17 @@ def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set
         if (not any(workspace_paths._contained(real, r) for r in roots) or is_refused_name(real.name)
                 or any(workspace_paths._contained(real, app) for app in apps)):
             return {"name": name, "type": "link", "size": None}
+        kind = _kind(real.name, st)
     elif (st.st_dev, st.st_ino) in own_ids:
         return None
-    kind = "dir" if stat.S_ISDIR(st.st_mode) else "file"
+    else:
+        kind = _kind(name, st)
     return {"name": name, "type": kind, "size": st.st_size if stat.S_ISREG(st.st_mode) else None}
 
 
 class ListDirExecutor:
-    """List one level of a readable folder. Key-shaped names are omitted (`is_refused_name`; a `.env` is listed, as
-    read_file shows it masked, #1113).
+    """List one level of a readable folder. Key-shaped names are omitted (`workspace_paths.may_be_listed`: but a Keynote
+    file; a `.env` is listed, as read_file shows it masked, #1113).
 
     With no path and more than one readable root, returns the ROOTS themselves —
     "here is what I can see" — which is the honest answer to a bare `list_dir()`
@@ -949,8 +1350,8 @@ class ListDirExecutor:
             with workspace_paths.open_folder_checked(path, raw or str(path), roots) as (fd, real):
                 workspace_paths._refuse_app_data(real, raw or str(path), approved)
                 with os.scandir(fd) as found:
-                    names = sorted((not e.is_dir(follow_symlinks=False), e.name.lower(), e.name) for e in found
-                                   if not is_refused_name(e.name))
+                    # a name on that list may still be a Keynote file's: `_listed` looks
+                    names = sorted((not e.is_dir(follow_symlinks=False), e.name.lower(), e.name) for e in found)
                 entries = []
                 for *_, name in names:
                     if (entry := _listed(fd, name, roots, own, own_ids, apps)) is not None:
@@ -971,8 +1372,11 @@ class ListDirExecutor:
 
 
 class SearchFilesExecutor:
-    """Plain-substring search, as Claude Code's Grep: in `path` (a folder or a file), else in the conversation's
-    working folder only; `glob` keeps the file names that match. The result always names what was searched.
+    """Two searches in one tool: for a text inside files (`query`), and for files and folders by their name (`glob`
+    alone: `_find_names`), which opens no file and, with no path, looks in every folder Arslan may read.
+
+    The text: a plain-substring search, as Claude Code's Grep: in `path` (a folder or a file), else in the
+    conversation's working folder only; `glob` keeps the file names that match. The result always names what was searched.
 
     beta.4: with no path it used to walk Desktop, Documents and Downloads before the working folder, under one global
     cap of 4000 files, so a big ~/Documents used the cap up and a string that is in the working folder came back as no
@@ -984,13 +1388,17 @@ class SearchFilesExecutor:
     ripgrep, when installed, only lists candidate files faster (`_rg_candidates`); every file is still judged and read
     here exactly as the walk's are (`_search_file`), so the read rules are the same whichever lists them."""
     key = "search_files"
+    timeout_s = SEARCH_SECONDS + 5                   # its own budget ends it first, with what it found
 
     async def execute(self, args: dict) -> dict:
-        query = (args.get("query") or "").strip()
-        if not query:
-            return {"ok": False, "error": "query is required"}
+        query = args.get("query") or ""
+        if not isinstance(query, str):
+            return {"ok": False, "error": "query must be a string (a text inside files)"}
+        query = query.strip()
         glob = args.get("glob")
         glob = glob.strip() if isinstance(glob, str) and glob.strip() else None
+        if not query and not glob:
+            return {"ok": False, "error": "give glob (a part of a file's name) or query (a text inside files)"}
         if glob and (bad := _glob_error(_glob_patterns(glob))):
             return {"ok": False, "error": bad}
         roots, base = await _read_ctx()
@@ -1004,24 +1412,61 @@ class SearchFilesExecutor:
         own = command_sandbox.arslan_protected()             # #1131: nor Arslan's own data; each file is checked too
         raw = args.get("path")
         if isinstance(raw, str) and raw.strip():
-            try:
-                top = resolve_for_read(raw, roots, base=base, app_data=app_data)
-            except (PathEscape, SecretFile) as exc:          # AppData is a PathEscape
-                return _refusal(exc)
-            if not top.exists():
-                return {"ok": False, "error": f"not found: {_home_rel(top)}"}
+            def look() -> Path | dict:                       # off the loop: a disk may take its time to answer
+                try:
+                    top = resolve_for_read(raw, roots, base=base, app_data=app_data)
+                except (PathEscape, SecretFile) as exc:      # AppData is a PathEscape
+                    return _refusal(exc)
+                if not top.exists():
+                    return {"ok": False, "error": f"not found: {_home_rel(top)}"}
+                if not query and not top.is_dir():
+                    return {"ok": False, "error": f"{_home_rel(top)} is a file; path is the folder to look in"}
+                return top
+            top = await asyncio.to_thread(look)
+            if isinstance(top, dict):
+                return top
+        elif not query:
+            top = None                                       # every readable folder, the working folder first
         elif base is not None:
             top = base                                       # the working folder only, as Claude Code's Grep
         else:
             return {"ok": False, "error": "there is no working folder to search; pass path (e.g. ~/Documents)"}
+        if not query:
+            tops = [top] if top else list(dict.fromkeys([*([base] if base else []), *roots]))
+            return {"ok": True, "glob": glob, **await _find_names(_NameSearch(glob, tops, roots, app_data, own))}
         result = await asyncio.to_thread(_search, query, glob, top, roots, app_data, own)
         return {"ok": True, "query": query, **({"glob": glob} if glob else {}), **result}
 
 
+_WILDCARD = re.compile(r"[*?\[{]")
+#: Left out or made plain when names are compared: the mark that asks for an emoji's colour form, and curly quotes.
+_PLAIN = {0xFE0E: None, 0xFE0F: None, 0x2018: "'", 0x2019: "'", 0x201C: '"', 0x201D: '"'}
+
+
+def _folded(path: str) -> str:
+    """A name, or a path of names, as names are compared: no difference of letter case, of the two forms an accent is
+    stored in, of full-width and ordinary characters. A `/` inside a name (the Finder shows a stored `:` as one, and a
+    full-width one folds to it) is `:` here, so a `/` always parts two names."""
+    if path.isascii():
+        return path.lower()
+    return "/".join(unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", name.translate(_PLAIN)).casefold())
+                    .replace("/", ":") for name in path.split("/"))
+
+
+def _holds(path: str, words: str) -> bool:
+    """Whether the name at the end of `path` holds `words`, or, when they have a `/`, the path does with their last part
+    in that name (both `_folded`)."""
+    if words.replace("/", ":") in path.rsplit("/", 1)[-1]:
+        return True
+    return "/" in words and path.rfind(words) + len(words) > path.rfind("/") and words in path
+
+
 def _glob_patterns(glob: str) -> list[str]:
-    """`*.{py,ts}` → `*.py`, `*.ts` (one level of braces, as people write them); several may be given with spaces."""
+    """`*.{py,ts}` → `*.py`, `*.ts` (one level of braces, as people write them). The whole of it is a pattern, spaces
+    included (`Q3 deck*`); several may be given with spaces when each has a wildcard (`*.py *.ts`)."""
     out: list[str] = []
-    for part in glob.split():
+    parts = glob.split()
+    for part in [glob, *(parts if len(parts) > 1 and all(map(_WILDCARD.search, parts)) else [])]:
         head, sep, rest = part.partition("{")
         body, sep2, tail = rest.partition("}")
         if sep and sep2:
@@ -1033,10 +1478,12 @@ def _glob_patterns(glob: str) -> list[str]:
 
 def _glob_error(patterns: list[str]) -> str | None:
     """Why a glob can't be used, or None. fnmatch reads any pattern (an empty range like `[z-a]` matches nothing), so
-    only what no file name could match is refused: an empty pattern or segment (`a//b`)."""
+    only what no file name could match is refused: an empty pattern or segment (`a//b`), a whole path."""
+    if patterns[0].startswith(("~/", "/Users/")):
+        return "glob is a name, not a place: pass the folder as path"
     for pat in patterns:
         body = pat.lstrip("/")
-        if not body or "" in body.rstrip("/").split("/"):
+        if not _folded(body) or "" in body.rstrip("/").split("/"):
             return f"invalid glob {pat!r}: an empty folder name"
     return None
 
@@ -1067,12 +1514,15 @@ def _segments_match(pats: list[str], parts: list[str]) -> bool:
 
 def _glob_ok(patterns: list[str] | None, rel: str) -> bool:
     """ripgrep's rule: a pattern with no `/` matches the file name anywhere; one with `/` the path from the top
-    (a leading `/` or `**/` included)."""
+    (a leading `/` or `**/` included). One with no wildcard is a part of the name (`_holds`)."""
     if not patterns:
         return True
     name = rel.rsplit("/", 1)[-1]
     for pat in patterns:
-        if "/" in pat:
+        if not _WILDCARD.search(pat):
+            if _holds(_folded(rel), _folded(pat.strip("/"))):
+                return True
+        elif "/" in pat:
             if _segments_match(pat.strip("/").split("/"), rel.split("/")):
                 return True
         elif fnmatch.fnmatchcase(name, pat):
@@ -1169,7 +1619,8 @@ def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, sk
             continue
         if rel.parts:
             cmd.append(f"--glob=!/{_glob_escape(rel.as_posix())}/")
-    cmd += [f"--glob={pat}" for pat in patterns or ()]
+    if all(map(_WILDCARD.search, patterns or ())):       # else `_rg_admitted` alone keeps the names that match
+        cmd += [f"--glob={pat}" for pat in patterns or ()]
     cmd += [f"--regexp={query}", "--", "."]
     seen: set[Path] = set()
     try:
@@ -1260,6 +1711,17 @@ def _not_searched(path: Path) -> str | None:
     return None
 
 
+def _found_by_name(path: Path, top: Path, creds) -> bool:
+    """Whether the search by name shows this file, which the walk for a text came by: that one looks into packages and
+    folders whose names aren't shown."""
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    return (all(_walked(part) for part in path.relative_to(top).parts[:-1]) and not stat.S_ISLNK(st.st_mode)
+            and workspace_paths.may_be_listed(path.name, st) and not creds.masked(path))
+
+
 def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> dict:
     """The search itself, off the event loop: each file under `top` once, until done, `MAX_MATCHES` matches, or the
     budget (`SEARCH_SECONDS`, `MAX_SEARCH_BYTES` of file bytes) is spent."""
@@ -1269,7 +1731,8 @@ def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> di
     rg = _rg_binary()
     creds = workspace_paths.CredentialList()        # #1113: read once for the whole search
     matches: list[dict] = []
-    files = read = 0
+    files = read = named = 0
+    words = _folded(query) if glob is None and rg is None else ""       # rule 7: names, only where the walk goes anyway
     stopped: str | None = None                   # why it stopped early: "matches" or "budget"
     if not top.is_dir():                         # `path` named one file (resolved: never a link)
         why = _not_searched(top)
@@ -1286,6 +1749,8 @@ def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> di
             if path is None or read >= MAX_SEARCH_BYTES or time.monotonic() > deadline:
                 stopped = "budget"
                 break
+            if words and _holds(_folded(path.name), words) and _found_by_name(path, top, creds):
+                named += 1
             found = _search_file(path, query, roots, app_data, creds)
             if found is None:
                 continue
@@ -1313,7 +1778,215 @@ def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> di
                        "not evidence of absence; pass a narrower path or a glob.")
     elif not matches:
         out["note"] = f"searched only {where}; pass path to search elsewhere."
+        if named:
+            out["note"] += (f" {named} file {'names there hold' if named > 1 else 'name there holds'} it: to see "
+                            f"{'them' if named > 1 else 'it'}, pass it as glob without query.")
+        elif rg and glob is None:                # its list leaves names out, so they weren't counted
+            out["note"] += " It looked at texts, not at names: to find a file by its name, pass it as glob without query."
     return out
+
+
+# ── search_files by name ─────────────────────────────────────────────────────
+
+MAX_NAMES = 100
+#: <sys/stat.h> SF_DATALESS: the file or folder is only in the cloud, and macOS fetches it when it is opened.
+_ONLY_IN_CLOUD = 0x40000000
+#: How long after `SEARCH_SECONDS` a search by name waits for a folder that doesn't answer.
+ANSWER_SECONDS = 2.0
+
+
+class _NameSearch:
+    """Files and folders under `tops` whose name matches `glob`, the newest first. It runs in a thread of its own; no file
+    is opened. What list_dir may show, and no more: each top goes through its gate (`resolve_for_read`), each name through
+    `_listed`, and a closed folder (Arslan's own data, another app's, a listed credential) is neither named nor looked
+    in, by its identity. A folder is opened with no link on the way and must be the one that was listed. The nearest
+    folders first, each once, until `SEARCH_SECONDS` are over or `stop` is set.
+
+    macOS can hold an open for as long as a disk doesn't answer, and no thread ends from outside. So the state is kept
+    here and `result` can be taken while `run` still waits: what was found, and the folder that didn't answer (`at`)."""
+
+    def __init__(self, glob: str, tops: list[Path], roots, app_data, own):
+        self.glob, self.tops, self.roots, self.app_data, self.own = glob, tops, roots, app_data, own
+        self.stop = threading.Event()
+        self.found: list[tuple[float, str, str, int | None]] = []      # last changed, path, kind, size
+        self.looked: list[str] = []
+        self.late: list[str] = []                                      # not reached in time
+        self.missed: list[str] = []
+        self.shut = self.cloud = 0
+        self.left = [_home_rel(top) for top in tops]                   # not begun
+        self.at = self.under = ""                                      # the folder it is in now, and its top
+
+    def run(self) -> None:
+        glob, roots, own, found, late, looked = self.glob, self.roots, self.own, self.found, self.late, self.looked
+        words = _folded(glob.strip("/"))
+        wild = [pat for pat in map(_folded, _glob_patterns(glob)) if _WILDCARD.search(pat)]
+        deadline = time.monotonic() + SEARCH_SECONDS
+        creds = workspace_paths.CredentialList()
+        apps = [folder for _, folder in self.app_data]
+        closed = workspace_paths.own_identities([*own, *apps]) | creds.ids | creds.identities
+        seen: set[tuple[int, int]] = set()
+
+        def over() -> bool:
+            return self.stop.is_set() or time.monotonic() > deadline
+
+        def look_in(fd: int, folder: Path, rel: str) -> list[tuple[Path, str, os.stat_result]] | None:
+            """The names in one open folder: what matches goes to `found`; the folders to look in next, None out of
+            time."""
+            inner = []
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    if over():
+                        return None
+                    name, path = rel + _folded(entry.name), folder / entry.name
+                    # `name` starts with the top folder's own; a pattern may leave that out
+                    wanted = _holds(name, words) or wild and (_glob_ok(wild, name.split("/", 1)[1])
+                                                              or _glob_ok(wild, name))
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                        if (wanted and not (is_dir and entry.name.startswith("."))
+                                and (shown := _listed(fd, entry.name, roots, own, closed, apps)) is not None):
+                            link = entry.is_symlink()              # named, never followed: no kind or size of its target
+                            found.append((entry.stat(follow_symlinks=False).st_mtime, str(path),
+                                          "link" if link else shown["type"], None if link else shown["size"]))
+                        if is_dir and _walked(entry.name):
+                            st = entry.stat(follow_symlinks=False)
+                            if (st.st_dev, st.st_ino) not in closed:
+                                inner.append((path, name + "/", st))
+                    except OSError:                                # gone since
+                        continue
+            return inner
+
+        for top in self.tops:
+            where = self.at = self.under = _home_rel(top)
+            self.left.pop(0)
+            try:
+                resolve_for_read(str(top), roots, app_data=self.app_data)
+                queue = deque([(top, _folded(top.name) + "/", os.stat(top, follow_symlinks=False))])
+            except (PathEscape, SecretFile):
+                continue                                           # a closed place: not even named
+            except OSError:
+                self.missed.append(f"{where} (couldn't be opened)")
+                continue
+            looked.append(where)
+            while queue:
+                folder, rel, listed = queue.popleft()
+                this = (listed.st_dev, listed.st_ino)
+                if this in seen:
+                    if folder is top:
+                        looked.pop()                               # inside a folder that was looked through
+                    continue
+                if over():
+                    late.append(where if folder is top else f"part of {where}")
+                    if folder is top:
+                        looked.pop()
+                    break
+                if getattr(listed, "st_flags", 0) & _ONLY_IN_CLOUD:
+                    self.cloud += 1
+                    continue
+                self.at = _home_rel(folder)
+                try:
+                    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | workspace_paths._NOFOLLOW_OPEN)
+                    try:
+                        opened = os.fstat(fd)
+                        if (opened.st_dev, opened.st_ino) != this:
+                            continue                               # not the folder that was listed
+                        seen.add(this)
+                        inner = look_in(fd, folder, rel)
+                    finally:
+                        os.close(fd)
+                except OSError as exc:
+                    if folder is top:
+                        looked.pop()
+                        self.missed.append(f"{where} (couldn't be opened)")
+                    elif exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):      # gone or replaced since
+                        self.shut += 1
+                    continue
+                if inner is None:
+                    late.append(f"part of {where}")
+                    break
+                queue.extend(inner)
+
+    def result(self, done: bool) -> dict:
+        """What was found and where it didn't look; not `done`: `run` is still in the folder `at`."""
+        looked, missed, late = [*self.looked], [*self.missed], [*self.late]
+        if not done:
+            if self.at == self.under and self.under in looked:
+                looked.remove(self.under)
+            elif self.at != self.under:
+                late.append(f"part of {self.under}")
+            late += self.left
+            missed.insert(0, f"{self.at or 'the folders'} (didn't answer)")
+        if late:
+            missed.insert(0, f"{', '.join(late)} (out of time: pass path to look there)")
+        if self.shut:
+            missed.append(f"{self.shut} folder{'s' if self.shut > 1 else ''} that couldn't be opened")
+        if self.cloud:
+            missed.append(f"{self.cloud} folder{'s' if self.cloud > 1 else ''} kept only in the cloud")
+        note = "; ".join([*missed, "hidden, build and dependency folders, Library, private data, inside apps. "
+                                   "Names that key files have (.key, .pem, id_rsa) may be left out."])
+        return _newest([*self.found], {"searched": looked, "complete": not missed, "note": f"Not looked in: {note}"})
+
+
+#: The searches by name whose thread hasn't ended; one whose call is over (`stop`) is held by a folder.
+_searching: list[_NameSearch] = []
+HELD_MOST = 3
+
+
+async def _find_names(search: _NameSearch) -> dict:
+    """`search`, until it is done or `ANSWER_SECONDS` after its time was up."""
+    held = [earlier for earlier in _searching if earlier.stop.is_set()]
+    if len(held) >= HELD_MOST:
+        where = ", ".join(dict.fromkeys(earlier.at or "a folder" for earlier in held))
+        return {"ok": False, "error": f"{len(held)} earlier searches still wait for {where}, which doesn't answer, so no "
+                                      "new search by name was begun. list_dir still shows a folder that answers."}
+    loop, done = asyncio.get_running_loop(), asyncio.Event()
+    failed: list[BaseException] = []
+
+    def work() -> None:
+        _searching.append(search)
+        try:
+            search.run()
+        except BaseException as exc:  # noqa: BLE001 - raised below, in the call
+            failed.append(exc)
+        finally:
+            _searching.remove(search)
+        with contextlib.suppress(RuntimeError):                    # the loop is gone
+            loop.call_soon_threadsafe(done.set)
+    # not the loop's own threads: one that a disk holds would be missing there for as long as it does
+    threading.Thread(target=contextvars.copy_context().run, args=(work,), name="search-names", daemon=True).start()
+    try:
+        await within(done.wait(), SEARCH_SECONDS + ANSWER_SECONDS)
+    except TimeoutError:
+        pass
+    finally:
+        search.stop.set()                                          # the call was stopped, or waits no longer
+    if failed:
+        raise failed[0]
+    return await asyncio.to_thread(search.result, done.is_set())
+
+
+def _newest(found: list[tuple[float, str, str, int | None]], about: dict) -> dict:
+    """The result of a search by name: `MAX_NAMES` at most, and as many as one result holds for this turn's model, so
+    it isn't cut again on its way there (`tool_loop`); the note says how many there are when some are left out."""
+    from server.orchestrator import context_window
+    found.sort(key=lambda one: (-one[0], one[1]))
+    room = context_window.current().result_chars - len(json.dumps(about, ensure_ascii=False)) - 400
+    entries: list[dict] = []
+    for changed, path, kind, size in found[:MAX_NAMES]:
+        try:
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(changed))
+        except (OverflowError, ValueError, OSError):               # a time no calendar holds
+            when = None
+        entry = {"path": _home_rel(Path(path)), "type": kind, "size": size, "modified": when}
+        room -= len(json.dumps(entry, ensure_ascii=False)) + 2
+        if room < 0:
+            break
+        entries.append(entry)
+    cut = len(entries) < len(found)
+    if cut:
+        about["note"] = (f"The {len(entries)} newest of {len(found)}: a longer part of the name, or path, narrows it. "
+                         + about["note"])
+    return {"entries": entries, **about, "truncated": cut}
 
 
 class WriteFileExecutor:
@@ -1332,19 +2005,26 @@ class WriteFileExecutor:
         root, walk, pin, path, err = await _pinned(args, for_write=True, make_parents=True, run_later_ok=approved,
                                                    app_data_ok=other_app)
         if err:
-            return err
+            return {**err, **await asyncio.to_thread(_never_kept, path, args.get("path"), root)}
         try:                                            # SBX-9: one pin from the resolution to the write
-            return await self._write(root, pin, path, content, approved, walk, other_app, asked=args.get("path"))
+            no_copy = await asyncio.to_thread(_never_kept, path, args.get("path"), root)
+            return {**await self._write(root, pin, path, content, approved, walk, other_app, asked=args.get("path"),
+                                        keep=not no_copy), **no_copy}
         finally:
             root_pin.release([pin])
 
     async def _write(self, root: Path, pin: root_pin.Pin, path: Path, content: str,
                      approved: Path | None, walk: Path | None = None, other_app: Path | None = None,
-                     asked=None) -> dict:
+                     asked=None, keep: bool = True) -> dict:
         hide = _hidden(path, asked, root)
         # cloud audit of #1322: the masking pass runs off the event loop, as an ordinary read does
         if hide and (refused := await asyncio.to_thread(_overwrites_hidden, pin, path, root, asked)) is not None:
             return refused
+        seen = last_read.last(path)
+        try:
+            await asyncio.to_thread(_check_now, pin, path, seen)
+        except NotAsRead as exc:
+            return _refused_unread(exc)
         # 0.1.63 S3: the run's first change saves the folder first, before any folder is made.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
         _touch_rules(path)
@@ -1370,9 +2050,11 @@ class WriteFileExecutor:
             data = _as_written(content, found, _rel(path, root))
         except NotWritable as exc:
             return {"ok": False, "error": str(exc)}
-        artifact = None if hide else _snapshot_write(root, path, data)    # #1113: never a credential file's copy
+        artifact = _snapshot_write(root, path, data) if keep else None    # #1113: never a credential file's copy
         try:
-            _write_inside(pin, path, data, approved, walk, other_app)
+            last_read.note(path, _write_inside(pin, path, data, approved, walk, other_app, seen=seen))
+        except NotAsRead as exc:
+            return _refused_unread(exc)
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
         except OSError as exc:
@@ -1412,6 +2094,26 @@ def _overwrites_hidden(pin: root_pin.Pin, path: Path, root: Path, asked=None) ->
     return None
 
 
+class MoveToTrashExecutor:
+    """The delete tool (`services/move_to_trash.py`). It works in the folder this run's `rm` would: a schedule's own
+    fire in Arslan's own folder, any other run in its work folder."""
+    key = "move_to_trash"
+    timeout_s = move_to_trash.TIMEOUT_S
+
+    async def execute(self, args: dict) -> dict:
+        from server.orchestrator import command_gate
+        paths = args.get("paths")
+        if not isinstance(paths, list) or not paths:
+            return {"ok": False, "error": "'paths' must be a list of paths"}
+        if len(paths) > move_to_trash.MAX_ITEMS:
+            return {"ok": False, "error": f"{len(paths)} items: at most {move_to_trash.MAX_ITEMS} in one call, so nothing "
+                                          "was moved. Name the folder they are in instead, or split the list."}
+        work = await command_gate.run_folder()
+        if work is None:
+            return {"ok": False, "error": "there is no working folder, so nothing was moved"}
+        return await move_to_trash.run(paths, Path(os.path.realpath(work)))
+
+
 class EditFileExecutor:
     """Replace a UNIQUE occurrence of `old_string` with `new_string` (0.1.63 K5).
 
@@ -1435,28 +2137,40 @@ class EditFileExecutor:
         await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
         root, walk, pin, path, err = await _pinned(args, for_write=True, run_later_ok=approved, app_data_ok=other_app)
         if err:
-            return err
+            return {**err, **await asyncio.to_thread(_never_kept, path, args.get("path"), root)}
         try:                                            # SBX-9: one pin from the resolution to the write
-            return await self._edit(root, pin, path, old, new, approved, walk, other_app, asked=args.get("path"))
+            no_copy = await asyncio.to_thread(_never_kept, path, args.get("path"), root)
+            return {**await self._edit(root, pin, path, old, new, approved, walk, other_app, asked=args.get("path"),
+                                       keep=not no_copy), **no_copy}
         finally:
             root_pin.release([pin])
 
     async def _edit(self, root: Path, pin: root_pin.Pin, path: Path, old: str, new: str,
                     approved: Path | None, walk: Path | None = None, other_app: Path | None = None,
-                    asked=None) -> dict:
+                    asked=None, keep: bool = True) -> dict:
         if not path.is_file():
             return {"ok": False, "error": f"file not found: {_rel(path, root)}"}
+        seen, now = last_read.last(path), []
         try:
-            raw = _read_inside(pin, path)
+            raw = _read_inside(pin, path, version=now)
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {_rel(path, root)}: {exc}"}
+        # An `old_string` that appears exactly once is text this conversation was shown (by read_file, a command, a search,
+        # an attachment), and every other byte stays: so an edit is made in a file that changed since, or was never read.
+        # Neither then counts as read (below): write_file would replace what the model hasn't seen.
+        if not (hide := _hidden(path, asked, root)) and (what := _what_it_is(raw[:_SNIFF_BYTES], path.name)) is not None:
+            return {"ok": False, "executed": False, "code": "not_text",
+                    "error": f"{_rel(path, root)} is {what}, not text, so edit_file can't change it. Use a command that "
+                             "writes that format, or write a new file."}
+        known = seen is not None and now[0] == seen.version
+        changed = {"note": "The file had changed since this conversation last read it. Read it again before you rely on "
+                           "the rest of it."} if seen and seen.version and not known else {}
         # #1317 review: read as read_file shows it (the file's own encoding; a byte no codec reads as its marker) and
         # written back the same way, so every byte outside the edit stays as it was.
         text, about, found = _decoded(raw, raw[:_SNIFF_BYTES])
         about = {k: v for k, v in about.items() if k == "encoding"}
-        hide = _hidden(path, asked, root)
         if hide:
             # #1113: matched on the masked view only; touching a hidden line is refused, never merged back. The view is
             # of this same text, so every hidden byte (a legacy codec's, one no codec reads) is written back as it was
@@ -1480,10 +2194,11 @@ class EditFileExecutor:
                 old, new = _unshown(old), _unshown(new)
             hits = text.count(old)
             if hits == 0:
-                return {"ok": False, "error": f"'old_string' does not appear in {_rel(path, root)}"}
+                return {**await asyncio.to_thread(_there_now, text, old, _rel(path, root)), **changed}
             if hits > 1:
-                return {"ok": False,
-                        "error": f"'old_string' appears {hits} times in {_rel(path, root)}; "
+                where = await asyncio.to_thread(_which_lines, text, old, hits)
+                return {"ok": False, **changed,
+                        "error": f"'old_string' appears {hits} times in {_rel(path, root)}, {where}; "
                                  "give a longer, unique snippet so the right one is edited"}
             at = text.index(old)
             updated = text[:at] + new + text[at + len(old):]
@@ -1508,14 +2223,20 @@ class EditFileExecutor:
             return {"ok": False, "error": f"cannot check {_rel(path, root)}: {exc}"}
         # 0.1.63 S3: saved once the edit is accepted; a refused one changed nothing.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
-        artifact = None if hide else _snapshot_write(root, path, data)    # #1113: never a credential file's copy
+        artifact = _snapshot_write(root, path, data) if keep else None    # #1113: never a credential file's copy
         try:
-            _write_inside(pin, path, data, approved, walk, other_app)
+            left = _write_inside(pin, path, data, approved, walk, other_app, seen=last_read.Seen(now[0]),
+                                 edit=True)
+            if known:
+                last_read.note(path, left, *(() if seen.whole else await asyncio.to_thread(
+                    _shown_after, seen, text, updated)))
+        except NotAsRead as exc:
+            return _refused_unread(exc)
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot write {_rel(path, root)}: {exc}"}
-        return {"ok": True, "path": _rel(path, root), "line": line, **about,
+        return {"ok": True, "path": _rel(path, root), "line": line, **about, **changed,
                 **({"artifact": artifact} if artifact else {})}
 
 
@@ -1561,8 +2282,9 @@ class AttachFileExecutor:
                 return refused("a relative path needs a workspace; give an absolute or ~/ path")
             path = ws / path
         roots = await file_reader.roots()
+        closed = file_reader._closed_ids()
         try:
-            path, _ = file_reader.resolve(str(path), roots)
+            path, _ = file_reader.resolve(str(path), roots, closed)
         except file_reader.NotReadable as exc:
             if exc.closed is not None:      # #1193: a closed place below the root: say whose it is
                 try:
@@ -1598,7 +2320,7 @@ class AttachFileExecutor:
             real = workspace_paths.judge_fd(fd, raw.strip(), roots)
             # the same refusals as for the name, judged on what was opened (#1202 review: on Linux a swap could land
             # the open on ~/.ssh/config, which the name's checks had never seen)
-            if file_reader._hidden_where(real, roots):
+            if file_reader._hidden_where(real, roots, file_reader._closed_ids()):      # there now: read again
                 raise PathEscape("hidden")
             if any(real == folder or folder in real.parents for folder in command_sandbox.default_protected()):
                 raise PathEscape("protected")
@@ -1637,6 +2359,35 @@ class AttachFileExecutor:
         artifact = artifact_store.store_bytes(run_id, title, data, logical_key=_file_key(path))
         return {"ok": True, "path": _home_rel(path), "attached": artifact["title"], "bytes": len(data),
                 "media_type": artifact["media_type"], "artifact": artifact}
+
+
+def _never_kept(path: Path | None, asked, root: Path | None) -> dict:
+    """#1113: {"no_copy": True} when the text of a write or an edit is kept nowhere but in the file and the call, else
+    {}: not as the run's file, which has no end date, nor in the record of the run's changes (`tool_review.capture`,
+    which goes by this). So for a file the tools show masked (`_hidden`: `.env`, and the user's credential files by
+    their place) and for a name undo's store doesn't copy either: as asked for, as any link on the way, as resolved
+    (`path`; None when it was refused) or as the disk has it. One that can't be told counts too."""
+    on_list, at = workspace_paths.is_never_copied_name, workspace_paths.as_asked(asked, root)
+    if at is None:
+        return {"no_copy": True}
+    try:
+        path = path or Path(os.path.realpath(at))
+        # The file's name at each link on the way, the one asked for first when that is a link; never a folder's.
+        names = [read.name for _, read in workspace_paths._link_hops(at, Path(at.anchor))]
+        kept = not (_hidden(path, asked, root) or workspace_paths.goes_by(path, on_list) or any(map(on_list, names)))
+    except (PathEscape, OSError, ValueError):
+        kept = False
+    return {} if kept else {"no_copy": True}
+
+
+async def never_kept(tool: str, args) -> bool:
+    """`_never_kept` before the call, for the lines that show and store its arguments (`tool_review.shown_args`)."""
+    from server.services import tool_review
+    name, call = tool_review.write_call(tool, args)
+    if call is None:
+        return bool(name)
+    await asyncio.to_thread(workspace_paths.warm_secret_identities)
+    return bool(await asyncio.to_thread(_never_kept, None, call["path"], await _workspace_root()))
 
 
 def _snapshot_write(root: Path, path: Path, content: str | bytes):

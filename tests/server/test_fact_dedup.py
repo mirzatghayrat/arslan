@@ -1,7 +1,5 @@
-"""Exact-normalized fact dedup: the backfill keeps the earliest of each group.
-
-The write-time tests (memory.py's v1 dedup and its fail-open) went with that path in C2a: memory v2
-skips near-duplicates in turn_facts.save_facts. The backfill is v1 code that C2a-2 deletes."""
+"""The normal form in which a noticed fact counts as one Arslan has (fact_dedup.norm). Its looser neighbour `similar` is in
+test_dedup_tightened.py; how both are used is in test_turn_facts_save.py."""
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -23,6 +21,8 @@ def test_norm_collapses_whitespace_and_ascii_case():
     from server.services.fact_dedup import norm
     assert norm("  Hello   World ") == norm("hello world")
     assert norm("用户 想建 分身") == "用户 想建 分身"
+    assert norm("喜欢用深色主题。") == norm("喜欢用深色主题！") == "喜欢用深色主题"
+    assert norm("Uses C++ 3.1") == "uses c++ 3.1"
 
 
 

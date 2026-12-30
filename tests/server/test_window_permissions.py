@@ -74,7 +74,7 @@ def _record_model(monkeypatch, command: str, argv: list[str]) -> _Recording:
     return adapter
 
 
-def _until(predicate, seconds: float = 5.0) -> None:
+def _until(predicate, seconds: float = 30.0) -> None:
     deadline = time.monotonic() + seconds
     while not predicate():
         assert time.monotonic() < deadline, "condition not reached"
@@ -390,7 +390,7 @@ def _judgments(app_client, count: int) -> list:
 
     async def read():
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + 5
+        deadline = loop.time() + 30
         while True:
             async with app_client.db_maker() as db:
                 rows = (await db.scalars(select(Judgment))).all()

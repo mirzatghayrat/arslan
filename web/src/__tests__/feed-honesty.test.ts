@@ -60,6 +60,14 @@ describe("feed entry point discloses where images go", () => {
     expect(en.feed.image_goes_to_model.toLowerCase()).toContain("configured");
   });
 
+  it("says in every language that this Mac reads a scan, and which of its pages it doesn't", async () => {
+    for (const [language, scan] of [["en", "scan"], ["zh", "扫描"], ["ja", "スキャン"], ["de", "Scan"], ["fr", "scan"], ["es", "escaneo"]]) {
+      const words = ((await import(`../locales/${language}.json`)).default as unknown) as Record<string, Record<string, string>>;
+      expect(words.feed.image_goes_to_model, language).toContain(scan);
+      expect(words.feed.image_goes_to_model, language).toContain("Mac");
+    }
+  });
+
   it("no longer claims this build cannot read images", async () => {
     // The hotfix copy was true then and false now — vision reads them.
     const en = ((await import("../locales/en.json")).default as unknown) as Record<string, Record<string, string>>;

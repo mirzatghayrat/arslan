@@ -13,7 +13,8 @@ const LANGS = ["en", "zh", "ja", "es", "de", "fr"] as const;
 beforeEach(() => { useArslanStore.setState(initialArslanState(), true); });
 afterEach(() => { cleanup(); });
 const frame = (f: Record<string, unknown>) => act(() => { useArslanStore.getState().handleFrame(f as never); });
-const choice = (testId: string) => screen.getByTestId(`${testId}-conversation`).closest("label")!;
+/** A choice as it is read out: its short name and all it covers. */
+const choice = (testId: string) => screen.getByTestId(`${testId}-conversation`).getAttribute("aria-label");
 
 // [the card, its frame, its scope picker's test id, what its "In this conversation" covers (a key), its Allow]
 const CARDS: [string, Record<string, unknown>, string, string | null, string][] = [
@@ -33,15 +34,15 @@ describe("a sub-session's card says whose grant it is", () => {
     frame({ ...card, options: ["once", "conversation"], background: true, sub_session: true });
     // 0.1.66-final: the window's card says its rows as the board does (kit.step.scope.*).
     const words = covers ? i18n.t("kit.step.scope.subSessionFor", { label: i18n.t(covers) }) : i18n.t("kit.step.scope.subSession");
-    expect(choice(testId)).toHaveTextContent(String(words));
-    expect(choice(testId)).not.toHaveTextContent(/conversation/i);
+    expect(choice(testId)).toContain(String(words));
+    expect(choice(testId)).not.toMatch(/conversation|this chat/i);
   });
 
   it.each(CARDS)("%s of the conversation's own keeps In this conversation", async (_name, card, testId) => {
     await i18n.changeLanguage("en");
     render(<AskSlot send={vi.fn()} />);
     frame({ ...card, options: ["once", "conversation"], background: true });
-    expect(choice(testId)).toHaveTextContent(/in this conversation/);
+    expect(choice(testId)).toMatch(/in this conversation/);
   });
 
   it.each(LANGS)("%s: the words exist and differ from the conversation's", async (lang) => {

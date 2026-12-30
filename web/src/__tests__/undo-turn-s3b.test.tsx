@@ -60,6 +60,26 @@ describe("undo this turn", () => {
     expect(screen.queryByTestId("undo-conversation")).toBeNull();     // afterwards the menu, and its files, are gone
   });
 
+  it("v0.1.69: names a command that still runs and sends it to be stopped first, also with no file changed yet", async () => {
+    undoTurn.mockResolvedValue({ files: { later: [], runs: [] } });
+    const none = { certain: [], changed: [], new: [] };
+    await openSheet({ ...BOTH, saved: true, changed: 0, created: 0, listed: none, counts: { certain: 0, changed: 0, new: 0 },
+      commands: [{ id: "b3", command: "npm run dev" }] });
+    expect(screen.getByTestId("undo-commands").textContent).toContain("npm run dev");
+    fireEvent.click(screen.getByTestId("undo-both"));
+    await waitFor(() => expect(undoTurn).toHaveBeenCalledWith(7, "both", 42, [], [], ["b3"]));
+    cleanup();
+    await openSheet(BOTH);
+    expect(screen.queryByTestId("undo-commands")).toBeNull();
+  });
+
+  it("v0.1.69: says why when another command started meanwhile", async () => {
+    undoTurn.mockRejectedValue(new ApiError("x", 409, { code: "commands" }));
+    await openSheet(BOTH);
+    fireEvent.click(screen.getByTestId("undo-files"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("process.undoWhy_commands"));
+  });
+
   it("#1258: says which later runs ran in another conversation, and that undo covers only the work folder", async () => {
     await openSheet({ ...BOTH, later: [9, 8], later_elsewhere: 1 });
     expect(screen.getByText('process.undoLaterRuns:{"count":2}')).toBeTruthy();
@@ -104,11 +124,11 @@ describe("undo this turn", () => {
     await waitFor(() => expect(screen.queryByTestId("undo-turn")).toBeNull());
   });
 
-  it("a refusal says why and keeps the sheet", async () => {
-    undoTurn.mockRejectedValue(new ApiError("refused", 409, { code: "finishing" }));
+  it.each(["finishing", "moved"])("a refusal says why and keeps the sheet: %s", async (code) => {
+    undoTurn.mockRejectedValue(new ApiError("refused", 409, { code }));
     await openSheet(BOTH);
     fireEvent.click(screen.getByTestId("undo-both"));
-    await waitFor(() => expect(toast).toHaveBeenCalledWith("process.undoWhy_finishing"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(`process.undoWhy_${code}`));
     expect(undoTurn).toHaveBeenCalledWith(7, "both", 42, [], []);
     expect(screen.getByTestId("undo-turn")).toBeTruthy();
   });
@@ -145,7 +165,7 @@ describe("undo this turn", () => {
 describe("settings", () => {
   type Props = React.ComponentProps<typeof AdvancedSection>;
   const props = (over: Partial<Props> = {}): Props => ({
-    telemetry: false, onTelemetryChange: vi.fn(), orchestratorShellEnabled: false, onOrchestratorShellChange: vi.fn(),
+    orchestratorShellEnabled: false, onOrchestratorShellChange: vi.fn(),
     defaultPermissionMode: "ask", onDefaultPermissionModeChange: vi.fn(), workspaceDir: "/Volumes/x", onWorkspaceDirChange: vi.fn(),
     lanDiscoveryEnabled: false, onLanDiscoveryChange: vi.fn(), sshEnabled: false, onSshChange: vi.fn(),
     defaultReadEnabled: true, onDefaultReadChange: vi.fn(), voiceInputLocale: "", onVoiceInputLocaleChange: vi.fn(),

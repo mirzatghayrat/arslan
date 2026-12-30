@@ -7,8 +7,9 @@ authenticated loopback endpoint (`GET /api/v1/desktop/status`).
 
 In-process state only: counts of work in flight and of confirmation cards that
 are waiting, plus a short ring of notification events. Nothing here is
-persisted; after a restart the only thing to notify about is a job the restart
-cut short (`background_jobs.report_interrupted`). Events carry IDs
+persisted but that a notification was raised, by its id (`app_events`); after a
+restart the only thing to notify about is a job the restart cut short
+(`background_jobs.report_interrupted`). Events carry IDs
 and an outcome, never message text, file content or source quotes — a
 notification can be read on a locked screen.
 """
@@ -26,6 +27,8 @@ from pathlib import PurePosixPath
 from typing import Callable, Iterator
 from urllib.parse import urlsplit
 
+from server.services import app_events
+
 # lesson_learned (0.1.52 S5): quiet — the island counts it ("+1 practice"); no notification.
 KINDS = frozenset({"turn_finished", "approval_needed", "scheduled_finished", "scheduled_paused",
                    "lesson_learned"})
@@ -33,12 +36,17 @@ OUTCOMES = frozenset({"ok", "error", "needs_review", "cancelled"})
 # Why a scheduled_paused happened, when it is not the failures in a row: a code, never text (SUB5a: the task's
 # conversation was deleted; the Mac words it as the Scheduled page does and opens the task there).
 REASONS = frozenset({"conversation_deleted"})
+#: The events the shell makes a notification of, as its own list has them (`notification`, desktop/src-tauri/src/resident.rs;
+#: a test keeps the two in step): these, and every approval_needed and scheduled_paused.
+NOTIFIED = frozenset({("turn_finished", "ok"), ("turn_finished", "error"), ("turn_finished", "needs_review"),
+                      ("scheduled_finished", "ok"), ("scheduled_finished", "error")})
 MAX_EVENTS = 100
 
 logger = logging.getLogger(__name__)
 _lock = threading.Lock()
 _events: deque[dict] = deque(maxlen=MAX_EVENTS)
-_event_ids = itertools.count(1)
+# From the time, so an id is never given twice: a notification clicked after a restart is still the one that was raised.
+_event_ids = itertools.count(int(time.time() * 1000))
 _tokens = itertools.count(1)
 _working: dict[int, str | None] = {}
 _awaiting: dict[int, str | None] = {}
@@ -81,19 +89,23 @@ def _plain(text: str) -> str:
 def _clip(text, limit: int) -> str | None:
     if not isinstance(text, str):
         return None
-    one_line = " ".join(_plain(text).split())
+    one_line = " ".join(_plain(text).split()).encode("utf-8", "replace").decode()     # no half of a character pair
     return (one_line[: limit - 1] + "…" if len(one_line) > limit else one_line) or None
 
 
 def push(kind: str, *, conversation_id: str | None = None, outcome: str | None = None,
          task_id: int | None = None, title: str | None = None, summary: str | None = None,
-         work: str | None = None, reason: str | None = None, glance: int | None = None) -> dict:
+         work: str | None = None, reason: str | None = None, glance: int | None = None,
+         due: str | None = None, late: bool = False) -> dict:
     """`title`/`summary`/`work` reach the island feed only, never the status
     endpoint. `work` says which kind of run finished (KINDS_OF_WORK) where the
     event kind alone cannot: a chat turn and a background job both end in
     turn_finished, and the island treats them differently. `reason` (REASONS) is
     in the event only when given, and so is `glance` (INB9-a: how many 👀 a job's
-    acceptance sheet left for the user, a count only)."""
+    acceptance sheet left for the user, a count only). `due` and `late`: a
+    one-time task's own due run, its time on this Mac's clock ("15:30", or
+    "2026-12-31 15:30" on another day) and whether it ran late; the shell words
+    its notification with them."""
     if kind not in KINDS:
         raise ValueError(f"unknown desktop event kind: {kind}")
     if outcome is not None and outcome not in OUTCOMES:
@@ -109,6 +121,8 @@ def push(kind: str, *, conversation_id: str | None = None, outcome: str | None =
             event["reason"] = reason
         if glance:
             event["glance"] = int(glance)
+        if due:
+            event |= {"due": due, "late": late}
         _events.append(event)
         if title or summary or work:
             _details[event["id"]] = {"title": _clip(title, TITLE_CHARS), "summary": _clip(summary, SUMMARY_CHARS),
@@ -116,7 +130,42 @@ def push(kind: str, *, conversation_id: str | None = None, outcome: str | None =
         oldest = _events[0]["id"]
         for stale in [i for i in _details if i < oldest]:
             del _details[stale]
-        return event
+    if kind in ("approval_needed", "scheduled_paused") or (kind, outcome) in NOTIFIED:
+        app_events.note("note_raised", word=kind, ref=str(event["id"]), conversation_id=conversation_id)
+    return event
+
+
+_early: list[tuple[str, dict]] = []
+_polled = False
+
+
+def push_from_the_start(kind: str, **more) -> None:
+    """`push` for what a start finds. The shell takes everything it reads in its first poll for history (`fresh_events`,
+    resident.rs), so until that poll was answered it waits here."""
+    with _lock:
+        if not _polled:
+            _early.append((kind, more))
+            return
+    push(kind, **more)
+
+
+def polled() -> None:
+    """The shell's poll was read."""
+    global _polled
+    with _lock:
+        _polled, early = True, [*_early]
+        _early.clear()
+    for kind, more in early:
+        push(kind, **more)
+
+
+def forget_jobs(conversation_id: str | None) -> None:
+    """A run here was erased: its jobs' titles, which can be a tool's text, and the notes that name them leave the island's list."""
+    with _lock:
+        for event in _events:
+            told = _details.get(event["id"])
+            if told and told["work"] == "job" and event["conversation_id"] == conversation_id:
+                told["title"] = told["summary"] = None
 
 
 @contextmanager
@@ -174,10 +223,16 @@ def step_target(tool: str, args: dict) -> str | None:
     if not isinstance(args, dict):
         return None
     if tool in ("web_extract", "browser_open"):
-        host = urlsplit(str(args.get("url") or "")).hostname or ""
+        try:
+            host = urlsplit(str(args.get("url") or "")).hostname or ""
+        except ValueError:                  # not an address: the tool says so, and this line never quotes it
+            return None
         return host[4:] if host.startswith("www.") else (host or None)
     if tool in ("read_file", "write_file", "edit_file", "list_dir"):
-        return PurePosixPath(str(args.get("path") or "")).name or None
+        path = args.get("path")
+        return PurePosixPath(path).name or None if isinstance(path, str) else None
+    if tool == "move_to_trash" and isinstance(args.get("paths"), list):
+        return _clip(" · ".join(PurePosixPath(str(path)).name for path in args["paths"]), TARGET_CHARS) or None
     if tool == "web_search":
         return _clip(args.get("query") or args.get("q"), TARGET_CHARS)
     if tool == "run_command":
@@ -250,11 +305,16 @@ def awaiting_approval(conversation_id: str | None) -> Iterator[None]:
         token = next(_tokens)
         _awaiting[token] = conversation_id
     push("approval_needed", conversation_id=conversation_id)
+    from server.services import voice
     try:
+        voice.card_waits(conversation_id)
         yield
     finally:
         with _lock:
             _awaiting.pop(token, None)
+            waits = conversation_id in _awaiting.values()
+        if not waits:
+            voice.card_waits(conversation_id, False)
 
 
 def snapshot(after: int = 0) -> dict:

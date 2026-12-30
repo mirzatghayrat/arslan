@@ -22,6 +22,7 @@ is asked, stored or recorded.
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 import json
@@ -32,10 +33,11 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 
 from server.db import session as db_session
-from server.db.models import PermissionRule
-from server.services import approvals, permission_store
+from server.db.models import ApprovalEvent, PermissionRule
+from server.services import app_events, approvals, net_policy, permission_store, run_redact
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +54,8 @@ KINDS = frozenset({"command", "folder", "outside", "send", "destructive", "syste
                    "workspace_write", "network", "git_config",
                    "run_later",    # HR-2a: a file tool's write into a file that runs later (once only)
                    "git_refused",   # HR-2b: git add/commit after git's refusal left the tree half updated
-                   "app_data"})     # SBX-5b: another app's listed private data, one read or command (once only)
+                   "app_data",      # SBX-5b: another app's listed private data, one read or command (once only)
+                   "trash"})        # spec 8.9: the delete tool's list, for one call (once only)
 #: What an answer may store (`remember_as`, `grant_as`) is one of `KINDS` or one of these: kinds
 #: of a stored rule or grant that are never a request's own. None today. (§A5 also names the rule
 #: kinds `command_prefix` and `mcp_server`: the PR that first stores one adds it here.)
@@ -71,7 +74,7 @@ _STORED_ONLY: frozenset[str] = frozenset()
 _ONCE_ONLY = frozenset({"money", "app_risky", "capability", "other_agent", "system", "opaque",
                         "remote", "takeover",
                         "run_later", "git_refused", "app_data",
-                        "outside"})
+                        "outside", "trash"})
 #: Kinds whose first choice is "for this task": work in an app, or on a site, is many steps — and
 #: the island and the phone answer only the first choice (§A4).
 _TASK_FIRST = frozenset({"app", "shortcut", "site"})
@@ -109,7 +112,8 @@ _ALWAYS_ASKS: frozenset[str] = frozenset()
 # card, as before S4a. One click must not run the same remote command for two jobs.
 _NEVER_JOINED = frozenset({"outside", "remote",
                            "run_later",    # HR-2a: one click is one write (the card shows that write's content)
-                           "app_data"})    # SBX-5b: one click is one call or one command
+                           "app_data",     # SBX-5b: one click is one call or one command
+                           "trash"})       # one yes is one call's list
 # HR-1b: kinds a card offers for this conversation only (and no). The island never answers it (not one of its kinds).
 _CONVERSATION_ONLY = frozenset({"git_config"})
 # The scope sets name kinds of KINDS only: a kind mistyped there would protect nothing.
@@ -126,7 +130,7 @@ _LIVE_GRANT_TARGETS = {
     "command": lambda t: t == "unsandboxed:*" or t.startswith("text:"),   # approvals._command_request; `rules:…` is once only since S2a-2
     # NET-a's card, one site (`network:<host>`, net_policy.request); every `network:*` card is once only since v0.1.67
     "network": lambda t: t.startswith("network:") and t not in ("network:", "network:*"),
-    "git_config": lambda t: t == "*",                                      # command_gate._git_config_request (HR-1b)
+    "git_config": bool,                                    # "*" is git's, else a program's name (`git_config_lift.program`)
     "schedule": lambda t: t == "*",
     "workspace_write": bool,                                               # the working folder's path (or "*")
     "mcp_tool": lambda t: t.startswith("mcp_"),                            # discovery.mcp_tool_key
@@ -161,6 +165,9 @@ _TARGET_MAX = 20_000
 #: card would have offered "Always" (§A4). The Inbox's "Always allow" stores exactly this set,
 #: never a kind or target a client names (`always_from`), and lists it first (`always`).
 ALWAYS_KEY = "always"
+#: v0.1.69: reserved too. Whether this card came only because the turn or its conversation had read outside content
+#: (`Request.mark_only`): true, false, or no key where it isn't known or no card came. For counting; nothing decides by it.
+MARK_KEY = "mark_only"
 
 _EXPIRED = ("Nobody answered the card for {title} in {minutes} minutes. This is NOT a refusal. Don't "
             "retry it in this turn. Finish what you can and tell the user what is waiting.")
@@ -189,6 +196,10 @@ class Request:
     #: D3: the target a conversation's yes is stored and looked up under, when wider than `target` (which the ledger and
     #: the card keep): an MCP server's for one of its destructive tools (`discovery.mcp_server_key`). "" → `target`.
     grant_target: str = ""
+    #: v0.1.69: (kind, target) of each other question this card puts to the user too, a site's on a push's card: his yes in
+    #: the Mac window stores it for the conversation, whatever its own scope; a mode, which shows no card, stores nothing.
+    #: Such a card is never joined by another ask.
+    also_grants: tuple[tuple[str, str], ...] = ()
     #: 0.1.62 F4a: this card answers for this one time only, whatever its kind: only "once" is
     #: offered, and no stored rule or grant answers it (S1, S2a and S5 use this name).
     once_only: bool = False
@@ -214,6 +225,13 @@ class Request:
     #: TITLE1: how the texts the model reads name this step, when not as the card does. An MCP card shows
     #: the server's label as installed; the model reads it as a label (`label_of`). "" → `title`.
     model_title: str = ""
+    #: What the ledger keeps in place of `detail` when no card was shown (nobody to ask, or the person is away): for a
+    #: write to a credential file, its path and size, since nobody needs the text then. "" → `detail`.
+    unseen_detail: str = ""
+    #: v0.1.69: whether what opens this card, judged again without the turn's and the conversation's mark of having read
+    #: outside content, would not have opened it. Said by the code that judged; None: it didn't say. A record
+    #: (`MARK_KEY`): neither the card nor its answer depends on it.
+    mark_only: bool | None = None
 
     @property
     def title_for_model(self) -> str:
@@ -228,6 +246,7 @@ class Context:
     task_id: str | None = None  # the turn or job "for this task" covers; filled when empty
     surface: str = "chat"
     user_request: str = ""      # the user's latest words (trusted), for the reviewer (PR 7)
+    unmarked: bool = False      # neither the turn nor its conversation had read outside content; filled (`_filled`)
 
 
 @dataclass(frozen=True)
@@ -354,12 +373,13 @@ async def decide_many(reqs: list[Request], ctx: Context, *, title: str, why: str
         combined = Request(
             kind=shown[0].kind, target="\x1e".join(r.target for r in shown), title=title, model_title=model_title,
             why=why if frame is not None else "",
-            detail=detail, frame=frame,
+            detail=detail, frame=frame, unseen_detail="\n".join(r.unseen_detail or r.detail or r.target for r in shown),
             always_label=(", ".join(r.always_label for r in shown)
                           if all(r.always_label for r in shown) else ""),
             conversation_ok=all(r.conversation_ok for r in shown),
             conversation_only=all(r.conversation_only for r in shown),
             extra={"items": [r.extra for r in shown]},
+            mark_only=False if any(r.mark_only is False for r in shown) else all(r.mark_only for r in shown) or None,
             # The card says every label; each rule keeps its own.
             remember_as=tuple((r.kind, r.target, r.always_label) for r in shown),
             grant_as=tuple((r.kind, r.target) for r in shown))
@@ -417,6 +437,7 @@ async def note_standing(req: Request, ctx: Context, found: Standing) -> None:
 #: Who may have decided a standing yes that `record_standing` writes, and the scope it records:
 #: an "Always" rule, or the mode (§A8's `decided_by`), which stores nothing and has no scope.
 _STANDING_BY = {"rule": "always", "mode": None}
+_WITHOUT_A_CARD = (*_STANDING_BY, "grant")
 
 
 async def record_standing(req: Request, ctx: Context, *, by: str = "rule") -> None:
@@ -430,7 +451,20 @@ async def record_standing(req: Request, ctx: Context, *, by: str = "rule") -> No
     await _record(req, _filled(ctx), await _mode(ctx), Decision(True, by, _STANDING_BY[by]))
 
 
-async def record_card_outcome(req: Request, ctx: Context, *, approved: bool, expired: bool = False) -> None:
+async def ask_card(ask: Asker, card: dict, req: Request, ctx: Context) -> dict:
+    """A card that does not ask through `decide` (to install a capability, to import memories, to save a skill), with
+    its ledger row (`record_card_outcome`), there from the card's opening. Returns the card's whole answer."""
+    _check(req)
+    with _card_row(req, _filled(ctx)) as row:
+        approvals.LAST_OUTCOME.set(None)          # S7 review F2: only this card's own outcome may read as expired
+        answer = await ask(card)
+        await record_card_outcome(req, ctx, approved=bool(answer.get("approved")),
+                                  expired=approvals.LAST_OUTCOME.get() == "expired", row=row)
+    return answer
+
+
+async def record_card_outcome(req: Request, ctx: Context, *, approved: bool, expired: bool = False,
+                              row: "_CardRow | None" = None) -> None:
     """S7: the ledger row of a card that does not ask through `decide` — the install-a-capability card,
     which carries back the key the user typed and the folders they picked (0.1.57 §3.1), what `decide`
     does not pass on. Decided by the user (allow, this time; or deny) or expired (nobody answered, never
@@ -440,7 +474,7 @@ async def record_card_outcome(req: Request, ctx: Context, *, approved: bool, exp
     _check(req)
     decision = (Decision(True, "user", "once") if approved
                 else Decision(False, "expired") if expired else Decision(False, "user"))
-    await _record(req, _filled(ctx), await _mode(ctx), decision)
+    await _record(req, _filled(ctx), await _mode(ctx), decision, row=row)
 
 
 async def forget_task(task_id: str | None) -> int:
@@ -493,7 +527,7 @@ def _check(req: Request) -> None:
     yes."""
     if req.kind not in KINDS:
         raise ValueError(f"unknown permission kind: {req.kind!r}")
-    for entry in (*req.remember_as, *req.grant_as):
+    for entry in (*req.remember_as, *req.grant_as, *req.also_grants):
         kind = entry[0] if entry else None
         if kind not in KINDS and kind not in _STORED_ONLY:
             raise ValueError(f"unknown permission kind to store: {kind!r}")
@@ -533,11 +567,11 @@ async def _find_standing(db, req: Request, ctx: Context):
 
 
 def _a_site(target: str) -> bool:
-    """A `network:<host>` target a remembered site can be: the host as `net_policy.normalize` writes it, listable."""
-    from server.services import net_policy
-    host = target.removeprefix("network:") if target.startswith("network:") else None
-    name = net_policy.normalize(host) if host else None
-    return name is not None and name == host and net_policy.listable(name)
+    """A `network:<host>` target a remembered site can be: a listable host, with its port where that isn't a web port,
+    as `net_policy.at_port` writes it."""
+    site = target.removeprefix("network:") if target.startswith("network:") else ""
+    name, port = net_policy.split_port(site)
+    return name is not None and net_policy.at_port(name, port) == site and net_policy.listable(name)
 
 
 async def _note_standing_use(db, req: Request, ctx: Context, mode: str, decision: Decision, *,
@@ -571,7 +605,6 @@ async def refuse_unattended(req: Request, ctx: Context) -> str:
 async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
     asker = _ASKER.get()
     opts = options_for(req, mode)
-    least = approvals.narrowest(opts)
     if asker is None:
         # S1 (U14 a, ⓪Plan Q2): refused by policy, and no "Always" set is recorded: the Inbox never offers
         # an "Always" that would read as fixing the scheduled run, which reads no rule.
@@ -582,7 +615,8 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
     call_id = base.get("call_id") or uuid.uuid4().hex
     frame = {**base, "call_id": call_id, "title": req.title, "options": opts,
              "always_label": req.always_label if "always" in opts else "",
-             "perm_kind": req.kind, "dedupe": call_id if req.kind in _NEVER_JOINED or req.never_joined else _dedupe(req),
+             "perm_kind": req.kind, "dedupe": (call_id if req.kind in _NEVER_JOINED or req.never_joined or req.also_grants
+                                                    else _dedupe(req)),
              "expires_at": time.time() + approvals.TIMEOUT_S}
     if req.conversation_first and mode == "ask_risky" and "conversation" in opts:
         frame["preselect"] = "conversation"
@@ -593,6 +627,13 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
     from server.services import card_purpose
     if "said" not in (frame.get("phone") or {}):
         card_purpose.said_on_phone(frame, str(frame.get("why") or ""))
+    with _card_row(req, ctx, mode) as row:
+        return await _asked(req, ctx, mode, asker, frame, opts, row)
+
+
+async def _asked(req: Request, ctx: Context, mode: str, asker: Asker, frame: dict, opts: list[str],
+                 row: _CardRow) -> Decision:
+    """`_ask`, from the card's opening to its answer stored."""
     started = time.monotonic()
     answer = await asker(frame)
     wait_ms = int((time.monotonic() - started) * 1000)
@@ -602,8 +643,9 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
         run_trace.note_card_wait(wait_ms)
     # Provenance is the card the user answered: an identical ask that joined a card on screen
     # records that card, not its own never-shown call_id.
-    card_id = answer.get("call_id") or call_id
+    card_id = answer.get("call_id") or frame["call_id"]
     note = str(answer.get("note") or "").strip()[:500]
+    net_policy.note_used(ctx.conversation_id, note)      # his words come back in the call's result
     # The card never opened: an earlier card of this job or turn went unanswered, so the person is
     # away and the surface answered at once (`"by": None, "away": True` — BroadcastAsker, the chat
     # window's latch). To the caller and the model it is expired, NOT a refusal. Its ledger row is
@@ -614,6 +656,7 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
         decision = Decision(False, "expired", model_text=_EXPIRED.format(
             title=req.title_for_model, minutes=max(1, int(approvals.TIMEOUT_S // 60))))
     elif answer.get("approved"):
+        least = approvals.narrowest(opts)
         scope = answer.get("scope") if answer.get("scope") in opts else least
         if answer.get("by") in approvals.FIRST_CHOICE_ONLY:
             scope = least                      # the phone and the island answer once only (§A4)
@@ -624,6 +667,7 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
         decision = Decision(True, "user", scope)
     else:
         decision = Decision(False, "user", note=note, model_text=_declined_text(req.title_for_model, note))
+    row_id = await row.id()                     # before the transaction: the opening's write may need its lock
     async with db_session.AsyncSessionLocal() as db:
         rule_id = grant_id = None
         if decision.allowed and decision.scope == "always":
@@ -644,8 +688,12 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
                     grant = await permission_store.add_grant(db, ctx.conversation_id, task, kind,
                                                              target, call_id=card_id)
                     grant_id = grant_id or grant.id
+        if decision.allowed and ctx.conversation_id and answer.get("by") == "mac":
+            for kind, target in req.also_grants:
+                grant = await permission_store.add_grant(db, ctx.conversation_id, "", kind, target, call_id=card_id)
+                grant_id = grant_id or grant.id
         await _record_in(db, req, ctx, mode, decision, wait_ms=None if away else wait_ms,
-                         rule_id=rule_id, grant_id=grant_id, away=away,
+                         rule_id=rule_id, grant_id=grant_id, away=away, row_id=row_id,
                          always=_always_set(req) if away and "always" in opts else None)
         await db.commit()
     return decision
@@ -693,6 +741,7 @@ def _dedupe(req: Request) -> str:
                        req.conversation_ok, [list(e) for e in req.remember_as],
                        [list(e) for e in req.grant_as]] + (["once_only"] if req.once_only else [])
                       + (["conversation_only"] if req.conversation_only else [])
+                      + ([["also_grants", *map(list, req.also_grants)]] if req.also_grants else [])
                       + ([req.grant_target] if req.grant_target else []),
                       sort_keys=True, default=str)
 
@@ -726,7 +775,9 @@ def _done(decision: Decision) -> Decision:
 
 
 def _filled(ctx: Context) -> Context:
-    from server.services import personal_context
+    from server.orchestrator import untrusted
+    from server.services import net_policy, personal_context
+    ctx = replace(ctx, unmarked=not (untrusted.external_seen() or net_policy.outside_seen(ctx.conversation_id)))
     current = personal_context.current()
     if current is None:
         return replace(ctx, task_id=ctx.task_id or ctx.job_id)
@@ -800,6 +851,14 @@ def _tell_windows(conversation_id: str, undo_off: bool) -> None:
         run_registry.make_emit(conversation_id)({"type": "permission_mode_changed", "undo_off": undo_off})
     except Exception:  # noqa: BLE001 — a notice never stops the change; the window reads the mode at the turn's end
         logger.warning("permission mode: telling the windows failed", exc_info=True)
+
+
+def ask_windows_again() -> None:
+    """Every open window reads its mode again: whether commands have a sandbox here is known now, or changed. The frame is
+    the one above, with what each conversation's undo is."""
+    from server.services import run_registry
+    for conversation_id in run_registry.watched():
+        _tell_windows(conversation_id, conversation_id in _NO_CHECKPOINT)
 
 
 async def _chosen(conversation_id: str | None) -> str:
@@ -1216,40 +1275,125 @@ async def _mode(ctx: Context) -> str:
     return (await mode_for(ctx.conversation_id)).mode
 
 
-async def _record(req: Request, ctx: Context, mode: str, decision: Decision, **ids) -> None:
+class _CardRow:
+    """The ledger row of one card, from its opening (the butler's records, spec 2026-12-23, 3.1). The opening is put in
+    line (`app_events.submit`), so a card never waits for it. The answer, or the expiry, fills that row in
+    (`_record_in`); when there is none (nothing records, or that write failed) it writes the row, as it always did."""
+
+    def __init__(self, req: Request, ctx: Context, mode: str | None):
+        self._of = (req, ctx, mode)
+        self._written: asyncio.Future | None = None
+        self._id: int | None = None
+        self._began = self._over = False
+        self._opened_at = 0.0
+
+    def opened(self) -> None:
+        if self._written is None:
+            self._opened_at = time.monotonic()
+            self._written = app_events.submit(self._open)
+
+    async def _open(self, db) -> None:
+        if self._over:                          # answered before its turn came: the answer writes the row
+            return
+        self._began = True
+        req, ctx, mode = self._of
+        written = await _record_in(db, req, ctx, mode or await _mode(ctx), Decision(False, "open"))
+        await db.commit()
+        self._id = written.id
+        if _erased(ctx.run_id):         # erased before this was there to be seen, perhaps after the run's end too
+            await permission_store.erase_texts(db, ApprovalEvent.id == written.id)
+            await db.commit()
+
+    async def id(self) -> int | None:
+        """At the card's end: its row, once an opening write that has begun is done."""
+        self._over = True
+        if self._began and self._written is not None:
+            await asyncio.shield(self._written)
+        return self._id
+
+    def stopped(self, by: str) -> None:
+        """The card's turn ended before it was answered, or its answer couldn't be stored. A server that is stopping
+        puts nothing in line any more: its open cards are closed at the next start, by the stop."""
+        waited = int((time.monotonic() - self._opened_at) * 1000)
+
+        async def close(db) -> None:
+            if self._id is not None and await permission_store.end_card(
+                    db, self._id, created_at=datetime.utcnow(), decided_by=by, decision="stopped", wait_ms=waited):
+                await db.commit()
+        if self._written is not None:
+            app_events.submit(close)
+
+
+@contextlib.contextmanager
+def _card_row(req: Request, ctx: Context, mode: str | None = None) -> Iterator[_CardRow]:
+    """Bound around one ask. `mode` None: read when the row is written."""
+    row = _CardRow(req, ctx, mode)
+    token = approvals.ON_OPEN.set(row.opened)
+    try:
+        yield row
+    except BaseException as exc:
+        row.stopped("turn_stopped" if isinstance(exc, asyncio.CancelledError) else "failed")
+        raise
+    finally:
+        approvals.ON_OPEN.reset(token)
+
+
+async def _record(req: Request, ctx: Context, mode: str, decision: Decision, *, row: _CardRow | None = None,
+                  **ids) -> None:
     """One ledger row, on its own, for a decision that does not wait on it: a refusal for lack of
     a surface (with the "Always" set it could have offered), or `record_standing`."""
     try:
+        row_id = await row.id() if row is not None else None
         async with db_session.AsyncSessionLocal() as db:
-            await _record_in(db, req, ctx, mode, decision, **ids)
+            await _record_in(db, req, ctx, mode, decision, row_id=row_id, **ids)
             await db.commit()
     except Exception:  # noqa: BLE001 — such a decision stands even if its row cannot be written
         # (the one write that fails closed is the one after a card's answer, in `_ask`)
         logger.warning("approval ledger write failed", exc_info=True)
+        if row is not None:
+            row.stopped("failed")
 
 
 async def _record_in(db, req: Request, ctx: Context, mode: str, decision: Decision, *,
                      wait_ms: int | None = None, rule_id: int | None = None,
                      grant_id: int | None = None, always: list | None = None,
-                     away: bool = False) -> None:
+                     away: bool = False, row_id: int | None = None) -> ApprovalEvent | None:
     """One ledger row (§A8): `decided_by` is the decision's `by`, and `decision` is allow, deny or
     expired (an expiry is never a deny). One addition to §A8's `decided_by` (0.1.61, F3): "away"
     — `away`, a card that never opened because the person is away. Its decision is "expired" and
     `wait_ms` is None (no card was open); with a refusal for want of a surface ("policy", deny) it
-    is what the Inbox lists (`permission_store.NOT_ASKED`)."""
+    is what the Inbox lists (`permission_store.NOT_ASKED`).
+
+    `row_id`: the card's row, from its opening. Its end goes there, and its texts stay as they are, also when they were erased
+    meanwhile. The one written while the card is open is this function's too (`by` "open")."""
+    how = {"decided_by": "away" if away else decision.by, "scope": decision.scope, "rule_id": rule_id,
+           "decision": ("allow" if decision.allowed else decision.by if decision.by in ("expired", "open") else "deny"),
+           "grant_id": grant_id, "wait_ms": wait_ms}
+    if row_id is not None and await permission_store.end_card(
+            db, row_id, created_at=datetime.utcnow(), **how, **(permission_store.NO_TEXTS if _erased(ctx.run_id) else {})):
+        return None
     # The reserved key is the server's alone: a caller's `extra` never supplies an "Always" set,
     # and the set is kept whole, outside the 1 KB cut of the rest.
-    extra = {k: v for k, v in (_extra(req.extra) or {}).items() if k != ALWAYS_KEY}
+    extra = {k: v for k, v in (_extra(req.extra) or {}).items() if k not in (ALWAYS_KEY, MARK_KEY)}
     if always:
         extra[ALWAYS_KEY] = always
-    await permission_store.record(
-        db, conversation_id=ctx.conversation_id, job_id=ctx.job_id,
-        run_id=str(ctx.run_id) if ctx.run_id is not None else None,
-        kind=req.kind, target=req.target[:_TARGET_MAX], detail=req.detail[:500],
-        extra=extra or None,
-        mode=mode, decided_by="away" if away else decision.by,
-        decision=("allow" if decision.allowed else "expired" if decision.by == "expired" else "deny"),
-        scope=decision.scope, rule_id=rule_id, grant_id=grant_id, wait_ms=wait_ms)
+    # With no mark there is, no card can come from one. Where a rule, a grant or the mode answered there was no card, and
+    # the proxy writes some of those rows, in whatever turn started it.
+    if decision.by not in _WITHOUT_A_CARD and (req.mark_only is not None or ctx.unmarked):
+        extra[MARK_KEY] = bool(req.mark_only) and not ctx.unmarked
+    detail = (req.unseen_detail or req.detail) if away or decision.by == "policy" else req.detail
+    texts = {"target": req.target[:_TARGET_MAX], "detail": detail[:500], "extra": extra or None}
+    if _erased(ctx.run_id):
+        texts = permission_store.NO_TEXTS                   # the user erased this run's details
+    return await permission_store.record(
+        db, conversation_id=ctx.conversation_id, job_id=ctx.job_id, kind=req.kind, mode=mode, **texts, **how,
+        run_id=str(ctx.run_id) if ctx.run_id is not None else None)
+
+
+def _erased(run_id) -> bool:
+    """Whether the user erased this run (`run:<id>`), also when it has ended since: a card's row can be written later."""
+    name = str(run_id or "")
+    return name.startswith("run:") and run_redact.was_erased(int(name.removeprefix("run:")))
 
 
 def _reset_for_tests() -> None:

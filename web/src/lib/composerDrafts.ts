@@ -1,4 +1,5 @@
 import type { Attachment } from '../components/ComposerAttach';
+import { forgetCameIn } from './cameIn';
 
 /** RAM only. Never serialize prepared files or image payloads to browser storage. */
 export interface AttachmentDraft { items: Attachment[]; discarded: boolean }
@@ -16,6 +17,7 @@ export function getAttachmentDraft(key: string): AttachmentDraft {
 
 export function discardComposerDraft(key: string) {
   composerDrafts.delete(key);
+  forgetCameIn(key);
   const draft = attachmentDrafts.get(key);
   if (!draft) return;
   draft.discarded = true;

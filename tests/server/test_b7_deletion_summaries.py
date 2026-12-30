@@ -15,6 +15,7 @@ from sqlalchemy import select
 from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
 from server.db.companion_models import ConversationContext
 from server.db.models import ArslanMessage, ArslanSummary, ContextReceiptRecord, Run, RunStep
+from server.orchestrator import untrusted
 from server.services.memory_activation import activate_sync
 from server.services.memory_migration import migrate_legacy_sync
 from server.services.memory_repository import repository
@@ -54,7 +55,8 @@ def _receipt(conversation, used=(), at=NEW, task=None, run="turn-x"):
 async def _conversation(db, conversation, *, at=NEW, parent=None, run_id=None, summary=True):
     if parent is not None:
         db.add(ConversationContext(id=conversation, kind="sub", parent_id=parent))
-    message = ArslanMessage(conversation_id=conversation, role="user", content="hello", timestamp=at, run_id=run_id)
+    message = ArslanMessage(conversation_id=conversation, role="user", content="hello", timestamp=at, run_id=run_id,
+                            came_in="typed")
     db.add(message)
     await db.flush()
     if summary:
@@ -189,13 +191,14 @@ async def test_a_tool_answer_that_hands_memory_back_is_receipted(store, monkeypa
         await _conversation(db, "untouched")
         await db.commit()
     monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "notes", (memory_tools_v2.NOTE_SETS["notes"][0], 1))
-    token = set_caller(ToolCaller(actor="host", spawn_id=None, conversation_id="noted"))
+    token, seen = set_caller(ToolCaller(actor="host", spawn_id=None, conversation_id="noted")), untrusted.track_turn()
     try:
         with pc.bind(pc.TaskMemoryContext(task_id="t-noted", run_id="turn-n", conversation_id="noted",
                                           model_is_local=True)):
-            out = await MemoryNoteExecutor().execute({"action": "add", "set": "notes", "text": "Uses fish"})
+            out = await MemoryNoteExecutor().execute({"action": "add", "set": "notes", "text": "Prefers fish"})
     finally:
         reset_caller(token)
+        untrusted.end_turn(seen)
     assert out["code"] == "core_set_full" and any(row["text"] == "Uses zsh" for row in out["entries"])
     await _forget(listed)
     assert await _left(store) == ["untouched"]
@@ -237,10 +240,12 @@ async def test_remember_landing_on_a_paused_entry_hands_nothing_back_and_cites_n
     async with store() as db:
         await _conversation(db, "remembered")
         await _conversation(db, "untouched")
+        asked = ArslanMessage(conversation_id="remembered", role="user", content="Remember this", came_in="typed")
+        db.add(asked)
         await db.commit()
     token = set_caller(ToolCaller(actor="host", spawn_id=None, conversation_id="remembered"))
     try:
-        with pc.bind(pc.TaskMemoryContext(task_id="t-rem", run_id="turn-r", conversation_id="remembered",
+        with pc.bind(pc.TaskMemoryContext(task_id="t-rem", run_id="turn-r", conversation_id="remembered", asked_message_id=asked.id,
                                           model_is_local=True)):
             out = await RememberExecutor().execute({"kind": "fact", "action": "append", "content": "Prefers green tea"})
     finally:

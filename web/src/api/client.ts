@@ -1,12 +1,12 @@
 import { useAuthStore } from "../stores/authStore";
 import { fetchUpdateStatus } from "../lib/updater";
 import type { CryptoHealth } from "../lib/cryptoHealth";
+import type { HeldTitle } from "../lib/handOverTitles";
 import type { RunProcessOut, RunCheckpoint, TurnUndone, PhoneCode, PhoneStatus,
   AccessTokenInfo,
   AppSettings,
   CollectionOut,
   ConversationUsage,
-  EmbeddingStatus,
   IngestResult,
   KnowledgeSource,
   ModelListResult,
@@ -20,18 +20,18 @@ import type { RunProcessOut, RunCheckpoint, TurnUndone, PhoneCode, PhoneStatus,
   RunVitalsDto,
   RecapDto,
   RunDetailDto,
-  RunChangesOut,
-  RunListItem,
   ScheduledTaskCreateBody,
   ScheduledTaskDto,
   ScheduledTaskRunDto,
   ScheduledTaskUpdateBody,
-  UsageSummary,
   SshAuditEntry,
   SshNode,
+  CallModel,
+  EarModel,
+  VoiceOptions,
 } from "./client.types";
 
-export type { CollectionOut, EmbeddingStatus };
+export type { CollectionOut };
 
 // Configurable for desktop (Tauri) builds; empty = same-origin relative URLs.
 export const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) ?? "").replace(/\/+$/, "");
@@ -149,12 +149,20 @@ export interface ConversationHit {
   snippet: string;
 }
 
+/** How the files of an erase stand: all gone, some follow by themselves, or some could not be erased yet. */
+export type EraseOutputs = "erased" | "later" | "failed";
+
 export const api = {
   health: () => request<{ status: string; version: string }>("/health"),
   /** Gate item ⑦ — which conversations exist. The SERVER is the source of
    *  truth for this; localStorage cannot be, because the packaged app gets a
    *  fresh origin (and so a fresh, empty store) on every launch. */
   listConversations: () => request<ServerConversation[]>("/conversations"),
+  /** The user's name for a conversation, for every window and the iPhone. Returns it as the server keeps it. */
+  renameConversation: (id: string, title: string) =>
+    request<{ title: string }>(`/conversations/${encodeURIComponent(id)}/title`, { method: "PUT", body: JSON.stringify({ title }) }),
+  /** lib/handOverTitles. DELETE-BY: v0.1.75. */
+  handOverTitles: (titles: HeldTitle[]) => request("/conversations/titles", { method: "POST", body: JSON.stringify({ titles }) }),
   /** The sidebar's search, "In messages": the words around each match in conversations the sidebar lists (never a
    *  temporary, no-memory or sub-session one). `snippet` is plain text, shown as text. */
   searchConversations: (query: string) =>
@@ -163,11 +171,10 @@ export const api = {
   markConversationSeen: (id: string) => request<{ seen_message_id: number }>(`/conversations/${encodeURIComponent(id)}/seen`, { method: "POST" }),
   getBrainTree: () => request<{ branches: BrainBranch[] }>("/brain/tree"),
   /** v0.1.66: Materials' content search over every material and note. Each hit carries the ref Materials lists it
-   *  under. `ranking` names what ran (never a score); `truncated` says a capped list is capped. */
+   *  under. `truncated` says a capped list is capped. */
   searchMaterials: (q: string, limit = 20) =>
     request<{
       query: string;
-      ranking: "lexical" | "hybrid";
       truncated: boolean;
       results: { kind: "material" | "note"; ref: string; title: string; snippet: string }[];
     }>(`/brain/search?q=${encodeURIComponent(q)}&limit=${limit}`),
@@ -194,6 +201,18 @@ export const api = {
   /** Generate/rotate the dedicated MCP-server token (localhost-gated). Returns it once. */
   generateMcpToken: () =>
     request<{ token: string }>("/settings/mcp-token/generate", { method: "POST" }),
+  /** The voices of a call that can be chosen (Settings). */
+  getVoiceOptions: () => request<VoiceOptions>("/voice/options"),
+  /** The second ear of a call: how it stands, his press, no longer wanted, and that a call has offered it. */
+  getEarModel: () => request<EarModel>("/voice/ear"),
+  downloadEarModel: () => request<EarModel>("/voice/ear", { method: "POST" }),
+  removeEarModel: () => request<EarModel>("/voice/ear", { method: "DELETE" }),
+  getVoiceModel: () => request<CallModel>("/voice/mouth"),
+  downloadVoiceModel: () => request<CallModel>("/voice/mouth", { method: "POST" }),
+  removeVoiceModel: () => request<CallModel>("/voice/mouth", { method: "DELETE" }),
+  /** A sentence of one of its voices: 24 kHz mono, 16-bit little-endian, as base64. */
+  sampleVoice: (voice: string) => request<{ pcm: string }>("/voice/mouth/sample", { method: "POST", body: JSON.stringify({ voice }) }),
+  earModelOffered: () => request<EarModel>("/voice/ear/offered", { method: "POST" }),
   /** Arslan's SSH public key. Unlike the MCP token this is NOT show-once — a
    * public key exists to be read again every time another machine is set up. */
   getSshIdentity: () =>
@@ -245,17 +264,6 @@ export const api = {
    * server; never executes skill code). */
   checkSkillHealth: (key: string) =>
     request<SkillHealth>(`/registry/skills/${encodeURIComponent(key)}/health`, { method: "POST" }),
-  /** Generate a concise thread title from the first user message alone (D8: the reply never
-   *  goes to a title model). conversationId (S3-M3 fold-in) picks the conversation's own model
-   *  and lets the usage ledger attribute the call — optional on the wire (TitleIn). */
-  generateTitle: (firstMessage: string, conversationId?: string): Promise<{ title: string }> =>
-    request<{ title: string }>("/orchestrator/title", {
-      method: "POST",
-      body: JSON.stringify({
-        first_message: firstMessage,
-        ...(conversationId ? { conversation_id: conversationId } : {}),
-      }),
-    }),
   getRun: (id: number) => request<RunDetailDto>(`/runs/${id}`),
   downloadRunArtifact: async (runId: number, filename: string): Promise<Blob> => {
     if (!Number.isSafeInteger(runId) || runId <= 0 || !filename.startsWith(`run_${runId}_`)
@@ -283,42 +291,20 @@ export const api = {
     if (!type.startsWith('image/') || type.startsWith('image/svg')) throw new ApiError('Not a picture', 415);
     return new Blob([await response.arrayBuffer()], { type });
   },
-  /** 0.1.58 §7: Activity's list — a page of 20 back from `beforeId`, narrowed to a chart
-   *  slice (epoch seconds) and/or one model. */
-  listRuns: (o: { limit?: number; beforeId?: number; since?: number; until?: number; model?: string;
-    outcome?: "failed" | "waiting"; origin?: "scheduled" | "phone"; used?: "apps" } = {}) => {
-    const qs = new URLSearchParams({ limit: String(o.limit ?? 20) });
-    if (o.beforeId != null) qs.set("before_id", String(o.beforeId));
-    if (o.since != null) qs.set("since", new Date(o.since * 1000).toISOString());
-    if (o.until != null) qs.set("until", new Date(o.until * 1000).toISOString());
-    if (o.model) qs.set("model", o.model);
-    if (o.outcome) qs.set("outcome", o.outcome);         // INB7-c2: board F's chips
-    if (o.origin) qs.set("origin", o.origin);
-    if (o.used) qs.set("used", o.used);                  // INB7-c4c: 「应用」
-    return request<RunListItem[]>(`/runs?${qs.toString()}`);
-  },
-  /** INB7-c2: how many runs each chip would list, in the list's span and model. */
-  runCounts: (o: { since?: number; until?: number; model?: string } = {}) => {
-    const qs = new URLSearchParams();
-    if (o.since != null) qs.set("since", new Date(o.since * 1000).toISOString());
-    if (o.until != null) qs.set("until", new Date(o.until * 1000).toISOString());
-    if (o.model) qs.set("model", o.model);
-    return request<Record<"waiting" | "failed" | "scheduled" | "phone" | "apps", number>>(`/runs/counts?${qs.toString()}`);
-  },
-  /** INB7-c3: what one run changed in your folders, from its own checkpoint, and in which state (server: GET /runs/{id}/changes). */
-  runChanges: (runId: number) => request<RunChangesOut>(`/runs/${runId}/changes`),
   /** 0.1.58 §1: what a reply did, in plain data (the list under its footer row). */
   runProcess: (runId: number) => request<RunProcessOut>(`/runs/${runId}/process`),
   /** 0.1.63 S3: what undoing this turn would put back and take back. */
   /** v0.1.66: `full`, every path named (the undo box's "and N more"). */
   runCheckpoint: (runId: number, full = false) => request<RunCheckpoint>(`/runs/${runId}/checkpoint${full ? "?full=1" : ""}`),
   /** S3b: `lastMessageId` is the newest message the box counted; a conversation that moved on is refused. */
-  /** D1 (2026-12-12): what the turn certainly wrote goes back, minus `keep` (unticked) plus `add` (other paths ticked). */
+  /** D1 (2026-12-12): what the turn certainly wrote goes back, minus `keep` (unticked) plus `add` (other paths ticked).
+   *  v0.1.69: `stop`, the commands the box named as still running, by id: stopped first. */
   undoTurn: (runId: number, what: "files" | "conversation" | "both", lastMessageId?: number,
-    keep: { folder: string; path: string }[] = [], add: { folder: string; path: string }[] = []) =>
+    keep: { folder: string; path: string }[] = [], add: { folder: string; path: string }[] = [], stop: string[] = []) =>
     request<TurnUndone>(`/runs/${runId}/checkpoint/restore`, { method: "POST",
       body: JSON.stringify({ what, ...(what === "files" ? {} : { last_message_id: lastMessageId }),
-        ...(keep.length ? { keep } : {}), ...(add.length ? { add } : {}) }) }),
+        ...(keep.length ? { keep } : {}), ...(add.length ? { add } : {}),
+        ...(stop.length ? { stop_commands: stop } : {}) }) }),
   /** Deterministic threshold-rule findings, severity-sorted (diagnosis dashboard). */
   /** Bucketed run-rate + error overlay + duration heatmap (diagnosis vitals). */
   getRunVitals: (range: string) => request<RunVitalsDto>(`/runs/vitals?range=${range}`),
@@ -326,9 +312,6 @@ export const api = {
   getConversationRecap: (id: string) => request<RecapDto>(`/conversations/${id}/recap`),
   /** S3-M3: cumulative token/USD usage for one conversation (spawn runs + ledger scopes). */
   getConversationUsage: (id: string) => request<ConversationUsage>(`/conversations/${id}/usage`),
-  /** S3-M3: fleet-wide usage summary — provider×model×scope rows + daily series + 未计入. */
-  getUsageSummary: (range: "24h" | "7d" | "30d") =>
-    request<UsageSummary>(`/usage/summary?range=${range}`),
   // ── S3-M4 scheduled tasks: CRUD + pause/resume/fire-now + history ─────────────
   listScheduledTasks: () => request<ScheduledTaskDto[]>("/scheduled-tasks"),
   /** INB5: you opened this task, so what its runs could not ask you up to now stops waiting on you (it stays listed until it expires). */
@@ -348,16 +331,20 @@ export const api = {
     request<ScheduledTaskDto>(`/scheduled-tasks/${id}/resume`, { method: "POST" }),
   /** 202 accepted; 409 when a run is already in flight (single-flight). */
   fireScheduledTaskNow: (id: number) =>
-    request<{ status: string; task_id: number }>(`/scheduled-tasks/${id}/fire-now`, { method: "POST" }),
+    request<{ status: string; task_id: number; after_run: number }>(`/scheduled-tasks/${id}/fire-now`, { method: "POST" }),
   /** Execution history, newest first; run_id links to RunReplay. */
   getScheduledTaskRuns: (id: number) =>
     request<ScheduledTaskRunDto[]>(`/scheduled-tasks/${id}/runs`),
   /** Manually redact one run's sensitive/bulky debug detail (system_prompt, injected_kb, ...). */
-  redactRun: (id: number) => request<{ redacted: boolean }>(`/runs/${id}/redact`, { method: "POST" }),
+  redactRun: (id: number) => request<{ redacted: boolean; outputs: EraseOutputs }>(`/runs/${id}/redact`, { method: "POST" }),
   /** Cancel an in-flight run (S3-M1). 202 {ok} on cancel; 404 unknown; 409 already terminal. */
-  cancelRun: (id: number) => request<{ ok: boolean }>(`/runs/${id}/cancel`, { method: "POST" }),
+  /** `misheard` (a call's "Misheard, stop"): the number of the sentence that was never said. It is taken back, and the run it is
+   *  part of stops with what that started, nothing else of its conversation; 409 when none of it works. `dropped`: nothing had read
+   *  it yet, and nothing stops. */
+  cancelRun: (id: number, misheard?: number) => request<{ ok: boolean; dropped?: boolean }>(`/runs/${id}/cancel${misheard === undefined ? "" : "?only_own=1"}`,
+    { method: "POST", ...(misheard !== undefined && { body: JSON.stringify({ said: misheard }) }) }),
   /** Manually redact every run's sensitive/bulky debug detail. Returns the count touched. */
-  redactAllRuns: () => request<{ redacted: number }>(`/runs/redact-all`, { method: "POST" }),
+  redactAllRuns: () => request<{ redacted: number; outputs: EraseOutputs }>(`/runs/redact-all`, { method: "POST" }),
   listMcpServers: () =>
     request<
       Array<{
@@ -399,15 +386,17 @@ export const api = {
   patchCollection: (id: number, patch: { name?: string; description?: string }) =>
     request<CollectionOut>(`/collections/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteCollection: (id: number) => request<{ deleted: boolean; chunks_removed: number }>(`/collections/${id}`, { method: "DELETE" }),
-  ingestCollection: (id: number, body: { source?: string; text?: string; url?: string }) =>
+  /** `project_id`: into that project too, in the same step (#1378). */
+  ingestCollection: (id: number, body: { source?: string; text?: string; url?: string; project_id?: string }) =>
     request<IngestResult>(`/collections/${id}/ingest`, { method: "POST", body: JSON.stringify(body) }),
   /** Multipart upload: build the fetch by hand so
    *  the browser sets its own multipart Content-Type (with boundary) rather
    *  than the JSON header `request` applies by default. */
-  ingestCollectionFile: async (id: number, file: File): Promise<IngestResult> => {
+  ingestCollectionFile: async (id: number, file: File, projectId?: string): Promise<IngestResult> => {
     const token = useAuthStore.getState().token;
     const form = new FormData();
     form.append("file", file);
+    if (projectId) form.append("project_id", projectId);
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     const resp = await fetch(`${BASE}/collections/${id}/ingest`, {
@@ -428,12 +417,6 @@ export const api = {
       `/collections/${id}/knowledge?source=${encodeURIComponent(source)}`,
       { method: "DELETE" },
     ),
-  // ── Embedding ops: active provider status, backfill, local-model download ─────
-  embeddingStatus: () => request<EmbeddingStatus>("/embedding/status"),
-  reindexEmbeddings: () =>
-    request<{ started: boolean; reason?: string }>("/embedding/reindex", { method: "POST" }),
-  downloadEmbeddingModel: () =>
-    request<{ started: boolean; status: EmbeddingStatus["local_model"] }>("/embedding/download-model", { method: "POST" }),
 };
 
 // ── Provider Config CRUD ───────────────────────────────────────────────────────
@@ -494,6 +477,9 @@ export interface TestLlmBody {
 export interface TestLlmResult {
   ok: boolean;
   error?: string;
+  /** Which failure `error` tells; null on success and for one without words of its own. Only "auth" and "key_unusable" say
+   *  that the key is wrong. Treat a code this page doesn't know like null. */
+  code?: string | null;
   latency_ms?: number;
 }
 
@@ -508,6 +494,13 @@ export const testLlm = (body: TestLlmBody) =>
 export const testProviderConfig = (id: number) =>
   request<TestLlmResult>(`/settings/provider-configs/${id}/test`, {
     method: "POST",
+  });
+
+/** Test a saved config's own key at an address and model that aren't saved. Saves nothing: the old ones stay in force. */
+export const tryProviderAddress = (id: number, body: { base_url: string; model?: string }) =>
+  request<TestLlmResult>(`/settings/provider-configs/${id}/try`, {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 
 // ── Self-hosted SearXNG connection test ───────────────────────────────────────

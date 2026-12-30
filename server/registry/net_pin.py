@@ -44,11 +44,13 @@ a control character in them are refused whatever DNS says.
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import re
 import socket
 import time
+from contextlib import suppress
 from urllib.parse import urljoin, urlparse, urlunparse
 from urllib.request import getproxies, proxy_bypass
 
@@ -847,8 +849,7 @@ def _page_headers(headers: dict[str, str] | None = None) -> dict[str, str]:
     The version is only a token in a header, so it is made to fit one and can never fail a read.
     What is not `[0-9A-Za-z.+_-]` is dropped (a CR or LF in it would make h11 refuse EVERY page
     read, and a non-ASCII character the ASCII codec), it is cut to 40 characters, and whatever goes
-    wrong (the config will not import; a `tauri.conf.json` whose root is not an object makes
-    `_app_version()` raise TypeError) reads `unknown`.
+    wrong (the config will not import) reads `unknown`.
     """
     merged = dict(headers or {})
     named = {name.lower() for name in merged}
@@ -869,9 +870,18 @@ async def _fetch_text(url: str) -> str:
     resp = await pinned_get(url, headers=_page_headers())
     resp.raise_for_status()
     media_type = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if media_type in {"text/plain", "text/markdown"}:
+    plain = media_type in {"text/plain", "text/markdown"}
+    with suppress(Exception):       # for the window's list alone: it never fails a read
+        from server.orchestrator import run_trace
+        from server.services import opened_pages
+        # Where it ended, after redirects: the request went to the pinned address, and names its host in `Host`.
+        named = httpx.URL(f"//{resp.request.headers['host']}")
+        ended = resp.request.url.copy_with(host=named.host, port=named.port)
+        run_trace.note_page(str(ended), None if plain else opened_pages.html_title(resp.text))
+    if plain:
         # Treat literal code/README placeholders as data, not HTML tags. The
         # executor's character cap and untrusted-result framing still apply.
         return resp.text
-    extracted = trafilatura.extract(resp.text)
+    # In a thread: some pages take it seconds for each megabyte, and nothing else may wait for that.
+    extracted = await asyncio.to_thread(trafilatura.extract, resp.text)
     return extracted or ""

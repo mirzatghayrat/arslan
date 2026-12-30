@@ -10,8 +10,10 @@ from sqlalchemy import select
 
 from arslan.proactive_policy import Candidate, Evidence, ProactiveConfig
 from server.db.models import ProactiveItem, ProactiveMute, ProactiveSpend, ProactiveWatch, Setting
-from server.services import background_jobs, desktop_status, proactive_detectors as det, proactive_service as svc
+from server.services import (background_jobs, desktop_status, proactive_detectors as det, proactive_service as svc,
+                             runtime_messages)
 from server.services.proactive_service import ProactiveError
+from tests.server.conftest import begun
 
 NOON = datetime(2026, 9, 30, 12, 0, 0)        # local == UTC in these tests; outside quiet hours
 PAGE = "\n".join(f"Line {n} of the pricing page" for n in range(40))
@@ -237,7 +239,10 @@ async def test_a_switched_off_source_is_not_even_consulted(execution_db, monkeyp
 @pytest.fixture
 def started(monkeypatch):
     """A job runner that records what it was asked, on a profile that has a model."""
-    calls = []
+    class Calls(list):
+        pass
+    calls = Calls()
+    calls.kw = []
 
     async def configured():
         return True
@@ -246,6 +251,7 @@ def started(monkeypatch):
 
     async def start(conversation_id, goal, criteria, **kw):
         calls.append((conversation_id, goal, criteria))
+        calls.kw.append(kw)
         return SimpleNamespace(job_id="job-42")
 
     monkeypatch.setattr(background_jobs, "start", start)
@@ -264,6 +270,20 @@ async def test_accepting_starts_one_job_with_the_items_goal_and_criteria(executi
     assert out == {"job_id": "job-42", "conversation_id": "conv-1"}
     assert started == [("conv-1", "Look at what changed", [{"description": "Saved as r.md", "kind": "file_saved", "target": "r.md"}])]
     assert (item.status, item.job_id, item.conversation_id) == ("accepted", "job-42", "conv-1") and item.acted_at
+
+
+@pytest.mark.parametrize("kind,key,values", [
+    ("web_change", "proactive_goal_web", {"url": "https://a.example/"}),
+    ("folder_change", "proactive_goal_folder", {"path": "/w/in", "count": 2}),
+    ("job_followup", "proactive_goal_followup", {"goal": "Tidy my notes"})])
+async def test_the_model_is_told_what_is_only_data_and_the_card_does_not_say_it(execution_db, started, kind, key, values):
+    for locale in runtime_messages.MESSAGES:
+        goal = runtime_messages.render(key, locale, **values)
+        assert not any(word in goal.lower() for word in (
+            "instruction", "指令", "指示", "instruccion", "anweisung")), locale
+    await svc.accept(await one_item(execution_db, kind=kind, goal=goal), "c")
+    assert started[0][1] == goal and started.kw == [{"outside_seen": True, "aside": svc.ONLY_DATA.get(kind)}]
+    assert (kind in svc.ONLY_DATA) is (kind != "job_followup")
 
 
 async def test_two_clicks_that_both_saw_the_item_open_start_one_job(execution_db, started, monkeypatch):
@@ -647,7 +667,7 @@ async def test_the_loop_scans_repeatedly_survives_a_failure_and_stops_cleanly(ex
     monkeypatch.setattr(svc, "scan_once", scan)
     svc.start(interval=0.01, first_delay=0.01)
     svc.start(interval=0.01, first_delay=0.01)            # a second start is a no-op
-    await asyncio.sleep(0.2)
+    await begun(lambda: len(runs) >= 2, "the scan after the one that failed")
     await svc.stop()
     count = len(runs)
     assert count >= 2

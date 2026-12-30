@@ -3,7 +3,7 @@ must not mutate the Second Brain's usage counters).
 
 0.1.63 C2a and C2a-2 removed this file's v1 tests (superseded_by scans on user_facts and learnings, the 心得
 route, POST /facts/dedup's backfill): every launch runs memory v2, and that code is gone. The regression below
-runs on memory v2's retrieval scope, the turn project's collections.
+runs on memory v2's retrieval scope, the turn project's materials.
 """
 from __future__ import annotations
 
@@ -13,11 +13,12 @@ import pytest_asyncio
 from sqlalchemy import select, text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from server.db.migrations.versions import _0117_material_words as material_words
 import server.db.session as db_session
 from server.db.models import Base
 from server.services import personal_context as pc
 
-from .v2_retrieval import context, project
+from .v2_retrieval import context, hold
 
 
 @pytest_asyncio.fixture
@@ -25,7 +26,7 @@ async def memdb(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path/'hermetic.db'}")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.exec_driver_sql("CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5(text)")
+        await conn.run_sync(material_words.upgrade_sync)
     m = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     monkeypatch.setattr(db_session, "AsyncSessionLocal", m)
     now = dt.datetime.utcnow()
@@ -34,10 +35,7 @@ async def memdb(tmp_path, monkeypatch):
         await db.execute(sa_text(
             "INSERT INTO knowledge_chunks (spawn_id, collection_id, source, chunk_index, text, created_at) "
             "VALUES (NULL, 1, 'policy.txt', 0, 'Refund policy is 30 days for all orders.', :ts)"), {"ts": now})
-        rid = (await db.execute(sa_text("SELECT id FROM knowledge_chunks WHERE source='policy.txt'"))).scalar_one()
-        await db.execute(sa_text("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:r, :t)"),
-                         {"r": rid, "t": "Refund policy is 30 days for all orders."})
-        db.add(project([1]))
+        await hold(db, 1)
         await db.commit()
     return m
 

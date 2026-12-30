@@ -31,9 +31,9 @@ function buildArslanTheme(): Record<string, unknown> {
 
   const primary = cssVar(styles, "--color-primary", "#D9741A");
   const foreground = cssVar(styles, "--color-foreground", "#FFFFFF");
-  const muted = cssVar(styles, "--color-muted-foreground", "#94A3B8");
-  const border = cssVar(styles, "--color-border", "#1E2330");
-  const surface = cssVar(styles, "--color-surface", "#121622");
+  const muted = cssVar(styles, "--color-muted-foreground", "#A3A3A3");
+  const border = cssVar(styles, "--color-border", "#2E2E2E");
+  const surface = cssVar(styles, "--color-surface", "#1C1C1C");
   const success = cssVar(styles, "--color-success", "#10B981");
   const info = cssVar(styles, "--color-info", "#3B82F6");
   const warning = cssVar(styles, "--color-warning", "#F59E0B");

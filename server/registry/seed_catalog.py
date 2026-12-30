@@ -48,6 +48,7 @@ TOOLSETS: list[dict] = [
             ("read_file", "Read a file.", "safe", "registered"),
             ("search_files", "Search files.", "safe", "registered"),
             ("write_file", "Write a file.", "orchestrator", "registered"),
+            ("move_to_trash", "Move items to the Trash.", "orchestrator", "registered"),
         ],
     },
     {

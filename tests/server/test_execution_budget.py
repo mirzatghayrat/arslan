@@ -114,7 +114,8 @@ async def test_wall_timeout_finalizes_host_and_preserves_budget(execution_db, mo
         await host_run.execute("deadline", "test", lambda e: None, body)
     async with execution_db() as db:
         run = (await db.execute(select(Run))).scalar_one()
-    assert run.status == "cancelled" and run.final_output == "partial"
+    # Failed, as any budget stop is, with the code the window is sent: "cancelled" is the user's own stop.
+    assert (run.status, run.error_text, run.final_output) == ("failed", "task_budget_exhausted", "partial")
     assert run.execution_budget["stop_reason"] == "wall_seconds"
 
 

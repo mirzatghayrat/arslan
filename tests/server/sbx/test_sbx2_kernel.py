@@ -47,8 +47,9 @@ def test_service_policy_and_reachability(sbx, mode, service, record_property):
     sbx.network = mode
     argv = [sys.executable, "-I", "-c", PROBE.read_text(), "mach-lookup", service]
     # This control queries reachability only: no RPC, no credential or UI access.
-    for base in ("outside-floor",):           # an allow-default floor: the service is there to be refused
-        control = Harness(sbx.root, base, mode, executions=sbx.executions).run(
+    # An allow-default floor, so with the network on (off, it closes these services too): the service is there to be refused.
+    for base in ("outside-floor",):
+        control = Harness(sbx.root, base, NetworkMode.PROXY, executions=sbx.executions).run(
             argv, probe="mach-lookup-control")
         assert control.returncode == 0, control.stderr
         observed = json.loads(control.stdout)

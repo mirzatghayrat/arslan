@@ -1,5 +1,11 @@
 # M1B 基线结果：v0.1.62，2026-10-19
 
+> **Correction (2026-12-22):** in this round the bench started Claude Code with `--bare` (known from the runner's code; the
+> logs are gone): 3 tools and a 415-character prompt, where the ordinary one offers 20 tools and about 6,200
+> characters. Every Claude Code figure below is for
+> that cut-down entrant and is not a reference for the ordinary one. See section 7 of
+> [`docs/specs/2026-12-22-0167-results-0168-decisions.md`](../../specs/2026-12-22-0167-results-0168-decisions.md).
+
 基线卡：[M1B-baseline.md](M1B-baseline.md)。这张表是 v0.1.63 每个 K 线 PR 比较的「前」。只放数字和必要的说明。
 
 > **更正（2026-10-20，⓪Plan）：** 下面 Arslan 停在「等你」、原因是 `task_checks_not_run` 的格子，**大部分是 bench 造成的**，不是产品行为。

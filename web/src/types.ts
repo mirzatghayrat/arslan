@@ -39,6 +39,17 @@ export interface MessageAttachment {
   extractionStatus?: 'truncated' | 'empty' | 'image_unavailable';
 }
 
+/** One file of a stored user message (server: ws/protocol.attached): its name, and `status` when it wasn't read whole. */
+export interface AttachedFile { name: string; status?: MessageAttachment['extractionStatus'] }
+
+/** A turn that ended without its answer (server `turn_failures.of`): its run, whether it failed or a restart cut it short, and
+ *  the reason the live view showed, a sentence or a task code; "" when it could not be shown. */
+export interface TurnFailure {
+  run_id?: number;
+  outcome: 'failed' | 'interrupted';
+  reason: string;
+}
+
 export interface Message {
   /** Session-only translations on a product-owned runtime error, never model prose. */
   errorTranslations?: Record<string, string>;
@@ -50,10 +61,14 @@ export interface Message {
   timestamp: string;
   /** Attachments sent with this user message (session-only display echo; see MessageAttachment). */
   attachments?: MessageAttachment[];
+  /** The files the user attached, from the history row: what a reload has in place of `attachments`. */
+  attached?: AttachedFile[];
   /** The pictures the user pasted, saved by Arslan, from the history row (see PastedPictures). */
   pasted?: import('./api/client.types').PastedPicture[];
   /** Sent from a paired iPhone through the Arslan Bridge (shown "from iPhone"). */
   fromPhone?: boolean;
+  /** The turn this message started ended without its answer. */
+  turnFailed?: TurnFailure;
   spawnId?: string;
   /** 0.1.42: this entry is the live card of a background job (render the card, not a bubble). */
   jobId?: string;
@@ -71,7 +86,7 @@ export interface Message {
   /** 0.1.42: this Arslan message is the result of that background job. */
   resultOfJob?: string;
   jobOutcome?: 'done' | 'partial' | 'blocked' | 'stopped' | 'interrupted' | 'out_of_budget' | null;
-  /** Run id for the trace+eval replay of this spawn deliverable. */
+  /** Run id for the trace+eval replay of this spawn deliverable; on a user message, the turn that read it as it ran. */
   runId?: number | null;
   /** The spawn's display name for this deliverable — used to seed the refine side chat. */
   spawnName?: string;
@@ -100,6 +115,8 @@ export interface Message {
   files?: import('./api/client.types').StoredArtifact[];
   /** Pictures connected servers' tools returned during this reply, with their source. */
   pictures?: import('./api/client.types').StoredArtifact[];
+  /** The web pages Arslan opened for this reply (the list in its footer row). */
+  openedPages?: import('./api/client.types').OpenedPage[];
   /** HTML deliverable card data (kind:"html" stream_end artifact). 🔒 Backend frames only. */
   artifactHtml?: HtmlArtifact;
   /** PA-3 structured clarification card: question + 2-4 one-click options.
@@ -131,7 +148,8 @@ export interface UiRunStep {
   ok?: boolean;
   durationMs: number | null;
   isSlowest: boolean;
-  /** Full (untruncated-at-summary-level) tool args JSON — from detail.args_full. Absent once redacted. */
+  /** The tool's args as JSON — from detail.args_full, cut server-side at 2,000 characters. A step that was cut before its result has only
+   *  its 200-character summary here. Absent once redacted. */
   argsFull?: string;
   /** Raw tool result text (may be truncated server-side) — from detail.result_raw. Absent once redacted. */
   resultRaw?: string;
@@ -140,7 +158,6 @@ export interface UiRunStep {
 }
 
 export interface UiRun {
-  noLearning?: boolean;
   artifacts?: import('./api/client.types').StoredArtifact[];
   id: number;
   spawnName: string | null;
@@ -174,8 +191,8 @@ export interface UiRun {
   finalOutput?: string | null;
 }
 
-/** How the microphone is used: not at all, held, or always listening. */
-export type VoiceMode = 'off' | 'push_to_talk' | 'conversation';
+/** The sound button at the message box: none, or one that calls on a click and dictates while held. */
+export type VoiceMode = 'off' | 'push_to_talk';
 
 export interface AppSettings {
   searchProvider: string;
@@ -186,7 +203,6 @@ export interface AppSettings {
   githubToken: string;
   language: string;
   theme: 'dark' | 'light';
-  telemetry: boolean;
   /** Orchestrator (Arslan) may run whitelisted shell commands. Off by default. */
   orchestratorShellEnabled: boolean;
   /** S5a: the permission mode a new conversation starts in. */
@@ -213,14 +229,19 @@ export interface AppSettings {
   /** L7: `/goal` and "Keep going until met"; default off. */
   goalMode?: boolean;
   voiceInputLocale: string;
-  /** How the microphone is used: not at all, held, or always listening. */
+  /** The sound button at the message box: none, or one that calls on a click and dictates while held. */
   voiceMode: VoiceMode;
-  /** Conversation mode: silence (ms) after speech that ends a sentence. */
+  /** A call: silence (ms) after speech that ends a sentence. */
   voiceEndpointSilenceMs: number;
+  /** The one language of a call, for the ear and the voice: a locale; "" (default) is the app's language. */
+  callLanguage?: string;
+  /** Which of the English voices made on this Mac a call has; "" (default) is the first (lib/callModels.ts). */
+  voiceEnglish?: string;
+  /** A call's voice: the provider config whose key Google's voice uses; "" (default) is this Mac's own voice. */
+  voiceGoogleConfigId?: string;
+  voiceGoogleVoice?: string;
   /** v0.1.66 (7): seconds a tool may run when it declares no limit of its own (10-120, default 20). */
   toolTimeoutS?: number;
-  /** Embedding provider override: "" = auto, "local" = local model, or a provider-config id (as string). */
-  embeddingConfigId?: string;
   /** Per-task model slots. Empty or absent = unset, and that task keeps the exact
    *  behaviour it has today (server/services/llm_factory.py build_slot_adapter
    *  returns None, and every consumer falls through unchanged). */

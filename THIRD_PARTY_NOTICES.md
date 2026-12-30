@@ -69,7 +69,7 @@ The runtime is copied without stripping its `lib/python3.11/LICENSE.txt`, wheel
 Exact distributions and hashes are recorded in `uv.lock`; the source staging
 procedure is `packaging/stage_python_runtime.py`.
 
-Optional webpage preview installs the separately integrity-locked Playwright MCP
+The optional browser runtime's setup installs the separately integrity-locked Playwright MCP
 and Chromium Headless Shell runtime only after the user requests setup. It is not
 copied into the desktop bundle. The installation retains upstream package and
 browser notices; see `server/resources/browser_runtime/package-lock.json`.
@@ -125,6 +125,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## The desktop cat — `Arslan.app/Contents/Helpers/ArslanCat.app` (`desktop/cat/`)
+
+### Inigo Quilez's articles — MIT License (verified at the source 2026-12-29)
+- Copyright (c) Inigo Quilez. <https://iquilezles.org/articles/> puts the code snippets of his articles under the MIT License.
+- **Adapted (shortened):** two shader functions in `desktop/cat/src/shader.js`, the smooth minimum
+  (<https://iquilezles.org/articles/smin>) and the distance to a triangle (<https://iquilezles.org/articles/distfunctions2d>).
+- The full notice is at the top of that file, which the helper carries in its page.
+- The rest of `desktop/cat/` is a copy of the user's own project [comma](https://github.com/mirzatghayrat/comma), Apache License 2.0
+  (`desktop/cat/LICENSE`).
+
 ## Arslan Hands — `Arslan.app/Contents/Resources/hands/` (desktop 0.1.53+)
 
 ### lahfir/agent-desktop — Apache License 2.0 (verified 2026-10-03)
@@ -145,6 +155,42 @@ SOFTWARE.
   bans, sources, advisories) gates every CI run and therefore every release.
 - Arslan's own helper `arslan-hands` (`desktop/hands/`) depends only on serde, serde_json
   and libc (MIT OR Apache-2.0).
+
+## The second ear of a call — `Arslan.app/Contents/Resources/listen/ear/`
+
+### handy-computer/transcribe.cpp — MIT License (verified 2026-12-25)
+- <https://github.com/handy-computer/transcribe.cpp>, release v0.6.0, the archive pinned by its SHA-256 in `packaging/build_ear.sh`.
+  Its libraries ship unchanged but for the app's signature; its header is `packaging/listen/ear/transcribe.h`.
+- It contains ggml, miniz and the Silero VAD, each under the MIT License. All four licence texts ship beside the libraries, in
+  `listen/ear/licenses/`.
+- The model, Transcribe 2 (Cohere, Apache-2.0), is not part of the app. Arslan fetches it, when its user presses for it, from
+  <https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf>, whose page names the same licence; the revision and the
+  SHA-256 are pinned in `server/services/voice/ear_model.py`.
+
+## The voice of a call that is made on this Mac — `Arslan.app/Contents/Resources/listen/mouth/`
+
+### microsoft/onnxruntime — MIT License (verified 2026-12-28)
+- <https://github.com/microsoft/onnxruntime>, release v1.32.0, the archive pinned by its SHA-256 in `packaging/build_mouth.sh`.
+  Its library ships unchanged but for the app's signature. Its licence and the notices of what it contains ship beside it, in
+  `listen/mouth/licenses/`.
+- The voice, Kokoro v1.0 (hexgrad, Apache-2.0), with its English word list, is not part of the app. Arslan fetches four files,
+  when its user presses for them, from <https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0>; the revision and the SHA-256
+  of each are pinned in `server/services/voice/kokoro.py`. Whose word the licence is (read 2026-12-29): hexgrad's model card,
+  <https://huggingface.co/hexgrad/Kokoro-82M>, states Apache-2.0 for the model. The repository the files come from has a
+  `LICENSE` file, Apache-2.0, that names no holder; neither page names a licence for the single voices or the word list.
+- `model.onnx` and `voices.bin` are conversions that hexgrad did not publish (all of this read 2026-12-29, nothing run):
+  - `voices.bin`: by the README of the repository it is fetched from, made from hexgrad's `voices` with
+    `generate_voices_bin.py`, in `scripts/kokoro/v1.0` of <https://github.com/k2-fsa/sherpa-onnx> (Apache-2.0).
+  - `model.onnx`: the publisher's page, <https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html>, says that it is
+    from <https://github.com/taylorchu/kokoro-onnx/releases/tag/v0.2.0>, a repository under the MIT License. The README names
+    `add_meta_data.py` for the data added to it. Beyond that nobody says how the pinned file was made.
+  - Both are fetched from a repository under Apache-2.0, the same licence as hexgrad's.
+- The model card names two sets of recordings under CC BY that the model was trained on, among others: Koniwa (Japanese,
+  CC BY 3.0) and SIWIS (French, CC BY 4.0). Arslan uses none of the Japanese or French voices.
+  - `lexicon-us-en.txt`: by the publisher's script (`scripts/kokoro/v1.0/generate_lexicon_en.py` in k2-fsa/sherpa-onnx) made
+    from `us_gold.json` and `us_silver.json` of hexgrad/misaki (Apache-2.0) and two entries of its own, without espeak-ng.
+  - The script was read, not run again: that the file is its output is the publisher's word.
+- Not used, and not to be added: sherpa-onnx's own library, which contains espeak-ng (GPL-3.0), and `espeak-ng-data`.
 
 ## The Public Suffix List — inside the sidecar, as `tld/res/effective_tld_names.dat.txt` (0.1.64+)
 

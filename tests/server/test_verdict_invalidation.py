@@ -8,6 +8,7 @@ lie in a new place. Editing clears it back to "never tested".
 from __future__ import annotations
 
 import pytest
+from server import crypto
 from server.db.models import ProviderConfig
 from server.services import provider_config_service as svc
 
@@ -26,12 +27,13 @@ async def db(monkeypatch):
     await eng.dispose()
 
 
-async def _tested_row(db) -> ProviderConfig:
+async def _tested_row(db, *, key: str = "") -> ProviderConfig:
     row = ProviderConfig(label="A", provider="deepseek", model="deepseek-chat",
-                         base_url="", api_key="", is_primary=True)
-    svc.record_test_verdict(row, ok=True, detail=None)
+                         base_url="", api_key=crypto.encrypt(key) if key else "", is_primary=True)
     db.add(row)
     await db.commit()
+    await svc.record_test_verdict(db, row.id, svc.what_a_verdict_is_about(row), ok=True, detail=None)
+    await db.refresh(row)
     assert row.last_health == "ok"      # precondition, not the assertion
     return row
 
@@ -53,9 +55,10 @@ async def test_editing_what_the_test_exercised_clears_the_verdict(db, patch):
 
 async def test_a_failed_verdicts_reason_is_cleared_too(db):
     row = ProviderConfig(label="A", provider="deepseek", model="m", api_key="", is_primary=True)
-    svc.record_test_verdict(row, ok=False, detail="额度上限已触顶")
     db.add(row)
     await db.commit()
+    await svc.record_test_verdict(db, row.id, svc.what_a_verdict_is_about(row), ok=False, detail="额度上限已触顶")
+    await db.refresh(row)
 
     await svc.update_config(db, row.id, api_key="sk-a-different-key-1234")
     await db.refresh(row)
@@ -78,7 +81,7 @@ async def test_a_masked_key_echo_is_not_a_key_change(db):
     that echo as a new key would clear the verdict on every incidental save —
     and _looks_masked already stops it from overwriting the stored secret, so the
     two decisions have to agree."""
-    row = await _tested_row(db)
+    row = await _tested_row(db, key="sk-original-key-abcd")
     await svc.update_config(db, row.id, api_key=svc.mask_secret("sk-original-key-abcd"))
     await db.refresh(row)
     assert row.last_health == "ok", "a masked echo was mistaken for a new key"

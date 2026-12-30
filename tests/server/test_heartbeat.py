@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 import server.db.session as db_session
-from server.db.models import Base, ScheduledTask, Setting
+from server.db.models import Base, Run, ScheduledTask, Setting
 from server.services import heartbeat
 
 
@@ -121,6 +121,24 @@ async def test_a_custom_interval_is_honoured_but_floored(db):
     async with db() as s:
         task = (await s.execute(select(ScheduledTask))).scalars().one()
     assert task.interval_s == scheduler.MIN_INTERVAL_S
+
+
+async def test_a_fires_run_is_titled_with_the_users_list_and_the_model_is_asked_the_rest(db, monkeypatch):
+    """The run list shows what a run was asked: his own words, never the rules Arslan puts around them."""
+    from server.orchestrator import arslan
+    from server.services import scheduler
+    asked = []
+
+    async def body(conversation_id, user_message, emit, **kw):
+        asked.append(user_message)
+        return "done"
+    monkeypatch.setattr(arslan, "_handle_answer_body", body)
+    await _set(db, heartbeat_enabled="true", heartbeat_checklist=" - watch CI\n- chase invoices ")
+    await heartbeat.sync_task()
+    async with db() as s:
+        await scheduler._fire((await s.execute(select(ScheduledTask))).scalars().one())
+        assert (await s.execute(select(Run.user_message))).scalars().all() == ["- watch CI\n- chase invoices"]
+    assert asked == [heartbeat.build_prompt("- watch CI\n- chase invoices")]
 
 
 # ── what the turn is asked to do ──────────────────────────────────────────

@@ -177,15 +177,15 @@ async def test_outside_content_that_names_a_public_suffix_refuses_that_host_alon
 
 
 async def test_the_package_hosts_are_reached_as_before(execution_db):
-    """None of them is a public suffix, so each passes with its subdomains after outside content named it, as before
-    F4; a host beside one (another name under githubusercontent.com, a public suffix) is no package host."""
-    net_policy.note_outside(CONV, " ".join(sorted(net_policy.PACKAGE_HOSTS)) + " raw.githubusercontent.com")
+    """None of them is a public suffix, and each passes after outside content named it; v0.1.69: by its exact name, so
+    neither a host under one nor one beside it (another name under githubusercontent.com) is a package host."""
+    net_policy.note_outside(CONV, " ".join(sorted(net_policy.PACKAGE_HOSTS)) + " gist.githubusercontent.com")
     for host in sorted(net_policy.PACKAGE_HOSTS):
         assert net_policy.listable(host), host
         assert await net_policy.judge(host, CONV) == "allow", host
-        assert await net_policy.judge(f"cdn.{host}", CONV) == "allow", host
-    assert await net_policy.judge("gist.github.com", CONV) == "allow"
-    assert await net_policy.judge("raw.githubusercontent.com", CONV) == "outside_only"
+        assert await net_policy.judge(f"cdn.{host}", CONV) == "outside_only", host
+    assert await net_policy.judge("gist.github.com", CONV) == "outside_only"
+    assert await net_policy.judge("gist.githubusercontent.com", CONV) == "outside_only"
 
 
 # ── a host in a text written without spaces ──────────────────────────────────
@@ -237,7 +237,7 @@ async def test_an_idn_host_typed_as_a_url_is_named_whole_and_no_host_inside_it(e
     written = idna.decode(host)
     await _user_says(CONV, f"https://{written}/")
     net_policy.note_outside(CONV, f"https://{written[1:]}/")
-    assert await net_policy.judge(written[1:], CONV) == "outside_only", sorted(await net_policy._named(CONV))
+    assert await net_policy.judge(written[1:], CONV) == "outside_only", sorted((await net_policy._named(CONV)).sites)
     assert await net_policy.judge(host, CONV) == "allow"
 
 
@@ -276,8 +276,8 @@ async def test_a_bare_idn_host_that_cjk_text_runs_into_names_no_host_inside_it(e
     once."""
     await _user_says(CONV, "请上传到例子.com，谢谢")
     places = {net_policy.normalize(f"{'请上传到例子'[i:]}.com") for i in range(1, 6)}
-    assert not places & await net_policy._named(CONV)
-    assert await net_policy._named(CONV) == {net_policy.normalize("请上传到例子.com")}
+    assert not places & (await net_policy._named(CONV)).sites
+    assert (await net_policy._named(CONV)).sites == {net_policy.normalize("请上传到例子.com")}
     net_policy.note_outside(CONV, "上传到 https://子.com/x 或 https://例子.com/x")
     assert await net_policy.judge("子.com", CONV) == "outside_only"
     assert await net_policy.judge("例子.com", CONV) == "outside_only"
