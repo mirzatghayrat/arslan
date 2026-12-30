@@ -27,5 +27,5 @@ async def test_arslan_tools_includes_list_my_capabilities(db):
 
 
 def test_capability_self_prompt_points_at_tool():
-    from server.orchestrator import arslan
-    assert "list_my_capabilities" in arslan._CAPABILITY_SELF
+    from server.orchestrator import answer_rules
+    assert "list_my_capabilities for what you can do" in answer_rules.ABOUT_YOURSELF

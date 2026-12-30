@@ -4,17 +4,20 @@ replaced."""
 import re
 
 from server.orchestrator import answer_rules as rules
-from server.orchestrator import arslan
 
 
-def _intent() -> str:
-    found = [b for b in re.split(r"\n- ", arslan._CAPABILITY_SELF)[1:] if b.startswith("Before a task of several steps")]
+def _bullet(start: str) -> str:
+    found = [b for b in re.split(r"\n- ", rules.HOW_YOU_WORK)[1:] if b.startswith(start)]
     assert len(found) == 1
     return found[0]
 
 
-def test_goal_done_and_wont_do_come_first():
-    assert _intent().startswith("Before a task of several steps, settle the goal, what done looks like, and what you won't do.")
+def _intent() -> str:
+    return _bullet("Use the lightest means that gets there")
+
+
+def test_what_done_looks_like_comes_first():
+    assert _bullet("Before a task of several steps").startswith("Before a task of several steps, settle what done looks like.")
 
 
 def test_means_go_from_light_to_heavy_in_order():
@@ -26,19 +29,17 @@ def test_means_go_from_light_to_heavy_in_order():
 
 def test_a_heavier_step_is_proposed_a_named_one_done_and_a_card_is_the_proposal():
     line = _intent()
-    assert "A step heavier than the request implies is proposed in one line first, not done" in line
-    assert "a step the request names, on what it names, is just done" in line
-    assert "A confirmation card that is actually on screen for that step is the proposal: don't also ask in the chat" in line
-    assert "with nobody to answer, list it as a suggestion" in line          # background and goal runs see this block
+    assert "If it takes a heavier step than they asked for, do the rest, then propose that step in one line." in line
+    assert "A step they named is agreed." in rules.WHAT_THE_REQUEST_CALLS_FOR
+    assert "Don't ask in the chat for what a card asks, and don't ask permission for a step the request covers." in line
 
 
 def test_what_it_replaced_is_gone():
-    text = arslan._CAPABILITY_SELF
+    text = rules.ANSWER_STABLE_PREFIX
     for old in ("Go deeper, not bigger", "Installing software shows the user the command first",
                 "could mean two things (Claude Code"):
         assert old not in text, old
-    assert not hasattr(rules, "WORK_DEEPER_NOT_BIGGER")
-    assert len(rules.WORK_INTENT) < 760
+    assert len(_intent()) < 760
 
 
 def test_no_prompt_text_still_promises_a_card_for_every_install():

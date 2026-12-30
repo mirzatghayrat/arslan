@@ -340,9 +340,9 @@ async def test_the_short_prompts_models_are_not_checked(maker, monkeypatch, mode
 def test_a3_iron_rule_constant():
     # 0.1.48: background work exists now (0.1.42); the rule is that nothing is described as
     # running unless a tool call started it.
-    from server.orchestrator import arslan
-    assert "start_background_work" in arslan._NO_BACKGROUND_EXEC
-    assert "Never describe something as in progress" in arslan._NO_BACKGROUND_EXEC
+    from server.orchestrator import answer_rules
+    assert "except background work or a scheduled task that a tool really started" in answer_rules.HONESTY
+    assert "Don't say anything else is in progress, handed off or about to happen" in answer_rules.HONESTY
 
 
 # ---------------------------------------------------------------------------
@@ -350,10 +350,12 @@ def test_a3_iron_rule_constant():
 # ---------------------------------------------------------------------------
 
 
+NO_REPASTE = 'Refer to what you already gave ("same outline as above") and write out only what changed.'
+
+
 def test_pa4_no_repaste_rule_constant():
-    from server.orchestrator import arslan
-    assert "is never re-pasted whole" in arslan._NO_REPASTE
-    assert "same outline as above" in arslan._NO_REPASTE
+    from server.orchestrator import answer_rules
+    assert NO_REPASTE in answer_rules.WHAT_YOU_WRITE
 
 
 @pytest.mark.asyncio
@@ -369,7 +371,7 @@ async def test_pa4_answer_system_prompt_carries_no_repaste_rule(maker, monkeypat
 
     await arslan.handle_user_message("main", "随便聊聊", lambda e: None)
 
-    assert "is never re-pasted whole" in adapter.chat_calls[0]["system"]
+    assert NO_REPASTE in adapter.chat_calls[0]["system"]
 
 
 @pytest.mark.asyncio

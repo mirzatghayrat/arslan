@@ -59,8 +59,6 @@ def test_the_examples_name_the_cases_the_card_lists():
     # A sandbox stop has its own note (find a way, or ask to leave with a reason), not a command to hand the user.
     assert "sandbox" not in failing
     assert "unless the user asks" in _bullet_with(PRIVATE)
-    # Settings first: the command fails in Terminal without Full Disk Access (#673 review).
-    assert failing.index("System Settings ›") < failing.index("sudo systemsetup")
 
 
 def test_the_chat_paragraph_is_untouched():

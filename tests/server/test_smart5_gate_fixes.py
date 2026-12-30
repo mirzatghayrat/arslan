@@ -12,7 +12,7 @@ The bench (main 14b1bd81 against OpenClaw, both on deepseek-v4-flash) found thre
 """
 import pytest
 
-from server.orchestrator import arslan
+from server.orchestrator import answer_rules
 from tests.server import test_trajectory_golden as golden
 from tests.server.test_agent_status_requests import Resp, _run
 from tests.server.test_k5_closing_lines import CLOSING, _status
@@ -66,16 +66,16 @@ async def test_work_in_the_first_step_still_counts_later(monkeypatch):
 
 
 def test_the_version_line_sends_version_questions_to_my_status():
-    line = arslan._VERSION_LINE
-    assert "call my_status" in line and "never answer them from this line" in line
+    line = answer_rules.ABOUT_YOURSELF
+    assert "call my_status" in line and "never from this line or from memory" in line
     assert "use this line" not in line
 
 
 def test_the_retry_line_ends_the_guidance_and_not_a_workaround_that_worked():
-    rule = next(b for b in arslan._CAPABILITY_SELF.split("\n- ") if "When the environment blocks you" in b)
-    assert "end the guidance with one line in the reply's language: 'Tell me when it's done and I'll retry.'" in rule
-    assert "Any closing lines come after it." in rule
-    assert "When a way around the block already worked, there is nothing to retry: leave the line out." in rule
+    rule = next(b for b in answer_rules.HOW_YOU_WORK.split("\n- ") if "When something outside you is in the way" in b)
+    assert "End with \"Tell me when it's done and I'll retry.\" in their language" in rule
+    assert "unless another way already worked" in rule
+    assert rule.endswith("Any closing line comes after it.")
     assert "even when you found a way around it" not in rule
 
 
@@ -120,17 +120,11 @@ def test_the_closing_lines_step_aside_for_an_answer():
     assert "Skip it if the user asked a question and you only looked things up to answer it" in tool_loop._CLOSING_NOTE
 
 
-def _report_rule() -> str:
-    return next(b for b in arslan._CAPABILITY_SELF.split("\n- ") if "lead with the outcome, then the reason" in b)
-
-
 def test_answer_first_holds_after_looking_things_up():
-    rule = _report_rule()
-    assert "Looking things up doesn't change that: the reply is still the answer to what was asked, not all you found." in rule
-    assert rule.index("a short question gets one to three sentences") < rule.index("Looking things up doesn't change that")
+    assert ("Answer first. A short question gets one to three sentences, however much you looked up."
+            in answer_rules.WHAT_YOU_WRITE)
 
 
 def test_a_correction_gets_the_admission_and_a_short_right_answer():
-    rule = _report_rule()
-    assert ("give the right answer in one or two sentences, not a new report or a list, unless it's guidance for a "
-            "block or they asked for more") in rule
+    assert ("If you were wrong or hadn't checked, say so in a few words and give the right answer."
+            in answer_rules.WHAT_YOU_WRITE)

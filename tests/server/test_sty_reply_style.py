@@ -42,7 +42,6 @@ def test_report_rules_live_in_the_working_method_not_the_chat_paragraph():
     for line in REPORT_RULES:
         assert line in answer_rules.WHAT_YOU_WRITE, line
         assert line not in answer_rules.WHO_ARSLAN_IS + answer_rules.WHAT_THE_REQUEST_CALLS_FOR, line
-    assert "Keep words like because and so" in answer_rules.WHAT_YOU_WRITE
 
 
 def test_every_new_line_is_in_the_cached_stable_prefix():

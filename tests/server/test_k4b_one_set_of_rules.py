@@ -60,9 +60,9 @@ async def test_the_description_offers_background_as_the_same_work_elsewhere(exec
 
 
 def test_how_you_work_no_longer_sends_multi_step_work_away():
-    from server.orchestrator.arslan import _CAPABILITY_SELF
-    assert _pushes(_CAPABILITY_SELF) == []
-    assert "start_background_work" in _CAPABILITY_SELF and "same work" in _CAPABILITY_SELF
+    """When to use it is the tool's own description's to say (the test above); the prompt sends nothing there."""
+    from server.orchestrator.answer_rules import ANSWER_STABLE_PREFIX
+    assert _pushes(ANSWER_STABLE_PREFIX) == [] and "start_background_work" not in ANSWER_STABLE_PREFIX
 
 
 @pytest.mark.parametrize("queued", [False, True])

@@ -31,9 +31,8 @@ async def maker(tmp_path, monkeypatch):
 def test_arslan_system_is_one_agent_with_no_team():
     """0.1.48: one Arslan. The identity prompt names Arslan and never mentions a team,
     specialists or spawns (it used to describe coordinating 'a team of specialist spawns')."""
-    s = arslan._ARSLAN_SYSTEM.lower()
-    assert "arslan" in s and "user's language" in s
     stable = arslan._ANSWER_STABLE_PREFIX.lower()
+    assert stable.startswith("you are arslan,") and "reply in the user's language" in stable
     assert not any(word in stable for word in ("spawn", "specialist", "teammate", "your team", "分身"))
 
 

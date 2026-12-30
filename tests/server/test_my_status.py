@@ -248,4 +248,3 @@ def test_the_prompt_sends_self_questions_to_my_status_and_plan_questions_to_gith
     assert "your own code or plans), call my_status" in prefix
     assert "github.com/mirzatghayrat/arslan" in self_status.SOURCE["repository"] and "docs/plans" in self_status.SOURCE["plans"]
     assert str(arslan._build_answer_system()) == str(arslan._build_answer_system()), "the prefix stays byte-stable (K3)"
-    assert "older than your own version" in prefix

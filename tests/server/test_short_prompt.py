@@ -56,7 +56,7 @@ async def test_the_answers_wording_stands_on_the_short_prompt(monkeypatch, said)
     result, adapter = await _turn(monkeypatch, SHORT, [said, "Another answer."])
     assert result["final"] == said and len(adapter.calls) == 1 and result["short_prompt"] is True
     assert adapter.calls[0]["system"].startswith(answer_rules.SHORT_STABLE_PREFIX)
-    assert answer_rules.WEB_HEADER not in adapter.calls[0]["system"]
+    assert answer_rules.YOUR_TOOLS not in adapter.calls[0]["system"]
 
 
 @pytest.mark.parametrize("said", GUARDED)

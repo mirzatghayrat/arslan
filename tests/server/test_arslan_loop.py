@@ -172,9 +172,9 @@ async def test_arslan_answer_prompt_has_web_tool_guidance(maker, monkeypatch):
     await arslan.handle_user_message("main", "今天的新闻", _events([]))
     sys = captured["system"]
     assert "web_search" in sys
-    assert "MUST" in sys                       # "you MUST actually CALL web_search"
-    assert "INSTEAD of fabricating" in sys     # reconciled with anti-fabrication
-    assert "ACT, don't narrate" in sys         # forbid ending a turn with "I'll search"
+    assert "call web_search, even when you think you know" in sys
+    assert "Don't guess, and don't tell them to look it up" in sys      # reconciled with anti-fabrication
+    assert "Act in this reply. Never end with a promise" in sys         # forbid ending a turn with "I'll search"
     # The date is still given (no search needed for 'now'); since K3 it rides in the turn's
     # reference block at the start of the request, not in the cached system prompt.
     assert "Current date" in str(captured["user"]) and "Current date" not in sys
