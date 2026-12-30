@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 import httpx
 from arslan.aio import within
-from server.orchestrator.llm_errors import CONTEXT, SPEND_LIMIT
+from server.orchestrator.llm_errors import CONTEXT, SPEND_LIMIT, refusal
 
 # Injectable for tests (fake clock / no real waiting).
 sleep = asyncio.sleep
@@ -101,7 +101,7 @@ def classify(exc: BaseException) -> tuple[str, int | None] | None:
             return "balance", status
         if status in (401, 403):
             return "auth", status
-        if status in (400, 413, 422) and (CONTEXT.search(text) or "too many tokens" in text.lower()):
+        if status in (400, 413, 422) and (CONTEXT.search(said := refusal(exc)) or "too many tokens" in said.lower()):
             return "context", status
         if status in (400, 422) and _PROTOCOL.search(text):
             return "protocol", status
@@ -140,13 +140,14 @@ def _excerpt(exc: BaseException) -> str:
     return (text or type(exc).__name__)[:500]
 
 
-async def call_with_recovery(request, state: TurnRecovery, *, remaining_s=None):
+async def call_with_recovery(request, state: TurnRecovery, *, remaining_s=None, once: bool = False):
     """Run request() (a zero-arg coroutine factory) with classified retries.
 
     Retries rate/server failures with backoff (Retry-After honoured), our own
     timeout once; never retries balance/auth/input/context/protocol (the caller
     owns context compaction and protocol degradation). Waiting never exceeds
-    the remaining wall budget; the per-turn breaker bounds everything."""
+    the remaining wall budget; the per-turn breaker bounds everything. `once`:
+    a server failure is not retried either (a request sent on a guess)."""
     attempts, waited = 0, 0.0
     server_retries = stall_retries = 0
     while True:
@@ -165,7 +166,7 @@ async def call_with_recovery(request, state: TurnRecovery, *, remaining_s=None):
                 raise
             kind, status = found
             delay = None
-            if kind in ("rate", "server") and server_retries < MAX_SERVER_RETRIES:
+            if kind in ("rate", "server") and server_retries < MAX_SERVER_RETRIES and not (once and kind == "server"):
                 server_retries += 1
                 hinted = retry_after(exc)
                 delay = (min(hinted, MAX_RETRY_AFTER_S) if hinted is not None

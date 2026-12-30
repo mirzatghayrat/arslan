@@ -1478,7 +1478,8 @@ def _in_turn_tokens(state: TurnState, *, floor: int) -> tuple[int, int] | None:
         return None
     fits = getattr(state.recovery, "fits", None)
     room = _room(state.adapter, window)
-    bound = min(room, fits or room) - _overhead(state.system, state.schemas)
+    # A server of the user's own: its window is a guess, so what a refusal showed counts alone.
+    bound = (fits if fits and source == "local" else min(room, fits or room)) - _overhead(state.system, state.schemas)
     if fits is None and source != "learned" and (
             bound * _rendered_size(state.convo) <= floor * _rendered_tokens(state.convo)):
         return None
