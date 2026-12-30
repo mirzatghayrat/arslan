@@ -1,6 +1,6 @@
-"""How much of a tool result a turn gives the model where the provider doesn't clear old results itself: by the turn's
-bound in tokens, so that four reads made side by side fit in it whole, even where every character is a token (Chinese).
-"""
+"""How much of a tool result a turn gives the model where the provider doesn't clear old results itself: by what the turn
+is trimmed to, in tokens, so that four reads made side by side are still there at the next step, even where every
+character is a token (Chinese)."""
 import json
 from types import SimpleNamespace
 
@@ -50,8 +50,9 @@ def test_a_result_is_a_quarter_of_the_room_less_its_frame(room, chars):
 
 
 @pytest.mark.parametrize("window, prompt_and_tools, chars", [
-    (32_000, 10_000, 8_000), (64_000, 10_000, 8_000), (128_000, 10_000, 18_427), (128_000, 25_000, 14_677),
-    (200_000, 25_000, 19_500), (262_144, 25_000, 19_500), (1_000_000, 25_000, 19_500)])
+    (32_000, 10_000, 8_000), (64_000, 10_000, 8_000), (128_000, 10_000, 12_027), (128_000, 25_000, 8_277),
+    (200_000, 25_000, 19_500), (262_144, 25_000, 19_500), (1_000_000, 25_000, 19_500),
+    (1_000_000, 90_000, 8_250)])                                    # half the bound is more than what a trim takes off it
 def test_the_sum_in_the_docstring(monkeypatch, window, prompt_and_tools, chars):
     monkeypatch.setattr(memory, "_window_of", lambda adapter: (window, "table", False))
     state = _state(Cloud(monkeypatch, 1, **MIDDLE).adapter)
@@ -77,7 +78,7 @@ def test_the_largest_result_can_be_replayed_in_the_next_turn(frame):
     assert len(frame("x" * (top + 500))) > turn_tools.STORED_RESULT_CHARS
 
 
-@pytest.mark.parametrize("where, least, most", [(MIDDLE, 12_000, 20_000), (LARGE, 18_000, 20_000), (RELAY, 7_000, 8_500)],
+@pytest.mark.parametrize("where, least, most", [(MIDDLE, 11_000, 16_000), (LARGE, 18_000, 20_000), (RELAY, 7_000, 8_500)],
                          ids=["128k", "1M", "nobody states it"])
 async def test_four_long_chinese_results_side_by_side_arrive_and_fit(monkeypatch, where, least, most):
     cloud = Cloud(monkeypatch, 10**9, replies=[_batch()], **where)
@@ -92,31 +93,47 @@ async def test_four_long_chinese_results_side_by_side_arrive_and_fit(monkeypatch
 async def test_a_result_that_just_fits_uncut_fits_four_times_over(monkeypatch):
     adapter = Cloud(monkeypatch, 1, **MIDDLE).adapter
     state = _state(adapter)
-    state.system = "word" * 45_000
+    state.system = "word" * 15_000
     tool_loop._fit_history(state, [])
     chars = context_window.current().result_chars
     batch = [trajectory.assistant("", [{"id": f"c{i}", "name": "read_file", "arguments": {"path": "a/long/name.md"},
                                         "arguments_raw": '{"path": "a/long/name.md"}'} for i in range(4)]),
              *(trajectory.tool_result(f"c{i}", "read_file", untrusted.wrap_tool_output("\u6c49" * chars)) for i in range(4))]
     assert 8_000 < chars < 19_500
-    bound, _trim_to = tool_loop._in_turn_tokens(state, floor=0)
-    assert bound - 2_000 < _rendered_tokens(batch) <= bound
+    _bound, trim_to = tool_loop._in_turn_tokens(state, floor=0)
+    assert trim_to - 2_000 < _rendered_tokens(batch) <= trim_to
+
+
+@pytest.mark.parametrize("where", [MIDDLE, LARGE], ids=["128k", "1M"])
+def test_four_results_side_by_side_are_still_there_at_the_next_steps(monkeypatch, where):
+    state = _state(Cloud(monkeypatch, 1, **where).adapter, convo=[trajectory.request("the question")])
+    state.system = "word" * 10_000
+    tool_loop._fit_history(state, [])
+    full = "\u6c49" * context_window.current().result_chars
+    for step, count in enumerate((4, 1, 1)):
+        calls = [f"{step}{i}" for i in range(count)]
+        state.convo += [trajectory.assistant("", [{"id": c, "name": "read_file", "arguments": {}, "arguments_raw": "{}"}
+                                                  for c in calls]),
+                        *(trajectory.tool_result(c, "read_file", untrusted.wrap_tool_output(full)) for c in calls)]
+        state.pending_feedback = count + 1
+        tool_loop._fit_history(state, [])
+    assert sum(full in m["content"] for m in state.convo if m["role"] == "tool") == 6
 
 
 def test_the_prompt_and_the_tools_are_taken_off(monkeypatch):
     state = _state(Cloud(monkeypatch, 1, **MIDDLE).adapter)
-    state.system = "word" * 40_000
+    state.system = "word" * 10_000
     tool_loop._fit_history(state, [])
     before = context_window.current().result_chars
-    state.system, state.schemas = "word" * 44_000, [{"type": "function", "function": {"name": "a", "description": "word" * 4_000}}]
+    state.system, state.schemas = "word" * 14_000, [{"type": "function", "function": {"name": "a", "description": "word" * 4_000}}]
     tool_loop._fit_history(state, [])
     assert 2_000 <= before - context_window.current().result_chars < 2_020
 
 
 def test_after_a_refusal_the_results_go_by_what_fitted(monkeypatch):
-    state = _state(Cloud(monkeypatch, 1, **LARGE).adapter, fits=44_000)
+    state = _state(Cloud(monkeypatch, 1, **LARGE).adapter, fits=88_000)
     tool_loop._fit_history(state, [])
-    assert context_window.current().result_chars == 10_500
+    assert context_window.current().result_chars == 11_500
 
 
 async def test_a_turn_that_loses_claudes_clearing_goes_by_the_same_rule():

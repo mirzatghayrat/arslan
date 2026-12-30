@@ -1474,12 +1474,18 @@ def _turn_room(state: TurnState) -> tuple[int, int, str] | None:
             window, source)
 
 
+def _trimmed_to(bound: int, window: int) -> int:
+    """What the turn's history is trimmed to once it is past `bound`: a lot at once (`_in_turn_tokens`)."""
+    from arslan.llm import model_windows
+    return max(bound // 2, bound - model_windows.clear_at_least(window))
+
+
 def _limit_results(state: TurnState) -> None:
-    """The turn's next tool results, where it is trimmed here: by its room (context_window.limits_for), also when the
-    provider refused to clear old ones in the middle of the turn."""
+    """The turn's next tool results, where it is trimmed here: by what a trim leaves (context_window.limits_for), also when
+    the provider refused to clear old ones in the middle of the turn."""
     from server.orchestrator import context_window, memory
     turn = _turn_room(state)
-    context_window.use(memory.limits_for_adapter(state.adapter, room=turn and turn[0], server_trims=False))
+    context_window.use(memory.limits_for_adapter(state.adapter, room=turn and _trimmed_to(*turn[:2]), server_trims=False))
 
 
 def _in_turn_tokens(state: TurnState, *, floor: int) -> tuple[int, int] | None:
@@ -1492,7 +1498,6 @@ def _in_turn_tokens(state: TurnState, *, floor: int) -> tuple[int, int] | None:
     local server's 8k window keeps today's character bound exactly. Not so where the provider refused a request for its
     length (`fits`, this turn; a "learned" window, an earlier one): characters say too little there (in Chinese each is
     about a token), so the token bound holds however small."""
-    from arslan.llm import model_windows
     if (turn := _turn_room(state)) is None:
         return None
     bound, window, source = turn
@@ -1500,7 +1505,7 @@ def _in_turn_tokens(state: TurnState, *, floor: int) -> tuple[int, int] | None:
             bound * _rendered_size(state.convo) <= floor * _rendered_tokens(state.convo)):
         return None
     bound = max(2_000, bound)
-    return bound, max(bound // 2, bound - model_windows.clear_at_least(window))
+    return bound, _trimmed_to(bound, window)
 
 
 def _fit_history(state: TurnState, notes: list[str]) -> None:

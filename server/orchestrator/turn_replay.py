@@ -240,7 +240,9 @@ def _has_credential(message: dict) -> bool:
 async def capture(request, state, *, outside: bool, took_in: bool, known_local: bool) -> str | None:
     """The turn's native messages and receipt for arslan_messages.native_turn (JSON), or None where they can't be
     replayed. `outside` / `took_in` / `known_local`: whether the turn was marked / these messages hold outside content /
-    it took in only what is on INB2's allowlist; a later turn that sends it natively goes by them (`marks`)."""
+    it took in only what is on INB2's allowlist; a later turn that sends it natively goes by them (`marks`). A turn whose
+    results are over STORED_TURN_CHARS in all goes into later turns as text: its reply and each call's outcome line with its
+    result, of which the oldest calls' are dropped first and only their lines stay (turn_tools.results)."""
     from server.orchestrator import turn_tools
     adapter, convo, request_message = state.adapter, state.convo, state.current_request
     target = _provider_target(adapter) if not getattr(state.recovery, "legacy", False) else None

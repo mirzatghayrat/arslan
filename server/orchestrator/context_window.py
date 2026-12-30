@@ -182,20 +182,22 @@ def limits_for(window: int | None, *, source: str = "table", server_trims: bool 
     Where the provider clears old tool results itself (`model_step._server_trims`: Claude's native path): the tool result
     with the window, `turn_tools`' block with the history budget (×2 at the 48k cap).
 
-    Everywhere else the turn is trimmed here, at `room` estimated tokens (`tool_loop._turn_room`), and only the result
-    grows, to what lets a full batch of reads made side by side (parallel_reads.CONCURRENCY) fit whole when every
-    character is a token, as in Chinese:
+    Everywhere else the turn is trimmed here, and only the result grows. `room` is what a trim leaves of the turn's history,
+    in estimated tokens (`tool_loop._trimmed_to`). A full batch of reads made side by side (parallel_reads.CONCURRENCY) fits
+    in it whole when every character is a token, as in Chinese, so it is still there at the next step:
 
         trigger = min(160,000, 80% of the window)                                   model_windows.in_turn_trigger
         input   = min(trigger, max(half the window, 90% of what the answer's limit leaves of it))     model_step._room
-        room    = input - system prompt - tools
+        bound   = input - system prompt - tools                                               tool_loop._turn_room
+        room    = max(half the bound, bound - a quarter of the trigger)          model_windows.clear_at_least
         result  = room / 4 - RESULT_FRAME characters, from 8,000 to 19,500
 
-    With an answer of up to 32,768 and 10,000 tokens of prompt and tools: 8,000 at a window of 32k and 64k, 18,427 at 128k
-    (14,677 with 25,000 tokens of them), 19,500 from 200k on. A reply with more reads than that is delivered whole while it
-    fits, else its oldest results are left out and the model is told (`tool_loop._fit_history`). The top is turn_tools.STORED_RESULT_CHARS less the frame:
-    past it a turn can't be sent again as it was, and the next one pays for it anew. A window nobody states ("default") or
-    a server of the user's own ("local") keeps 8,000: a guess widens nothing."""
+    With an answer of up to 32,768 and 10,000 tokens of prompt and tools: 8,000 at a window of 32k and 64k, 12,027 at 128k
+    (8,277 with 25,000 tokens of them), 19,500 from 200k on. A reply with more reads than that is delivered whole while it
+    fits the bound, else its oldest results are left out and the model is told (`tool_loop._fit_history`). The top is
+    turn_tools.STORED_RESULT_CHARS less the frame: past it a turn can't be sent again as it was, and the next one pays for
+    it anew. A window nobody states ("default") or a server of the user's own ("local") keeps 8,000: a guess widens
+    nothing."""
     if window is None:
         return Limits()
     if not server_trims:
