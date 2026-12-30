@@ -247,7 +247,7 @@ async def test_a_file_without_a_sign_in_is_read_edited_and_written_whole(home, n
     "# https://someone:FAKE@a.example", "# https://a.example/?q=FAKE", "; //a.example/:_authToken=FAKE", "# use FAKE1330aaaa now",
     "# kQzWvTnRbYpLmXcHsJgF and FAKE", "# QwErTyUi and FAKE", "# room 482139 for FAKE", "# \u5bc6\u7801 FAKE", "# \u5bc6\u7801\uff0cFAKE",
     "# Kennwort FAKE", "# Zugangsdaten FAKE", "# contrase\u00f1a FAKE", "# la clave es FAKE", "# jeton FAKE", "# \u30d1\u30b9\u30ef\u30fc\u30c9 FAKE",
-    "# \u79d8\u94a5 FAKE", "# \u6388\u6743\u7801 FAKE", "# \u767b\u5f55\u7528 FAKE"])
+    "# \u79d8\u94a5 FAKE", "# \u79d8\u53f7 FAKE", "# \u6388\u6743\u7801 FAKE", "# \u767b\u5f55\u7528 FAKE"])
 async def test_a_comment_that_could_hold_a_sign_in_is_hidden_whole_and_the_refusal_says_so(home, comment):  # noqa: F811
     (home / "app").mkdir()
     text = f"save-exact=true\n{comment}\nfund=false\n"
@@ -266,7 +266,8 @@ async def test_a_comment_that_could_hold_a_sign_in_is_hidden_whole_and_the_refus
     (".pypirc", "[acme]\nusername = someone\npassword = 24.12.1980\n"), (".pypirc", "[acme]\nusername = someone\n  password: 24.12.1980\n"),
     (".npmrc", "_authToken=24.12.1980\n"), (".npmrc", "//a.example/:_password=24.12.1980\n"),
     (".yarnrc.yml", "npmAuthToken: 24.12.1980\n"), (".yarnrc.yml", "npmScopes:\n  acme:\n    npmAuthToken: 24.12.1980\n"),
-    (".yarnrc.yml", "npmRegistries:\n  a:\n    token: 24.12.1980\n    secret: \"24.12.1980\"\n"), (".yarnrc.yml", "x:\n  _auth: 24.12.1980\n")])
+    (".yarnrc.yml", "npmRegistries:\n  a:\n    token: 24.12.1980\n    secret: \"24.12.1980\"\n"), (".yarnrc.yml", "x:\n  _auth: 24.12.1980\n"),
+    (".yarnrc.yml", "my-password: 24.12.1980\n"), (".pypirc", "[acme]\nusername = someone\n  my-password = 24.12.1980\n")])
 async def test_a_date_as_a_password_is_hidden(home, name, text):  # noqa: F811
     (home / "app").mkdir()
     (at := home / "app" / name).write_text(text)
