@@ -84,7 +84,7 @@ async def test_a_call_has_the_voice_he_picked_and_keeps_it(phone, wdb):
     async with wdb() as db:
         await db.merge(Setting(key="voice_english", value="nobody"))
         await db.commit()
-    assert await kokoro.chosen() == "am_fenrir"
+    assert await kokoro.picked() is None
     await hung_up(second)
 
 

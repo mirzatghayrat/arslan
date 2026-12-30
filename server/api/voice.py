@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from server.auth import require_auth
 from server.db.session import get_session
 from server.services.voice import call as calls
-from server.services.voice import ear_model, google, kokoro
+from server.services.voice import ear_model, google, kokoro, own_server
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -49,7 +49,16 @@ async def line(conversation: str = Body(max_length=50), line: Literal["still_the
 
 @router.get("/voice/options")
 async def options(db: AsyncSession = Depends(get_session)):
-    return {"keys": await google.keys(db), "voices": list(google.VOICES), "chosen": await google.picked_id(db)}
+    """`server`: the name of his own speech server if he said yes to one, whether it is up or not. He says it in the Mac's
+    window, over the shell, and nowhere here."""
+    return {"keys": await google.keys(db), "voices": list(google.VOICES), "chosen": await google.picked_id(db),
+            "server": own_server.name()}
+
+
+@router.get("/voice/default")
+async def default(lang: str = Query("", max_length=20)):
+    """Whether the default voice would speak in a call in this language. When he picked another, nobody is asked about."""
+    return {"speaks": await calls.by_default(lang)}
 
 
 async def _ear(db: AsyncSession) -> dict:
