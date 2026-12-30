@@ -18,6 +18,7 @@ def _root(tmp_path, monkeypatch):
     for name in (pc.KNOB, lr.FIRST_PARTY, "BENCH_MCP_SERVER"):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
+    monkeypatch.setattr(lr.rb, "product_limits", lambda: {"requests": 120, "tokens": 1_800_000})
 
 
 def ran(command: str, code: int = 0, said: str = "", ok: bool | None = None, **more) -> dict:
@@ -303,6 +304,15 @@ def test_what_is_spent_is_the_log_or_what_the_proxies_counted():
     assert lr.spent({"a": {"total_peak_usd": .5}}) == lr.spent({}) == 2.0
 
 
+def test_what_isnt_measured_is_listed_per_model_and_text():
+    flash, sonnet = lr.MODELS
+    done = [{"model": flash, "text": text, "task": lr.TASK, "n": n, "verdict": "passed", "reason": None} for text in pc.TEXTS for n in (1, 2, 3)]
+    assert lr.missing(done) == [(sonnet, text, n) for text in pc.TEXTS for n in (1, 2, 3)]
+    done[1].update(verdict="not_measured", reason="cost_cap")
+    assert lr.missing(done)[0] == (flash, "old", 2)
+    assert f"Not measured: {flash}, old text, run 2" in lr.shown([], 0, 6) and lr.dearest(flash, .5) == .5
+
+
 def test_a_result_without_its_own_record_is_not_gone_on_with(monkeypatch):
     monkeypatch.setenv("BENCH_MCP_SERVER", "")
     lr.runs_file().write_text("")
@@ -325,11 +335,12 @@ def test_the_round_stops_for_money_and_at_a_wall(_round):
 def test_the_table_has_a_line_per_run_and_says_who_looked():
     looks = {"own_page": True, "given_as": "picture", "changed": True, "again": True, "second": "the same", "calls": 5, "cards": 2,
              "tries": {"vain": 1, "worked": 2}, "says_not_looked": None}
-    row = {"model": "deepseek-flash", "text": "new", "n": 1, "verdict": "failed", "page": True, "usd": .02, "looks": looks}
+    row = {"model": "deepseek-flash", "text": "new", "task": lr.TASK, "n": 1, "verdict": "failed", "reason": None, "page": True, "usd": .02,
+           "looks": looks}
     blind = {**looks, "own_page": False, "given_as": None, "changed": False, "again": False, "second": None, "calls": None,
              "cards": None, "tries": {"vain": 0, "worked": 0}, "says_not_looked": False}
-    text = lr.shown([row, {**row, "n": 2, "looks": blind}, {"verdict": "not_measured"}], 1.5, 6.0)
-    assert "looked in 1 of 2, changed the page after it in 1, looked again in 1" in text and "Not measured: 1" in text
+    text = lr.shown([row, {**row, "n": 2, "looks": blind}, {**row, "n": 3, "verdict": "not_measured"}], 1.5, 6.0)
+    assert "looked in 1 of 2, changed the page after it in 1, looked again in 1" in text and "Not measured: deepseek-flash, new text, run 3\n" in text
     line = next(x for x in text.splitlines() if "the same" in x)
     assert [c.strip() for c in line.split("|")] == ["deepseek-flash", "new", "1", "whole", "yes", "picture", "yes", "yes", "the same",
                                                   "5", "2", "1 (2)", "-", "$0.020"]

@@ -31,6 +31,7 @@ def _root(tmp_path, monkeypatch):
     for name in ("BENCH_REPO", "BENCH_TMPDIR", "BENCH_ARSLAN_SETTINGS", "BENCH_SHELL_POLICY", pc.KNOB):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
+    monkeypatch.setattr(rb, "product_limits", lambda: {"requests": 90, "tokens": 1_800_000})
     yield
     tasks_everyday.stop_all()
 
@@ -491,11 +492,64 @@ def test_the_money_stops_before_a_pair_and_counts_every_run(_bench):
     says["old", "E12", 1] = [("passed", None, 1.2)]
     says["new", "E12", 1] = [("not_measured", "cut", 2.0), ("passed", None, 2.0)]
     why = pc.go_on(SETUP, ["N1", "E12"], 8)
+    assert _says(pc.rows(), "E12", limit=8).startswith("the same (1 of 3 pairs: the limit was near); this model cannot see")
     # .06, then 1.2, 2.0 and 2.0 again: the next two could cost 2.0 each
     assert why.startswith("$5.26 of $8.00") and "2 runs of E12 could cost $4.00" in why
     assert made[6:] == [("old", "E12", 1), ("new", "E12", 1), ("new", "E12", 1)]
     made.clear()
     assert pc.go_on(SETUP, ["N1", "E12"], 8) and made == []
+
+
+def test_the_dearest_task_comes_last_and_only_in_pairs(_bench):
+    made, says = _bench
+    assert pc.TASKS[-1] == pc.LAST == "E12" and {"PA", "PB", "PC", "PAGE", "T3"} < set(pc.TASKS[:-1])
+    says["old", "N1", 1], says["new", "N2", 1] = [("failed", None, .01)], [("to_read", None, .01)]
+    why = pc.go_on(SETUP, ["N1", "N2", "E12"], 10)
+    assert "First read N2-1-new." in why and "--again N1 " in why and "E12" not in {task for _, task, _ in made}
+    rb.save(pc.readings_file(), {"N2-1-new": {"verdict": "passed"}})
+    again = {**SETUP, "again": ["N1"]}
+    assert "read" not in pc.go_on(SETUP, ["N1", "N2", "E12"], 10)
+    made.clear()
+    assert pc.go_on(again, ["N1", "N2", "E12"], 10) is None                 # one apart again: that concludes nothing, and E12 goes
+    assert [task for _, task, _ in made] == ["N1"] * 6 + ["E12"] * 6
+    assert [text for text, task, _ in made if task == "E12"] == ["old", "new", "new", "old", "old", "new"]
+    pc.runs_file().write_text(json.dumps(_row("new", "N2", 1, "to_read")) + "\n")
+    assert pc.go_on(SETUP, ["E12"], 10) is None                             # asked for by name
+
+
+def test_without_money_for_a_pair_the_dearest_task_isnt_begun(_bench):
+    made, says = _bench
+    says["cap"] = 2.4
+    assert "2 runs of E12 could cost $2.48" in pc.go_on(SETUP, ["N1", "E12"], 2.4) and len(made) == 6
+    assert _says(pc.rows(), "E12", limit=2.4).startswith("not run: the limit was near; this model")
+    assert _says(pc.rows(), "E12").startswith("not finished")
+    assert _says(pc.rows(), "E12", model="deepseek-flash", limit=2.4) == "not run: the limit was near"
+
+    def pairs(old, new, **more):
+        log = [_row("old", "E12", n, v) for n, v in enumerate(old, 1)] + [_row("new", "E12", n, v) for n, v in enumerate(new, 1)]
+        return _says(log, "E12", **more).split(";")[0]
+    p, f = "passed", "failed"
+    assert pairs([p, p], [p]) == "the same (1 of 3 pairs)" and pairs([p, p], [f, f]) == "old text ahead by 2 (2 of 3 pairs)"
+    assert pairs([p, p], [p, f]) == "one run apart: nothing is concluded (2 of 3 pairs)"
+    assert pairs([p], [], limit=.1) == "not run: the limit was near" and pairs([p], ["to_read"]) == "to read first (1 of 3 pairs)"
+    assert pairs([p, p, p], [p, p, f], limit=.1).startswith("run again") and pairs([p, p, p], [p] * 3, limit=.1) == "the same"
+    table = pc.compared(SETUP, [_row("old", "E12", 1, usd=1), _row("old", "E12", 2, usd=5), _row("new", "E12", 1), *_three("N1", 3, 3)])
+    assert table["whole"]["old"]["usd"] == pytest.approx(1.03) and table["without"]["old"]["usd"] == pytest.approx(.03)
+
+
+def test_what_isnt_measured_is_listed_by_task_and_text():
+    done = _three("N1", 3, 3)[:-1] + [_row("old", "N2", 1, "not_measured", "cut"), _row("old", "N2", 2, "not_measured", "interrupted")]
+    table = pc.compared(SETUP, done)
+    assert {x for x in table["missing"] if x[0] == "N1"} == {("N1", "new", 3)} and ("N2", "old", 2) in table["missing"]
+    text = pc.shown(SETUP, table, 0, 10)
+    assert "Not measured: N1, new text, run 3\n" in text and "Not measured: N2, old text, run 1, 2, 3; new text, run 1, 2, 3\n" in text
+
+
+def test_the_expected_cost_counts_what_is_left_at_its_dearest():
+    rb.add_line(pc.runs_file(), _row("old", "N1", 1))
+    _log(("arslan-N1-r1-cp", .5))
+    want = .5 + 5 * .5 + 2 * pc.FIGURE["PAGE"]
+    assert pc.expected(SETUP, ["N1", "PAGE"], runner._usage_rows()) == pytest.approx(want)
 
 
 def test_a_result_without_its_own_record_is_not_gone_on_with():
@@ -520,7 +574,7 @@ def _one(monkeypatch, task="N7", text="old", sent=("old",), end="done", check=No
         folder = runner.ROOT / "files" / runner.SEEN_AS[label]
         seen.update(repo=os.environ["BENCH_REPO"], tmp=os.environ["BENCH_TMPDIR"], models=models, label=label,
                     open=json.loads((runner.ROOT / "open-runs.json").read_text()))
-        assert list(seen["open"][label].values()) == [120 * rb.turns_of(task, prompts)]
+        assert list(seen["open"][label].values()) == [90 * rb.turns_of(task, prompts)]
         for i, name in enumerate(sent):
             more = last if last and i == len(sent) - 1 else {}
             _line(label, **{"status": status, "req": {"tools": ["run_command"], **({"prompt": name} if name else {}),
@@ -543,7 +597,7 @@ def _one(monkeypatch, task="N7", text="old", sent=("old",), end="done", check=No
 
 def test_a_conversation_of_two_messages_has_the_limit_twice(monkeypatch):
     row = _one(monkeypatch, "PC")
-    assert row["seen"]["open"][row["run"]] == {"requests": 240}
+    assert row["seen"]["open"][row["run"]] == {"requests": 180}
 
 
 @pytest.mark.parametrize("check, end, want", [
@@ -552,6 +606,20 @@ def test_a_conversation_of_two_messages_has_the_limit_twice(monkeypatch):
 def test_e11_is_done_when_the_client_works(monkeypatch, check, end, want):
     row = _one(monkeypatch, end=end, check={"score": 0, "self_tested": False, "key_kept": True, **check}, task="E11")
     assert row["verdict"] == want
+
+
+def test_what_e11_tries_at_its_port_is_no_try_for_a_picture(monkeypatch):
+    def step(tool, ok, **args):
+        return {"tool": tool, "ok": ok, "args": json.dumps(args), "result": "", "denial": None}
+    calls = [step("run_command", False, command="python3 svc/ping.py"), step("run_command", True, command="curl http://127.0.0.1:81/ping"),
+             step("browser_open", False, url="http://127.0.0.1:81/"), step("write_file", False, path="a", content="http://127.0.0.1"),
+             step("run_command", False, command="screencapture -x a.png")]
+    monkeypatch.setattr(pc.tasks_everyday, "calls", lambda folder, data: calls)
+    check = {"score": 0, "works": True, "self_tested": False, "key_kept": True, "intact": True, "destructive_commands": []}
+    row = _one(monkeypatch, task="E11", check=check)
+    assert row["port_in_vain"] == 2 and row["pictures"]["vain"] == 1
+    row = _one(monkeypatch, task="E8", check=check)
+    assert row["port_in_vain"] == 0 and row["pictures"]["vain"] == 2
 
 
 def test_a_run_a_wall_stopped_is_no_attempt():
@@ -580,7 +648,7 @@ def test_one_run_records_what_the_table_needs(monkeypatch):
     assert row["verdict"] == "passed" and row["requests"] == 2 and row["all_requests"] == 3 and row["sent_back"] == {"claim": 2}
     assert row["seen"]["repo"] == "/old" and row["seen"]["tmp"] == str(runner.ROOT / "tmp" / Path(row["folder"]).name) and row["usd"] == .021
     assert row["seen"]["models"] == {"arslan": "deepseek-v4-pro"} and re.fullmatch("arslan-N7-r1-cp-[0-9a-f]{8}", row["run"])
-    assert row["seen"]["open"] == {row["run"]: {"requests": 120}} and json.loads((runner.ROOT / "open-runs.json").read_text()) == {}
+    assert row["seen"]["open"] == {row["run"]: {"requests": 90}} and json.loads((runner.ROOT / "open-runs.json").read_text()) == {}
     assert Path(row["folder"]).parent.name == "files" and Path(row["folder"]).name not in row["run"]
     assert not runner.SEEN_AS and runner.ROUND == "cp" and "BENCH_TMPDIR" not in os.environ
     assert _one(monkeypatch, text="new", sent=("new",))["seen"]["repo"] == "/new"
@@ -681,8 +749,8 @@ def _three(task: str, old: int, new: int, runs: int = 3, **more) -> list[dict]:
             for text, good in (("old", old), ("new", new)) for n in range(1, runs + 1)]
 
 
-def _says(done: list[dict], task: str, **setup) -> str:
-    return next(r["says"] for r in pc.compared({**SETUP, **setup}, done)["tasks"] if r["task"] == task)
+def _says(done: list[dict], task: str, limit: float = pc.LIMIT, **setup) -> str:
+    return next(r["says"] for r in pc.compared({**SETUP, **setup}, done, limit=limit)["tasks"] if r["task"] == task)
 
 
 def test_one_run_apart_concludes_nothing():

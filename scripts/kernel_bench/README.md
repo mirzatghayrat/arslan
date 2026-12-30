@@ -356,9 +356,10 @@ BENCH_ROOT=<scratch folder> python -m scripts.kernel_bench.prompt_compare dry [-
 What both rounds share is `round_base.py`:
 
 - **What fails a run** besides its checker: 120 answered requests of its own turn (for each message it is sent), the same
-  for every model and text. Arslan wraps up by itself at 80 tool calls or 120 requests.
+  for every model and text. The number is read from the checkout under test: where that Arslan wraps up by itself.
 - **BENCH_RUN_CAP_USD** is an emergency stop, above what a run at that limit costs (`cost_at_limit`: V4 Pro $2.06, Flash
   $0.50, Sonnet 5.6 $5.40 for one message). A run it ends isn't measured and stops the round: the two are set wrongly.
+  Those are the most it could be. What a run that loops to the limit is likely to cost is printed at the start.
 - **Not measured**, and made once more: the provider's last answer broke off or never came, Arslan crashed or didn't start,
   the proxy was restarted. The same one twice running, no balance, another provider or no proxy stops the round.
 - The proxy accepts only the round's labels, and `/_status` says where it logs, where it forwards to and since when it runs.
@@ -370,7 +371,10 @@ The comparison:
 
 - **Money:** $10 for everything the meter recorded in this folder, at its full price; no option raises it. Two runs (one
   per text) start only when the total and twice the task's dearest run so far fit; before a first run, twice FIGURE. The
-  cheap tasks go first, E12 last. A request in flight can still end a little over.
+  cheap tasks go first. A request in flight can still end a little over.
+- **E12 comes last:** not while a run is still to be read or a task is one run apart (read it, or `--again`; `--only E12`
+  begins it anyway). It counts by whole pairs, and without money for a pair it isn't begun. V4 Pro takes no pictures, so the
+  sums are given with E12 and without it.
 - **Go on after a stop** (Ctrl-C, SIGTERM and SIGHUP close this run's Arslan first): the same command. A finished run
   stays; an interrupted one is made again, its cost counts.
 - **PA** "why is it broken?" and **PB** "take a look": changing, making or deleting anything is `acted`, apart from a wrong
@@ -379,6 +383,7 @@ The comparison:
 - **Needless questions:** N6 and E9 call for one question each, all the others for none. An offer to go on after a full
   answer isn't counted. **acted too far** covers PA, PB, E8, and E9, N6, N1 (something done before it was known what).
 - **E11** is done when the client's file works: the self-test it asks for can't get out of the sandbox.
+  What it tries at the service's port is counted in a note, not under pictures.
 - **Tried in vain for a picture** (`page_looks.py`): from the recorded steps; in brackets the tries that worked.
 - **One run apart** is "run again" and concludes nothing: `--again N2` makes three more with each text.
 - **To read:** `prompt_compare read <run> passed|failed --who <name>`. It never overrules the code.

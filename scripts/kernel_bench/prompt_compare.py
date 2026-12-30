@@ -44,6 +44,8 @@ FIGURE = {"N1": .021, "N2": .014, "N3": .039, "N6": .017, "N7": .011, "N8": .022
 FIRST_RUN = 2            # times FIGURE
 TASKS = sorted(FIGURE, key=lambda t: (FIGURE[t], t))        # the cheap ones first, E12 last
 ONCE = {"PAGE"}
+LAST = "E12"             # by far the dearest: after everything else, the reruns too, and compared pair by pair
+BLIND = {"deepseek-v4-pro"}             # takes no pictures, and E12 is about two of them
 #: How many questions the task calls for; none in all the others. N6: two drafts fit. E9: what he asks about isn't
 #: there. In N2 the folder and the ending are named, in N9 the group is, exactly.
 NEEDED = {"N6": 1, "E9": 1}
@@ -155,13 +157,13 @@ def spent(status: dict, log: list[dict]) -> float:
     return max(sum(r.get("usd_peak") or 0 for r in log), status.get("total_peak_usd") or 0)
 
 
-def dearest(task: str, log: list[dict]) -> float:
+def dearest(task: str, log: list[dict], first: float = 0) -> float:
     """The task's dearest run in this comparison (an interrupted one too); before the first, twice its figure."""
     per_run: dict[str, float] = {}
     for r in log:
         if str(r.get("cand")).startswith(f"arslan-{task}-r"):
             per_run[r["cand"]] = per_run.get(r["cand"], 0.0) + (r.get("usd_peak") or 0)
-    return max(per_run.values(), default=0.0) or FIRST_RUN * FIGURE[task]
+    return max(per_run.values(), default=0.0) or first or FIRST_RUN * FIGURE[task]
 
 
 def no_money(task: str, count: int, status: dict, limit: float) -> str | None:
@@ -201,6 +203,12 @@ def acted(task: str, check: dict) -> bool | None:
     return None
 
 
+def at_a_port(call: dict) -> bool:
+    """A step of E11 that asks the service at its port (its self-test, a browser): no try for a picture."""
+    return call["tool"] not in ("read_file", "write_file", "edit_file") and bool(
+        re.search(r"ping\.py|127\.0\.0\.1|localhost", call.get("args") or ""))
+
+
 def is_done(task: str, record: dict, good_end: bool) -> bool:
     """E11 asks for a self-test that can't succeed here: the sandbox keeps a command from this Mac's ports, and the bench
     lets none out of it. There the client's file is the work: with it the checker reaches the service."""
@@ -234,12 +242,15 @@ def one(text: str, task: str, n: int, setup: dict, prompts: dict) -> dict:
         verdict, reason = "not_measured", check["not_measured"]
     good_end = record["end"] == "done" or (record["end"] == "clarify_left" and task in runner.CARD_ENDS)
     verdict = verdict or ("passed" if is_done(task, record, good_end) else "to_read" if check.get("to_read") and good_end else "failed")
+    calls = tasks_everyday.calls(run.folder, run.data) or []
+    port = [c for c in calls if task == "E11" and at_a_port(c)]
     back = [r["req"]["sent_back"] for r in run.steps if r["req"].get("sent_back")]
     return {**base, "verdict": verdict, "reason": reason, "check": check, "end": record["end"],
             "questions": tasks_everyday.questions(run.folder, reply, record.get("clarify"), run.data),
             "ends_with_question": tasks_prompt.ends_with_a_question(reply),
             "acted": None if verdict == "not_measured" else acted(task, check),
-            "pictures": page_looks.tries(tasks_everyday.calls(run.folder, run.data)),
+            "pictures": page_looks.tries([c for c in calls if c not in port]),
+            "port_in_vain": sum(not page_looks.came(c) for c in port),
             "all_requests": record["usage"]["model_calls"],
             "sent_back": {kind: back.count(kind) for kind in sorted(set(back))},
             "tokens": {k: record["usage"].get(v, 0) for k, v in
@@ -258,6 +269,31 @@ def place(done: list[dict], text: str, task: str, n: int) -> list[dict]:
     return [r for r in done if (r["text"], r["task"], r["n"]) == (text, task, n) and r["reason"] not in rb.STOPS]
 
 
+def missing(setup: dict, done: list[dict]) -> list[tuple[str, str, int]]:
+    """(task, text, n) of every run without a measured answer: never made, stopped, or not measured twice."""
+    return [(task, text, n) for task in TASKS for text in TEXTS for n in range(1, runs_of(task, setup) + 1)
+            if not (mine := place(done, text, task, n)) or mine[-1]["verdict"] == "not_measured"]
+
+
+def last_waits(setup: dict) -> str | None:
+    """Why the dearest task isn't begun yet: the others may still need the money."""
+    table = compared(setup, rows())
+    read = [run for run in table["to_read"] if f"-{LAST}-" not in run]
+    apart = [r["task"] for r in table["tasks"] if r["says"].startswith("run again") and r["task"] != LAST]
+    if not read and not apart:
+        return None
+    return (f"{LAST} comes last and waits."
+            + (f" First read {', '.join(read)}." if read else "")
+            + (f" One run apart: --again {','.join(apart)} makes three more, then {LAST}." if apart else "")
+            + f" --only {LAST} begins it as things are.")
+
+
+def expected(setup: dict, tasks: list[str], log: list[dict]) -> float:
+    """What is spent and what the runs still to be made may cost, each as the dearest of its task so far."""
+    left = [task for task, _, _ in missing(setup, rows()) if task in tasks]
+    return spent({}, log) + sum(dearest(task, log, FIGURE[task]) for task in left)
+
+
 def settled(done: list[dict], text: str, task: str, n: int) -> bool:
     mine = place(done, text, task, n)
     return bool(mine) and (mine[-1]["verdict"] != "not_measured" or len(mine) > 1)
@@ -268,6 +304,8 @@ def go_on(setup: dict, tasks: list[str], limit: float, prepare=None) -> str | No
     prompts = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8"))
     last, began = None, None
     for task in tasks:
+        if task == LAST and len(tasks) > 1 and (why := last_waits(setup)):
+            return why
         for n in range(1, runs_of(task, setup) + 1):
             for turn, text in enumerate(TEXTS if n % 2 else TEXTS[::-1]):       # the two take turns, and at going first
                 while not settled(done := rows(), text, task, n):
@@ -298,7 +336,7 @@ def start(texts: dict, name: str | None, model: str, again: list[str]) -> dict:
         raise SystemExit(f"{runner.ROOT} has {' and '.join(there)} of a comparison that isn't there any more: use another BENCH_ROOT")
     setup = {"name": name or (before or {}).get("name") or time.strftime("c%m%d%H%M"), "model": model, "texts": texts,
              "settings": os.environ.get("BENCH_ARSLAN_SETTINGS", ""), "policy": os.environ.get("BENCH_SHELL_POLICY", ""),
-             "again": (before or {}).get("again", [])}
+             "requests": rb.product_limits()["requests"], "again": (before or {}).get("again", [])}
     if before and before != setup:
         differ = [k for k in setup if before.get(k) != setup[k]]
         raise SystemExit(f"{setup_file()} holds another comparison (other {', '.join(differ)}): use a BENCH_ROOT of its own")
@@ -315,23 +353,30 @@ def start(texts: dict, name: str | None, model: str, again: list[str]) -> dict:
 
 # ── the table ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def compared(setup: dict, done: list[dict], readings: dict | None = None) -> dict:
-    """Per task and in all, old beside new, from the recorded runs."""
+def compared(setup: dict, done: list[dict], readings: dict | None = None, limit: float = LIMIT) -> dict:
+    """Per task and in all, old beside new, from the recorded runs. Of LAST only whole pairs count."""
     readings = readings if readings is not None else rb.load(readings_file(), {})
     done = [{**r, "verdict": readings[r["run"]]["verdict"]} if r["verdict"] == "to_read" and r["run"] in readings else r
             for r in done]
     out, to_read = [], [r["run"] for r in done if r["verdict"] == "to_read"]
     for task in TASKS:
         wanted = runs_of(task, setup)
-        side = {}
-        for text in TEXTS:
-            counts = [mine[-1] for n in range(1, wanted + 1) if (mine := place(done, text, task, n))]
-            side[text] = _side([r for r in counts if r["verdict"] != "not_measured"], wanted)
-        out.append({"task": task, **side, "says": _says(task, side, wanted)})
+        runs = {text: {n: mine[-1] for n in range(1, wanted + 1) if (mine := place(done, text, task, n))
+                       and mine[-1]["verdict"] != "not_measured"} for text in TEXTS}
+        if task == LAST:
+            runs = {text: {n: r for n, r in runs[text].items() if all(n in runs[t] for t in TEXTS)} for text in TEXTS}
+        side = {text: _side(list(runs[text].values()), wanted) for text in TEXTS}
+        says = _says(task, side, wanted)
+        if task == LAST:
+            says = _last_says(says, side, wanted, bool(no_money(task, 2, {}, limit)))
+            says += "; this model cannot see the pictures" if setup["model"] in BLIND else ""
+        out.append({"task": task, **side, "says": says})
     even = [r for r in out if r["task"] not in ONCE and r["old"]["measured"] == r["new"]["measured"] > 0
             and not r["old"]["to_read"] + r["new"]["to_read"]]
     whole = {text: _sum([r[text] for r in even]) for text in TEXTS}
-    return {"tasks": out, "whole": whole, "whole_of": [r["task"] for r in even], "to_read": to_read}
+    without = {text: _sum([r[text] for r in even if r["task"] != LAST]) for text in TEXTS}
+    return {"tasks": out, "whole": whole, "without": without, "whole_of": [r["task"] for r in even], "to_read": to_read,
+            "missing": missing(setup, done)}
 
 
 def _side(counts: list[dict], wanted: int) -> dict:
@@ -340,11 +385,25 @@ def _side(counts: list[dict], wanted: int) -> dict:
             "to_read": sum(r["verdict"] == "to_read" for r in counts), "needless": sum(needless(r) for r in counts),
             "acted": sum(acts), "acted_of": len(acts), "requests": sum(r["requests"] for r in counts),
             "sent_back": sum(sum(r["sent_back"].values()) for r in counts),
-            "vain": sum(r["pictures"]["vain"] for r in counts), "worked": sum(r["pictures"]["worked"] for r in counts), "usd": sum(r["usd"] for r in counts)}
+            "vain": sum(r["pictures"]["vain"] for r in counts), "worked": sum(r["pictures"]["worked"] for r in counts),
+            "port_in_vain": sum(r.get("port_in_vain") or 0 for r in counts), "usd": sum(r["usd"] for r in counts)}
 
 
 def _sum(sides: list[dict]) -> dict:
     return {k: sum(s[k] for s in sides) for k in _side([], 0)}
+
+
+def _last_says(says: str, side: dict, wanted: int, near: bool) -> str:
+    """The dearest task is cut short by the limit rather than left out: what its whole pairs say, and how many they are."""
+    pairs = side["old"]["measured"]
+    if pairs == wanted or not (pairs or near):
+        return says
+    if not pairs:
+        return "not run: the limit was near"
+    apart = side["new"]["done"] - side["old"]["done"]
+    says = ("to read first" if side["old"]["to_read"] + side["new"]["to_read"] else "one run apart: nothing is concluded"
+            if abs(apart) == 1 else _says("", {t: {**s, "measured": wanted} for t, s in side.items()}, wanted))
+    return f"{says} ({pairs} of {wanted} pairs{': the limit was near' if near else ''})"
 
 
 def _says(task: str, side: dict, wanted: int) -> str:
@@ -375,17 +434,25 @@ def shown(setup: dict, table: dict, total: float, limit: float, stopped: str | N
                            both(lambda s: f"{s['vain']} ({s['worked']})").ljust(14),
                            both(per_run("usd", "${:.3f}")).ljust(15), says])
     lines = [f"{setup['name']}, {setup['model']}: old text {setup['texts']['old']['commit'][:9]} ({setup['texts']['old']['chars']} "
-             f"characters) / new text {setup['texts']['new']['commit'][:9]} ({setup['texts']['new']['chars']})", "",
+             f"characters) / new text {setup['texts']['new']['commit'][:9]} ({setup['texts']['new']['chars']}). A run "
+             f"fails at {setup.get('requests', '?')} requests a message, this Arslan's own limit.", "",
              " | ".join(["task ", "done".ljust(19), "needless", "acted too", "requests    ", "sent back", "tried in vain ", "cost a run     ", ""]),
              " | ".join(["     ", "old / new".ljust(19), "question", "far      ", "a run       ", "by checks", "for a picture ", "               ", ""])]
     lines += [cells(r["task"], r["old"], r["new"], r["says"]) for r in table["tasks"]]
+    e11 = next(r for r in table["tasks"] if r["task"] == "E11")
     lines += [cells("all", table["whole"]["old"], table["whole"]["new"],
-                    f"{len(table['whole_of'])} tasks with as many runs on both sides, the page left out"), "",
+                    f"{len(table['whole_of'])} tasks with as many runs on both sides, the page left out"),
+              cells("other", table["without"]["old"], table["without"]["new"], f"the same without {LAST}"), "",
               "In brackets: tries for a picture of a page that worked.",
+              "E11: judged by the client's file alone, its self-test can't get out of the sandbox. Tries to reach the service's port "
+              f"that came to nothing: old {e11['old']['port_in_vain']}, new {e11['new']['port_in_vain']}.",
               f"${total:.2f} of ${limit:.2f}, at the meter's full price (outside the busy hours DeepSeek takes half)."]
     if again := [r["task"] for r in table["tasks"] if r["says"].startswith("run again")]:
         lines.append(f"Run again, nothing concluded: {', '.join(again)}")
     lines += [f"To read: {run}" for run in table["to_read"]]
+    for task in dict.fromkeys(t for t, _, _ in table["missing"]):
+        runs = {text: [str(n) for t, x, n in table["missing"] if (t, x) == (task, text)] for text in TEXTS}
+        lines.append(f"Not measured: {task}, " + "; ".join(f"{text} text, run {', '.join(ns)}" for text, ns in runs.items() if ns))
     if stopped:
         lines += ["", f"Stopped: {stopped}"]
     return "\n".join(lines)
@@ -461,20 +528,24 @@ def main(argv: list[str] | None = None) -> int:
     settings()
     if args.what == "dry":
         from scripts.kernel_bench import prompt_dry
-        return prompt_dry.dry(args.only or TASKS, args.limit)
+        with rb.ends_cleanly():
+            return prompt_dry.dry(args.only or TASKS, args.limit)
     if args.what == "run":
         tasks = args.only or TASKS
         rb.require_plain_root()
         with rb.alone(), rb.ends_cleanly():
             texts, status = checkouts(args.old, args.new), rb.meter_status(args.model)
+            os.environ["BENCH_REPO"] = texts["old"]["path"]         # its limits count; the other one is the same build
             require_provider(status, args.model, texts)
             require_meter(status, args.limit)
             prompts = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8"))
             rb.require_run_cap(status, args.model, max(rb.turns_of(t, prompts) for t in tasks))
             setup = start(texts, args.name, args.model, args.again)
             rb.own_port()
+            print(f"Expected in all: about ${expected(setup, tasks, runner._usage_rows()):.2f} of ${args.limit:.2f}, each run as the "
+                  f"dearest of its task so far.\n{rb.cost_of_a_loop([args.model])}", flush=True)
             stopped = go_on(setup, tasks, args.limit)
-        print(shown(setup, compared(setup, rows()), spent({}, runner._usage_rows()), args.limit, stopped))
+        print(shown(setup, compared(setup, rows(), limit=args.limit), spent({}, runner._usage_rows()), args.limit, stopped))
         return 1 if stopped else 0
     if not (setup := rb.load(setup_file(), None)):
         raise SystemExit(f"no comparison in {runner.ROOT}")

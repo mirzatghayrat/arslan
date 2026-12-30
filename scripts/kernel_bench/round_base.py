@@ -1,9 +1,9 @@
 """What a round that spends money shares (prompt_compare, look_round, tier_run): one run held by the metering proxy, what
 makes it "not measured", the two limits of a run, and how a round is kept, stopped and gone on with.
 
-The two limits. REQUESTS is what fails a run: that many answered requests of its own turn, the same for every model and
-text. It is Arslan's own wrap-up point for model requests (its other one, 80 tool calls, comes before it), so a run that
-ends properly by itself isn't cut. A run's limit in money (BENCH_RUN_CAP_USD) is only the bench's emergency stop: it
+The two limits. A number of answered requests of its own turn is what fails a run, the same for every model and text:
+Arslan's own wrap-up point for model requests, read from the checkout under test (`product_limits`). Its other one, so many
+tool calls, comes before it, so a run that ends properly by itself isn't cut. A run's limit in money (BENCH_RUN_CAP_USD) is only the bench's emergency stop: it
 stands above what a run at the request limit costs (`cost_at_limit`), and a run it ends isn't measured and stops the
 round, because then the two were set wrongly. The proxy's whole cap is the round's hard stop.
 
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
 import http.server
 import json
 import os
@@ -32,12 +33,14 @@ from pathlib import Path
 
 from scripts.kernel_bench import meter, runner
 
-#: Answered requests of a run's own turn, for each message it is sent (arslan.execution_budget's standard tier).
-REQUESTS = 120
 TOO_MANY = "ran past the request limit"
 #: A message at that limit, in tokens: as many as Arslan's own hard stop allows one (it counts a cached one as a tenth), with
 #: so many new ones and so many written by the model for each request. Several times the dearest run so far.
-TOKENS, CACHED_WEIGHT, NEW, WRITTEN = 1_800_000, .1, 4_000, 2_000
+CACHED_WEIGHT, NEW, WRITTEN = .1, 4_000, 2_000
+#: One run that goes round and round to a limit of 120 requests, as Arslan sent it in a dry run (prompt_dry.ENDLESS: each step
+#: a call of about 400 tokens and a result of about 1100, no reasoning): its new, cached and written tokens. What such a run
+#: costs is estimated from this; `cost_at_limit` is the most it could.
+LOOP = {"requests": 120, "new": 491_000, "cached": 2_331_000, "out": 56_000}
 #: After these the next run would meet the same wall. Such a run isn't the attempt its place gets.
 STOPS = {
     "upstream_balance": "the provider's balance is used up",
@@ -46,6 +49,7 @@ STOPS = {
     "another_provider": "the metering proxy forwards somewhere else than when the run began",
     "proxy_gone": "the metering proxy no longer answers",
     "bench_error": "the bench itself failed",
+    "interrupted": "the round was told to stop",
     "another_text": "a request began with another long text than its checkout's",        # prompt_compare
 }
 #: ... and after these when one of them happens twice running.
@@ -99,12 +103,55 @@ def require_log(status: dict) -> None:
                          "BENCH_ROOT: start it with the same BENCH_ROOT")
 
 
+READ_LIMITS = """
+import json, os, sys
+import arslan
+if not arslan.__file__.startswith(os.getcwd() + os.sep):
+    raise SystemExit("there is no arslan package here")         # an installed one would answer for it
+from arslan.execution_budget import run_budget
+budget = run_budget(sys.argv[1])
+print(json.dumps({"requests": budget.soft.model_requests, "tokens": budget.limits.tokens}))
+"""
+
+
+@functools.lru_cache
+def _limits(repo: str, tier: str) -> tuple[int, int]:
+    python = f"{os.environ['BENCH_VENV']}/bin/python" if os.environ.get("BENCH_VENV") else sys.executable
+    done = subprocess.run([python, "-B", "-c", READ_LIMITS, tier], cwd=repo, capture_output=True, text=True,
+                          env={"PATH": runner.BASE_PATH, "HOME": str(runner.ROOT)})
+    if done.returncode:
+        raise SystemExit(f"{repo}: Arslan's own limits can't be read: {done.stderr.strip()[-300:]}")
+    said = json.loads(done.stdout)
+    return said["requests"], said["tokens"]
+
+
+def product_limits() -> dict:
+    """What the checkout under test (BENCH_REPO, else this one) allows a message, at the work budget these runs are set to:
+    the model requests after which it wraps up, and the tokens at which it stops."""
+    tier = json.loads(os.environ.get("BENCH_ARSLAN_SETTINGS") or "{}").get("background_job_budget") or "standard"
+    requests, tokens = _limits(os.environ.get("BENCH_REPO") or str(runner.HERE.parents[1]), tier)
+    return {"requests": requests, "tokens": tokens}
+
+
 def cost_at_limit(model: str, turns: int = 1) -> float:
-    """What a run of `turns` messages that used all its requests could cost, at the meter's price."""
-    new, out = REQUESTS * NEW, REQUESTS * WRITTEN
-    cached = (TOKENS - new - out) / CACHED_WEIGHT
+    """The most a run of `turns` messages that used all its requests could cost, at the meter's price."""
+    limits = product_limits()
+    new, out = limits["requests"] * NEW, limits["requests"] * WRITTEN
+    cached = max(0, limits["tokens"] - new - out) / CACHED_WEIGHT
     write = new if runner.is_claude(model) else 0          # Anthropic bills what it puts into its cache on top
     return turns * meter.cost(model, cached, new, out, write)
+
+
+def cost_of_a_loop(models: list[str]) -> str:
+    """One run that goes round and round until the request limit, at the dearest of these models: an estimate."""
+    limit = product_limits()["requests"]
+
+    def usd(model: str) -> float:
+        new, cached, out = (LOOP[k] * limit / LOOP["requests"] for k in ("new", "cached", "out"))
+        return meter.cost(model, cached, new, out, new if runner.is_claude(model) else 0)
+    dearest = max(models, key=usd)
+    return (f"One run that loops to the limit of {limit} requests: about ${usd(dearest):.2f} with {dearest}. That is an estimate, from "
+            f"the tokens of a long dry run; the most one message could cost is ${cost_at_limit(dearest):.2f}.")
 
 
 def require_run_cap(status: dict, model: str, turns: int = 1) -> None:
@@ -159,11 +206,13 @@ def run(task: str, n: int, model: str, prompts: dict) -> Run:
     runner.SEEN_AS[label] = seen
     os.environ["BENCH_TMPDIR"] = str(temp)
     allow = runner.ROOT / "open-runs.json"
-    save(allow, {label: {"requests": REQUESTS * turns_of(task, prompts)}})
+    save(allow, {label: {"requests": product_limits()["requests"] * turns_of(task, prompts)}})
     try:
         out.record = runner.run_one(task, "arslan", n, prompts, "", models={"arslan": model})
     except SystemExit as error:             # fresh_instance: Arslan didn't start or didn't answer
         out.verdict, out.reason, out.why = "not_measured", "instance_not_started", str(error)[:300]
+    except KeyboardInterrupt:               # a signal: what it has cost so far stays in the list
+        out.verdict, out.reason = "not_measured", "interrupted"
     except Exception as error:              # a checker or a fixture that raised: the run is paid for and stays in the list
         out.verdict, out.reason, out.why = "not_measured", "bench_error", f"{type(error).__name__}: {error}"[:300]
     finally:

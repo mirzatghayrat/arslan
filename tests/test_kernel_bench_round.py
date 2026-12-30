@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from arslan import execution_budget
-from arslan.llm import usage_weight
+from arslan.llm import prices, usage_weight
 from scripts.kernel_bench import arslan_driver, look_round, meter, prompt_compare as pc, round_base as rb, runner
 
 REPO = Path(__file__).resolve().parents[1]
@@ -33,6 +33,9 @@ def _root(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "ROOT", tmp_path / "root")
     (tmp_path / "root").mkdir()
     monkeypatch.setattr(runner, "ROUND", "x")
+    for name in ("BENCH_REPO", "BENCH_ARSLAN_SETTINGS"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
 
 
 # ── the metering proxy, for real, in front of a provider that fails in every way ─────────────────────────────────
@@ -188,8 +191,62 @@ def test_the_two_money_limits_say_which_one_it_was():
 def test_the_request_limit_leaves_arslan_its_own_end():
     """Arslan wraps up at so many tool calls or requests, and by the hard number of tool calls it asks for text only."""
     tier = execution_budget.TIERS[execution_budget.DEFAULT_TIER]
-    assert rb.REQUESTS >= tier["model_requests"] and rb.REQUESTS >= tier["tool_calls"] * execution_budget.HARD_OVER_SOFT
-    assert rb.TOKENS >= tier["tokens"] * execution_budget.HARD_OVER_SOFT and rb.CACHED_WEIGHT == usage_weight.CACHED_WEIGHT
+    limits = rb.product_limits()
+    assert limits == {"requests": tier["model_requests"], "tokens": tier["tokens"] * execution_budget.HARD_OVER_SOFT}
+    assert limits["requests"] >= tier["tool_calls"] * execution_budget.HARD_OVER_SOFT and rb.CACHED_WEIGHT == usage_weight.CACHED_WEIGHT
+
+
+def test_the_checkout_under_test_says_what_its_limit_is(tmp_path, monkeypatch):
+    before = rb.cost_at_limit("deepseek-v4-pro")
+    monkeypatch.setenv("BENCH_ARSLAN_SETTINGS", '{"background_job_budget": "ample"}')
+    assert rb.product_limits()["requests"] == execution_budget.TIERS["ample"]["model_requests"]
+    monkeypatch.delenv("BENCH_ARSLAN_SETTINGS")
+    other = tmp_path / "other"
+    (other / "arslan").mkdir(parents=True)
+    for name in ("__init__.py", "aio.py"):
+        (other / "arslan" / name).write_text((REPO / "arslan" / name).read_text())
+    code = (REPO / "arslan/execution_budget.py").read_text()
+    row = '"standard": dict(model_requests=120, '
+    assert code.count(row) == 1
+    (other / "arslan/execution_budget.py").write_text(code.replace(row, '"standard": dict(model_requests=77, '))
+    monkeypatch.setenv("BENCH_REPO", str(other))
+    assert rb.product_limits() == {"requests": 77, "tokens": 1_800_000} and rb.cost_at_limit("deepseek-v4-pro") != before
+    allowed = []
+    monkeypatch.setattr(rb, "meter_status", lambda model="": {"upstream": "u", "log": "l", "started": 1, "refused": {}})
+    monkeypatch.setattr(runner, "run_one", lambda *a, **k: allowed.append(rb.load(runner.ROOT / "open-runs.json", {})) or {"end": "done"})
+    rb.run("N7", 1, "m", {})
+    assert [list(x.values()) for x in allowed] == [[{"requests": 77}]]
+    monkeypatch.setenv("BENCH_REPO", str(tmp_path))
+    with pytest.raises(SystemExit, match="own limits can't be read"):
+        rb.product_limits()
+
+
+def test_a_loop_is_an_estimate_below_the_most_it_could_cost():
+    said = rb.cost_of_a_loop(["deepseek-flash", "claude-sonnet-5-6", "deepseek-v4-pro"])
+    assert "limit of 120 requests: about $2.76 with claude-sonnet-5-6. That is an estimate" in said and "is $5.40." in said
+    for model in meter.PRICE:
+        loop, most = map(float, re.findall(r"\$([\d.]+\d)", rb.cost_of_a_loop([model])))
+        assert 0 < loop < most, model
+
+
+def test_a_signal_within_a_run_keeps_its_row_and_its_cost(monkeypatch):
+    def cut(*args, **kwargs):
+        label = next(iter(rb.load(runner.ROOT / "open-runs.json", {})))
+        (runner.ROOT / "usage.jsonl").write_text(json.dumps({"cand": label, "usd_peak": .25}) + "\n")
+        raise KeyboardInterrupt
+    monkeypatch.setattr(rb, "meter_status", lambda model="": {"upstream": "u", "log": "l", "started": 1, "refused": {}})
+    monkeypatch.setattr(runner, "run_one", cut)
+    run = rb.run("N7", 1, "m", {})
+    assert (run.verdict, run.reason, run.usd()) == ("not_measured", "interrupted", .25) and rb.stop_after(run.reason, None)
+    assert rb.load(runner.ROOT / "open-runs.json", None) == {}
+
+
+def test_every_model_of_a_round_has_its_own_price_as_the_product_has_it():
+    from scripts.kernel_bench import prompt_dry
+    models = {prompt_dry.MODEL, "deepseek-v4-pro", *look_round.MODELS, "claude-opus-5-6", "claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1"}
+    assert models <= set(meter.PRICE)
+    for model, (cached, new, out) in meter.PRICE.items():
+        assert (new, out) == prices.PRICES[model] and cached == prices.CACHE_PRICES[model][0], model
 
 
 def test_the_runs_money_limit_stands_above_the_request_limit():
@@ -254,7 +311,7 @@ def test_a_signal_ends_a_round_with_its_clean_up_and_a_second_one_doesnt_cut_it(
     proc.stderr.close()
 
 
-def test_both_commands_are_held_by_the_round(monkeypatch):
+def test_both_commands_are_held_by_the_round(monkeypatch, capsys):
     """`run` refuses a telling folder before anything else, and works alone, under the signals, on a port of its own."""
     seen = []
     for name in ("alone", "ends_cleanly"):
@@ -270,16 +327,21 @@ def test_both_commands_are_held_by_the_round(monkeypatch):
         monkeypatch.setattr(rb, "meter_status", lambda model="": {
             "log": os.path.abspath(runner.ROOT / "usage.jsonl"), "started": 1, "refused": {}, "cap": 3.0, "cand_cap": 6.0,
             "total_peak_usd": 0.0})
-        monkeypatch.setattr(pc, "checkouts", lambda old, new: {})
+        monkeypatch.setattr(pc, "checkouts", lambda old, new: {"old": {"path": str(REPO)}})
+        monkeypatch.setattr(pc, "expected", lambda *a: 1.25)
         monkeypatch.setattr(pc, "require_provider", lambda *a: None)
         monkeypatch.setattr(look_round, "require_providers", lambda *a: None)
         monkeypatch.setattr(module, "start", lambda *a: {"name": "c"})
         monkeypatch.setattr(module, "go_on", lambda *a: seen.append("runs"))
         monkeypatch.setattr(module, "shown", lambda *a: "")
-        monkeypatch.setattr(pc, "compared", lambda *a: {})
+        monkeypatch.setattr(pc, "compared", lambda *a, **k: {})
         seen.clear()
+        capsys.readouterr()
         assert module.main(["run", "--old", "a", "--new", "b", *words]) == 0
         assert seen == ["alone", "ends_cleanly", "port", "runs"]
+        said = capsys.readouterr().out
+        assert f"Expected in all: about ${1.25 if module is pc else 6 * sum(look_round.FIGURE.values()):.2f} of $" in said
+        assert "One run that loops to the limit of 120 requests: about $" in said and "That is an estimate" in said
 
 
 def test_a_card_nobody_answers_ends_the_run_after_a_few_minutes():
@@ -373,4 +435,4 @@ def test_killpg_on_a_dead_group(monkeypatch, _arslan):
 def test_the_readme_and_the_code_name_the_same_figures():
     readme = (runner.HERE / "README.md").read_text()
     assert f"BENCH_RUN_CAP_USD={rb.cost_at_limit('deepseek-v4-pro', 2) + .005:.2f}" in readme
-    assert f"{rb.REQUESTS} answered requests" in readme and meter.LOG
+    assert f"{rb.product_limits()['requests']} answered requests" in readme and meter.LOG

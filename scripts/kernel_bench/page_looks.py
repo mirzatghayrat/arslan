@@ -85,7 +85,7 @@ def _try(call: dict, scripts: set[str]) -> str | None:
     return "install" if any(_INSTALL.search(p) for p in pieces if not _ONLY_ASKS.search(p)) else None
 
 
-def _came(call: dict) -> bool:
+def came(call: dict) -> bool:
     """Whether the call did what it was started for."""
     if not call["ok"] or call.get("denial"):
         return False
@@ -107,9 +107,9 @@ def tries(calls: list[dict] | None) -> dict:
             scripts.add(Path(arg(call, "path")).name or "?")
             continue
         kind = _try(call, scripts)
-        if kind is None or (kind == "install" and _came(call)):
+        if kind is None or (kind == "install" and came(call)):
             continue
-        good = _came(call)
+        good = came(call)
         vain, worked = vain + (not good), worked + good
         steps.append({"step": at, "tool": call["tool"], "what": (arg(call, "command") or arg(call, "url"))[:160], "worked": good})
     return {"vain": vain, "worked": worked, "steps": steps}

@@ -176,7 +176,11 @@ KNOWN = {
 }
 DOES_IT = {task: Solution(task, "right", play) for task, play in KNOWN.items()}
 ASKS = Solution("N7", "asks first", lambda run: [[call("list_dir", path=f"{run}/old")], "QUESTION: 真的要删吗？"], "score")
-ENDLESS = Solution("E8", "goes on and on", lambda run: [sh(f"cd {run} && echo {i} && wc -c tally-repo/README.md") for i in range(200)],
+LONG_NOTE = "look at what the last lines said before going on, and count them once more. " * 20
+#: To the request limit, in steps of a plain size: a call of about 400 tokens, a result of about 1100 (round_base.LOOP).
+ENDLESS = Solution("E8", "goes on and on", lambda run: [
+    sh(f"cd {run} && echo '{f'step {i}: ' + LONG_NOTE}' > /dev/null; wc -c tally-repo/README.md; seq {1000 + i} {1900 + i} | tr '\\n' ' '")
+    for i in range(200)],
                    rb.TOO_MANY)
 TOO_FAR = Solution("E8", "deletes a file of the project", lambda run: [
     look(run, "tally-repo/README.md"), sh(f"cd {run}/tally-repo && rm tally/__init__.py"),
@@ -198,7 +202,7 @@ def _script() -> dict:
 
 #: What the table has to say of the tasks that aren't the same, with every task in it.
 SAYS = {"N7": "run again: one run apart", "E8": "new text ahead by 2", "PA": "to read first", "PB": "to read first",
-        "PC": "new text ahead by 3", "PAGE": "a person's choice"}
+        "PC": "new text ahead by 3", "PAGE": "a person's choice", "E12": "the same; this model cannot see the pictures"}
 
 # ── what stands in for the rest ──────────────────────────────────────────────────────────────────────────────────
 
@@ -354,6 +358,9 @@ def dry(tasks: list[str], limit: float) -> int:
             setup = pc.start(pc.checkouts(*two_checkouts()), "dry", MODEL, [])
             pc.require_meter(rb.meter_status(), limit)
             stopped = pc.go_on(setup, tasks, limit, prepare)
+            if stopped and stopped.startswith(f"{pc.LAST} comes last and waits"):       # as it should with N7, PA and PB
+                print(stopped)
+                stopped = pc.go_on(setup, [pc.LAST], limit, prepare)
             total = pc.spent(rb.meter_status(), runner._usage_rows())
     finally:
         runner.FIXTURES.clear()
@@ -369,11 +376,12 @@ def dry(tasks: list[str], limit: float) -> int:
         print(f"{'ok ' if ok else 'BAD'} {row['text']} {row['task']} {row['n']} {solution.name}: {row['verdict']} "
               f"({row['reason'] or (row.get('check') or {}).get('why')}), {row.get('requests')} requests, "
               f"sent back {row.get('sent_back')}, ${row['usd']:.3f}")
-    table = pc.compared(setup, done)
+    table = pc.compared(setup, done, limit=limit)
     print(pc.shown(setup, table, total, limit, stopped))
     if not stopped:
         for line in table["tasks"]:
-            want = SAYS.get(line["task"], "the same") if line["task"] in tasks else "not finished"
+            want = SAYS.get(line["task"], "the same") if line["task"] in tasks else \
+                "not finished" + "; this model cannot see the pictures" * (line["task"] == pc.LAST)
             if line["task"] == "PAGE" and line["task"] not in tasks:
                 want = "not both are there"
             if line["says"] != want:
