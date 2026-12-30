@@ -94,7 +94,7 @@ def withhold_tools(cand, j):
 
 
 #: H0 (harness plan §4.2): the request settings the meter records as sent, when the request carries them.
-SENT_SETTINGS = ("temperature", "top_p", "max_tokens", "max_completion_tokens", "thinking", "reasoning_effort")
+SENT_SETTINGS = ("temperature", "top_p", "max_tokens", "max_completion_tokens", "thinking", "reasoning_effort", "stream")
 
 
 def request_settings(j):

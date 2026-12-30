@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from arslan import execution_budget
-from scripts.kernel_bench import look_round, meter, prompt_compare as pc, round_base as rb, runner
+from scripts.kernel_bench import arslan_driver, look_round, meter, prompt_compare as pc, round_base as rb, runner
 
 REPO = Path(__file__).resolve().parents[1]
 OWN = [{"type": "function", "function": {"name": "run_command"}}]
@@ -145,6 +145,7 @@ def test_an_answer_that_breaks_off_keeps_its_line_and_its_error():
         assert got[f"ends-True-{claude}"] == (200, "stream_cut") and got[f"error-True-{claude}"] == (200, "overloaded_error")
     assert "secret" not in (runner.ROOT / "usage.jsonl").read_text() and not any(r.get("left") for r in rows)
     assert all(rb.answered(r) == r["cand"].startswith("fine") for r in rows)
+    assert all(str(bool(r["req"]["stream"])) in r["cand"] for r in rows)
 
 
 def test_a_run_that_hangs_up_is_still_billed_and_isnt_the_providers_fault():
@@ -277,6 +278,23 @@ def test_both_commands_are_held_by_the_round(monkeypatch):
         seen.clear()
         assert module.main(["run", "--old", "a", "--new", "b", *words]) == 0
         assert seen == ["alone", "ends_cleanly", "port", "runs"]
+
+
+def test_a_card_nobody_answers_ends_the_run_after_a_few_minutes():
+    def tracked(*frames):
+        t = arslan_driver.TurnTracker("/w")
+        t.start_turn(0)
+        for at, frame in frames:
+            assert t.on_frame(frame, at) is None
+        return t
+    card = (10, {"type": "propose_capability", "call_id": "c"})
+    running = (5, {"type": "task_state", "phase": "running"})
+    t = tracked(running, card, (150, {"type": "tool_status"}))                    # other frames don't put it off
+    assert not t.finished(189, 0) and t.finished(190, 0) and t.end_reason == "card_unknown"
+    assert not tracked(running, card, (20, {"type": "card_resolved", "call_id": "c"})).finished(1000, 0)
+    out = rb.Run("a", record={"end": "card_unknown", "check": {"score": 3}})
+    same = {"started": 1, "refused": {}}
+    assert rb.judged(out, same, same) == ("not_measured", "card_unknown")
 
 
 # ── the instance ─────────────────────────────────────────────────────────────────────────────────────────────────

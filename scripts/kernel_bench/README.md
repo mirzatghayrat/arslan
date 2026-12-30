@@ -363,7 +363,8 @@ What both rounds share is `round_base.py`:
   the proxy was restarted. The same one twice running, no balance, another provider or no proxy stops the round.
 - The proxy accepts only the round's labels, and `/_status` says where it logs, where it forwards to and since when it runs.
 - The model sees `files/<random name>`; a BENCH_ROOT with "bench", "runs" or the like in its path is refused.
-- DeepSeek models run unstreamed here, as Arslan does with an endpoint it doesn't know as streaming.
+- Behind the proxy Arslan asks a DeepSeek model for whole answers, not streamed ones, unless ARSLAN_ENDPOINT_STANDS_FOR tells
+  it that the proxy is DeepSeek (this comparison asks for that). The meter's lines say which it was (`req.stream`).
 
 The comparison:
 

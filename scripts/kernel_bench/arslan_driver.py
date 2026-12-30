@@ -112,6 +112,9 @@ CLARIFY_MAX = 2
 CLARIFY_IGNORED_S = 120.0     # an answer nothing follows: the run ends ("clarify_ignored") instead of at RUN_TIMEOUT_S
 
 
+CARD_UNKNOWN_S = 180.0        # a card this driver has no answer for: the run ends ("card_unknown") instead of at RUN_TIMEOUT_S
+
+
 def goal_messages(prompt: str) -> list[str]:
     return [f"/goal {prompt}", GOAL_START]
 
@@ -195,6 +198,7 @@ class TurnTracker:
     clarify_reply: dict | None = None
     clarify_answered: bool = False      # the card's own waiting_user frames are not the run's end
     clarify_max: int = CLARIFY_MAX
+    unknown_card: tuple | None = None   # (call_id, the frame's type, when it came) of a card nobody here answers
     clarify_left: bool = False          # clarify_max 0: a card was shown and left; its waiting_user ends the run
 
     def start_turn(self, now: float, *, goal_turn: bool = False, expect_job: bool = False) -> None:
@@ -301,6 +305,10 @@ class TurnTracker:
         elif t in ("propose_schedule", "propose_enroll_node"):
             self.approvals += 1
             return {"type": "cancel_schedule" if t == "propose_schedule" else "cancel_action", "call_id": frame["call_id"]}
+        elif str(t).startswith("propose_"):
+            self.unknown_card = (frame.get("call_id"), t, now)
+        elif t == "card_resolved" and self.unknown_card and frame.get("call_id") == self.unknown_card[0]:
+            self.unknown_card = None
         return None
 
     def _on_clarify(self, frame: dict) -> None:
@@ -369,6 +377,9 @@ class TurnTracker:
     def finished(self, now: float, started: float) -> bool:
         if now - started >= RUN_TIMEOUT_S:
             self.end_reason = self.end_reason or "timeout"
+            return True
+        if self.unknown_card and now - self.unknown_card[2] >= CARD_UNKNOWN_S:
+            self.end_reason = "card_unknown"
             return True
         if self.clarify_answered and now - self.last_activity >= CLARIFY_IGNORED_S:
             self.end_reason = self.end_reason or "clarify_ignored"
@@ -468,10 +479,10 @@ async def run(api: str, run_dir: str, prompts: list[str] | str, transcript: str,
                         if reply:
                             await ws.send(json.dumps(reply))
                     answer = tracker.next_turn(time.monotonic())
-                    if tracker.end_reason == "timeout":
+                    if tracker.end_reason in ("timeout", "card_unknown"):
                         break
                 replies.append(answer)
-                if tracker.end_reason == "timeout":
+                if tracker.end_reason in ("timeout", "card_unknown"):
                     break
                 if n < len(prompts):
                     snapshot(run_dir, n)
@@ -481,6 +492,8 @@ async def run(api: str, run_dir: str, prompts: list[str] | str, transcript: str,
            "replies": [r[-4000:] for r in replies], "final": (replies[-1] if replies else "")[-4000:]}
     if goal is not None:
         out["goal"] = tracker.goal_summary(goal)
+    if tracker.unknown_card:
+        out["unknown_card"] = tracker.unknown_card[1]
     if mcp_label:
         out["mcp_cards"] = tracker.mcp_cards
     return out

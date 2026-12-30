@@ -204,6 +204,8 @@ def judged(out: Run, before: dict, after: dict | None) -> tuple[str | None, str 
         return "not_measured", "provider_refused"      # its last step was never answered, or not to the end
     if record.get("rc") == "timeout" or record.get("end") in (None, "timeout"):
         return "not_measured", "cut"
+    if record.get("end") == "card_unknown":
+        return "not_measured", "card_unknown"          # it waits for a card the driver has no answer for
     return None, None
 
 
