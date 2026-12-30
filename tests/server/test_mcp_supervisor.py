@@ -176,13 +176,16 @@ async def test_a_restart_during_an_attempt_joins_it(sup, monkeypatch):
         await release.wait()
         return _listing("a")
     calls = _fake_list(monkeypatch, gated)
+    waiting, shield = [], asyncio.shield
+
+    def shielded(what):                      # what a restart does once it has chosen the start it waits for
+        waiting.append(asyncio.current_task())
+        return shield(what)
+    monkeypatch.setattr(asyncio, "shield", shielded)
     first = asyncio.create_task(sup.restart(1))
-    for _ in range(100):
-        if 1 in sup._attempt_fut:
-            break
-        await asyncio.sleep(0.01)
+    await begun(lambda: calls, "the first start")
     second = asyncio.create_task(sup.restart(1))
-    await asyncio.sleep(0.05)
+    await begun(lambda: second in waiting, "the second restart's wait")
     release.set()
     a, b = await asyncio.gather(first, second)
     assert a.state == b.state == "ready" and calls == [1]       # one process
