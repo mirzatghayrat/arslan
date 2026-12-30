@@ -173,21 +173,45 @@ def meter_status(model: str) -> dict:
         raise SystemExit(f"no metering proxy at {url} ({error}); start it first (start_proxy.sh)") from None
 
 
+def require_upstream(status: dict) -> None:
+    if not status.get("upstream"):
+        raise SystemExit("the metering proxy doesn't say which provider it forwards to (it was started by an older "
+                         "version): restart it (start_proxy.sh), then run this again")
+
+
+@contextlib.contextmanager
+def first_party(model: str):
+    """For a Claude model, the proxy's address as one of Anthropic's own hosts (ARSLAN_ANTHROPIC_FIRST_PARTY_HOSTS, which
+    start_arslan.sh hands on), so the instance works as it does for a person; without it, it takes the proxy for another
+    router. The proxy's own address and nothing else, for this round only; for another model the setting is taken out."""
+    name = "ARSLAN_ANTHROPIC_FIRST_PARTY_HOSTS"
+    before = os.environ.pop(name, None)
+    if runner.is_claude(model):
+        os.environ[name] = urllib.parse.urlsplit(runner.proxy_for(model)).netloc
+    try:
+        yield
+    finally:
+        os.environ.pop(name, None)
+        if before is not None:
+            os.environ[name] = before
+
+
 def about_run(status: dict, model: str) -> dict:
     from server.profile_paths import app_version
     commit, dirty = compare.commit_of()
     repo = Path(os.environ.get("BENCH_REPO") or runner.HERE.parents[1])
     # The instance's own endpoint is the metering proxy; the one that counts is where the proxy sends it.
     return {"provider": "anthropic" if runner.is_claude(model) else "openai-compatible",
-            "endpoint": status.get("upstream") or "unknown", "app_version": app_version(repo), "commit": commit,
+            "endpoint": status["upstream"], "app_version": app_version(repo), "commit": commit,
             "uncommitted_changes": dirty, "date": time.strftime("%Y-%m-%d")}
 
 
 def run_model(model: str, runs: int, tasks: list[str]) -> dict:
     prompts = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8"))
     status = meter_status(model)
+    require_upstream(status)
     rows, stopped = [], None
-    with opened_door() as door:
+    with first_party(model), opened_door() as door:
         for task, n in [(task, n) for n in range(1, runs + 1) for task in tasks]:
             row = one(task, n, model, prompts, status.get("cand_cap"))
             rows.append(row)

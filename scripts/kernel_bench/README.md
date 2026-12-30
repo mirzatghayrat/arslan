@@ -354,7 +354,8 @@ BENCH_ROOT=<scratch folder> python -m scripts.kernel_bench.tier_run --dry
 
 - Each run has its own Arslan, HOME, data folder, TMPDIR and work folder; one that isn't empty stops the script. The
   instance reaches this Mac only (the metering proxy, TIER7's page): its proxy settings point at a door that refuses
-  everything and notes the host. A program that ignores proxy settings and runs outside Arslan's sandbox isn't held.
+  everything and notes the host. For a Claude model the proxy's address is set as Anthropic's own host by the script.
+  A proxy that doesn't name its upstream (started by an older version) stops the round before its first run. A program that ignores proxy settings and runs outside Arslan's sandbox isn't held.
 - `tier-<model>-<round>.json` holds the passes per task, steps, tokens, cost at the meter's prices, app version, commit,
   date and the provider's real endpoint. `complete: false` means a run was not measured: do it again before the numbers
   are used. Read the runs in `to_read` yourself (a TIER3 report without the line it was asked for).

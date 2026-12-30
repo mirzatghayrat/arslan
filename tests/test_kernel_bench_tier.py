@@ -403,6 +403,39 @@ def test_a_model_round_writes_its_file_and_stops_at_an_empty_balance(bench, monk
     assert out["app_version"] and len(out["commit"]) == 40 and out["date"] and "BENCH_DOOR" not in os.environ
 
 
+@pytest.mark.parametrize("model, before, want", [
+    ("claude-opus-5-5", None, "127.0.0.1:18901"), ("claude-opus-5-5", "elsewhere.test:1", "127.0.0.1:18901"),
+    ("deepseek-v4-pro", None, None), ("deepseek-v4-pro", "elsewhere.test:1", None)])
+def test_a_claude_round_names_its_own_proxy_as_first_party(bench, monkeypatch, model, before, want):
+    name = "ARSLAN_ANTHROPIC_FIRST_PARTY_HOSTS"
+    monkeypatch.setattr(runner, "ANTHROPIC_PROXY", "http://127.0.0.1:18901/c")
+    monkeypatch.setattr(runner, "PROXY", "http://127.0.0.1:18900/c")
+    monkeypatch.delenv(name, raising=False)
+    if before:
+        monkeypatch.setenv(name, before)
+    monkeypatch.setattr(tier_run, "meter_status", lambda model: {
+        "upstream": "https://upstream.test", "cap": 5, "cand_cap": 1, "total_peak_usd": 0.1})
+    seen = []
+    monkeypatch.setattr(tier_run, "one", lambda task, *a: seen.append(os.environ.get(name)) or _result(task, "passed"))
+    tier_run.run_model(model, 1, ["TIER8"])
+    assert seen == [want] and os.environ.get(name) == before
+    if want:                                    # the provider takes the value for Anthropic's own host
+        from arslan.llm.providers import anthropic_provider
+        hosts = anthropic_provider._first_party_hosts({name: want})
+        monkeypatch.setattr(anthropic_provider, "_FIRST_PARTY_HOSTS", hosts)
+        base = f"{runner.proxy_for(model)}/label/v1"
+        assert anthropic_provider.AnthropicProvider(api_key="stand-in", model=model, base_url=base)._clears_server_side()
+
+
+@pytest.mark.parametrize("upstream", [{}, {"upstream": ""}])
+def test_a_proxy_that_names_no_upstream_stops_the_round_before_its_first_run(bench, monkeypatch, upstream):
+    monkeypatch.setattr(tier_run, "meter_status", lambda model: {"cap": 5, "cand_cap": 1, "total_peak_usd": 0, **upstream})
+    monkeypatch.setattr(tier_run, "one", lambda *a: pytest.fail("it ran"))
+    with pytest.raises(SystemExit, match="restart it"):
+        tier_run.run_model("deepseek-v4-pro", 2, t.TASKS)
+    assert not list(bench.glob("tier-*.json"))
+
+
 def test_the_door_refuses_everything_and_keeps_the_hosts():
     door = tier_run.Door()
     try:
