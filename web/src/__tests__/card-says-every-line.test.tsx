@@ -58,7 +58,7 @@ describe("the card in the conversation says what the server says of the command"
 
 describe("the folders a yes opens besides", () => {
   const lines = [`For this command only, it may also write in /Users/zz/${"deep/".repeat(60)}x`, "For this command only, it may also write in /Users/zz/y",
-    "Programs outside Arslan may use what it writes there later", "Your yes also lets commands in this conversation connect to example.com"];
+    "Programs outside the sandbox may use what it writes there later", "Your yes also lets commands in this conversation connect to example.com"];
   const shown = () => screen.getAllByTestId("runcmd-write-also").map((line) => line.textContent);
 
   it("are each on the card, whole, under what Arslan read; the model's reason is said as its own", () => {

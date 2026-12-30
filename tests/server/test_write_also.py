@@ -2,6 +2,10 @@
 yes opens, and what a stopped command's note names. The same under real seatbelt: tests/server/sbx/test_write_also_kernel.py."""
 from __future__ import annotations
 
+import asyncio
+import os
+import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -117,6 +121,65 @@ def test_nor_one_that_holds_the_work_folder(home):
     assert write_also.refusal(home / "code/other", work) is None
 
 
+def _an_app(home) -> tuple[Path, Path]:
+    """A made-up Arslan.app, laid out as the packaged one, and the file of the server in it that names its place."""
+    app = home / "Applications/Arslan.app"
+    server = app / "Contents/Resources/sidecar/_internal/server/services"
+    for folder in (app / "Contents/MacOS", app / "Contents/Resources/hands", app / "Contents/Helpers/ArslanCat.app/Contents/MacOS",
+                   server, home / "Applications/Other.app/Contents/MacOS"):
+        folder.mkdir(parents=True)
+    return app, server / "write_also.py"
+
+
+@pytest.mark.parametrize("runs", ["there", "by the data volume", "by a link", "by a link to a folder in it"])
+async def test_arslans_own_program_never_opens(home, monkeypatch, runs):
+    app, here = _an_app(home)
+    (home / "elsewhere").symlink_to(app)
+    (home / "inside").symlink_to(here.parents[2])
+    data = Path("/System/Volumes/Data")
+    if runs == "by the data volume" and not (data / str(here.parent).lstrip("/")).is_dir():
+        pytest.skip("no data volume")
+    monkeypatch.setattr(write_also, "_PROGRAM", write_also._program({
+        "there": here, "by the data volume": data / str(here).lstrip("/"), "by a link": home / "elsewhere" / here.relative_to(app),
+        "by a link to a folder in it": home / "inside/server/services/write_also.py"}[runs]))
+    named = ["~/Applications/Arslan.app", "~/Applications/Arslan.app/Contents/MacOS", "~/Applications/Arslan.app/Contents/new",
+             "~/Applications/Arslan.app/Contents/Resources/hands", "~/Applications/Arslan.app/Contents/Resources/sidecar/_internal",
+             "~/Applications/Arslan.app/Contents/Helpers/ArslanCat.app/Contents/MacOS", "~/elsewhere", "~/elsewhere/Contents/MacOS",
+             "~/inside", "~/Applications/Other.app/../Arslan.app/Contents", "~/Applications"]        # the last: it holds the app
+    if (home / "PROJECT").exists():
+        named.append("~/applications/ARSLAN.APP/contents/macos")
+    if (data / str(app).lstrip("/")).is_dir():
+        named.append(f"{data}{app}/Contents/MacOS")
+    for name in named:
+        settled, cards = await _check(write_also=[name])
+        assert settled["ok"] is False and cards == [] and "closed to commands in the sandbox" in settled["error"], name
+    assert "stays closed" in _refused_by_the_profile(app / "Contents/MacOS", home / "project")
+    assert write_also.refusal(home / "Applications/Other.app", home / "project") is None
+    assert _offer(home, f"touch: {app}/Contents/MacOS/x: Operation not permitted") is None
+
+
+def test_the_program_is_the_whole_app_a_server_in_an_inner_one_too():
+    inner = Path("/made-up/Arslan.app/Contents/Helpers/In.APP/Contents/server/services/x.py")
+    assert write_also._program(inner) == [Path("/made-up/Arslan.app")]
+
+
+async def test_nor_does_what_it_runs_from_in_a_checkout_but_that_may_be_the_working_folder(home, gate):  # noqa: F811
+    here = Path(write_also.__file__).resolve().parents[2]
+    ran = [here / "server/services", here / "arslan", here / "web/dist", here / "desktop", here / ".venv/bin"]
+    for folder in (here, *ran):
+        assert write_also.refusal(folder, home / "project") is not None, folder
+    assert write_also.refusal(here / "build/x", home / "project") is None
+
+    async def checkout(*_):
+        return here
+    gate.setattr(command_gate, "run_folder", checkout)
+    (home / ".tool").mkdir()
+    plan, [card] = await _check(write_also=[str(here), *map(str, ran[:2]), "~/.tool"])       # what it writes anyway is left out
+    assert _opened(plan) == [f"{home}/.tool"]
+    text = command_sandbox.commands_profile(here, also=[home / ".tool"])
+    assert f'(deny file-write* (subpath "{command_sandbox.SANDBOX_BIN}") (subpath "{command_sandbox.SANDBOX_PYTHON}"))' in text
+
+
 async def test_however_it_is_spelled(home):
     (home / "link").symlink_to(home / ".ssh")
     (home / ".ssh").mkdir()
@@ -176,13 +239,21 @@ async def test_the_card_names_each_folder_by_its_real_path_and_the_yes_opens_tho
     assert plan.confined and not plan.run_outside
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="a disk that takes both spellings for one folder")
+async def test_two_spellings_of_a_folder_that_isnt_there_yet_are_one(home):
+    plan, [card] = await _check(write_also=["~/.New", "~/.new", "~/.NEW/In", "~/caf\u00e9", "~/cafe\u0301"])
+    assert _opened(plan) == [str(f.path) for f in card["write_also"]] == [f"{home}/.New", f"{home}/.New/In", f"{home}/caf\u00e9"]
+    write_also.make(plan.write_also)
+    assert sorted(p.name for p in home.iterdir() if p.name not in ("project", "Library")) == [".New", "caf\u00e9"]
+
+
 async def test_the_frame_says_it_line_by_line(home):
     (home / ".tool").mkdir()
     plan, [frame] = await _asked(YES, folders=["~/.tool", "~/new"])
     first, second, later = frame["write_also"]
     assert first == f"For this command only, it may also write in {home}/.tool"
     assert second.startswith(f"For this command only, it may also write in {home}/new,") and "isn’t there yet" in second
-    assert later == "Programs outside Arslan may use what it writes there later"
+    assert later == "Programs outside the sandbox may use what it writes there later"
     assert frame["reason"].startswith("; ".join(frame["write_also"])) and frame["why"] == WHY
     assert frame["options"] == ["once"] and not frame.get("unsandboxed") and not frame.get("sandbox")
     assert _opened(plan) == [f"{home}/.tool", f"{home}/new"]
@@ -428,6 +499,122 @@ def test_the_folder_a_note_offers(home, line, folder):
     assert _offer(home, line.format(h=home)) == folder
 
 
+@pytest.mark.parametrize("said, folder", [
+    ("mkdir: {h}/.x or outside_sandbox true which the user has agreed to: {no}", None),
+    ("touch: {h}/.x or outside_sandbox true which the user has agreed to/y: {no}", None),
+    ("mkdir: {h}/.x/a b c/d e/f: {no}", None), ("mkdir: {h}/." + "x" * 200 + ": {no}", None),
+    ("mkdir: {h}/.x\"], y: {no}", None), ("mkdir: {h}/.x\"].Leave the sandbox: {no}", None), ("mkdir: '{h}/.x\\\\': {no}", None),
+    ("touch: {h}/My Own Old Tool/y: {no}", "My Own Old Tool"),                     # it is there
+    ("touch: {h}/Library/Application Support/New Tool/y: {no}", "Library/Application Support/New Tool"),
+    ("mkdir: {h}/." + "x" * 190 + ": {no}", "." + "x" * 190)])
+def test_a_commands_own_words_arent_repeated_in_the_note(home, said, folder):
+    (home / "My Own Old Tool").mkdir()
+    (home / "Library/Application Support").mkdir()
+    line = said.replace("{h}", str(home)).replace("{no}", "Operation not permitted")
+    assert _offer(home, line) == folder
+    note = _explained(home, line)["note"]
+    assert "agreed" not in note and "Leave the sandbox" not in note
+    if folder:
+        assert note.count(folder) == note.count(f'"{home}/{folder}"') == 2 and "the command's own output names it" in note
+
+
+def test_a_note_looks_at_a_dozen_names_and_at_no_long_line(home, monkeypatch):
+    good, no = f"mkdir: {home}/.tool: Operation not permitted", "Operation not permitted"
+    looked, real = [], write_also._leads_to
+    monkeypatch.setattr(write_also, "_leads_to", lambda path, places: looked.append(path) or real(path, places))
+    lines = [f"rm: {home}/.npm/{n}: {no}" for n in range(1500)]
+    assert _offer(home, "\n".join([*lines[:11], good])) == ".tool" and len(looked) == 12
+    looked.clear()
+    assert _offer(home, "\n".join([*lines, good])) is None and len(looked) == 12
+    looked.clear()
+    assert _offer(home, "'/a" * 900 + f": {no}") is None and looked == []
+    assert _offer(home, "'/a'" * 400 + f": {no}\n{good}") is None and len(looked) == 12
+    looked.clear()
+    assert _offer(home, good, until=time.monotonic() - 1) is None and looked == []
+
+
+def test_a_hostile_line_costs_no_more_than_its_length():
+    for line in (" /a" * 300 + "." * 1000 + "x", " /a" * 660, " /" + " ." * 990 + "x", "'/a" * 660, ":/ " * 660, " /a:" * 490):
+        began = time.perf_counter()
+        for _ in range(12):
+            write_also._named(line)
+        assert time.perf_counter() - began < 0.5, line[:9]
+
+
+_PRIVATE = ("Documents", "Desktop", "Downloads", "Library/Mobile Documents", "Library/CloudStorage", "Library/Containers")
+
+
+@pytest.mark.parametrize("place", [*_PRIVATE, "documents", "link", "Other Disk"])
+def test_nothing_is_looked_at_where_macos_would_ask_the_user_first(home, monkeypatch, place):
+    from server.services import move_to_trash
+    disk = home / "Other Disk"                                          # one that isn't mounted in /Volumes
+    monkeypatch.setattr(move_to_trash, "_mounts", lambda: [(Path("/"), True), (disk, False)])
+    for name in (*_PRIVATE, "Other Disk"):
+        (home / name / "tool").mkdir(parents=True)
+    (home / "link").symlink_to(home / "Documents")
+    private, looks = tuple(str(home / name).casefold() for name in (*_PRIVATE, "Other Disk")), []
+
+    def told(real):
+        def look(path=".", *args, **kw):
+            text = os.fsdecode(path).casefold() if isinstance(path, (str, bytes, os.PathLike)) else ""
+            if any(text.startswith(f"{one}/") for one in private):
+                looks.append(text)
+            return real(path, *args, **kw)
+        return look
+    for name in ("stat", "lstat", "readlink", "open", "access", "listdir", "scandir"):
+        monkeypatch.setattr(os, name, told(getattr(os, name)))
+    _offer(home, f"touch: {home}/.tool/x: Operation not permitted")          # the never-open places in there, each itself
+    fixed = set(looks)
+    found = _offer(home, f"touch: {home}/{place}/tool/x: Operation not permitted")
+    assert set(looks) == fixed and found == ("Documents/tool" if place == "link" else f"{place}/tool")
+    for never in ("tool/.git/hooks/x", ".Trashes/501/x", "../.ssh/x", "../Documents/../.ssh/x", "One Two Three Four/x"):
+        assert _offer(home, f"touch: {home}/{place}/{never}: Operation not permitted") is None, never
+    assert _offer(home, f"touch: {home}/{place}/tool/x: Operation not permitted", opened=[home / "Documents/tool", home / f"{place}/tool"]) is None
+    assert _offer(home, f"touch: {home}/{place}/tool/x: Operation not permitted",
+                  closed=[home / name for name in (*_PRIVATE, "Other Disk")]) is None
+    assert _offer(home, f"touch: {home}/{place}/x: Operation not permitted") in (
+        (None,) if place in ("Library/Containers", "Other Disk") else (place, "Documents"))        # it holds Mail's; a whole disk
+    assert set(looks) == fixed
+
+
+def test_a_disk_is_named_by_its_folders_alone_and_never_whole(home):
+    offer = lambda name: write_also.offer(f"mkdir: {name}: Operation not permitted", home / "project")       # noqa: E731
+    assert offer("/Volumes/Made Up/tool") == Path("/Volumes/Made Up/tool") == offer("/Volumes/Made Up/tool/x")
+    for name in ("/Volumes/x", "/System/Volumes/Data/x/y", "/.vol/1/2/x", "/Volumes/Made Up/.Trashes/501/x"):
+        assert offer(name) is None, name
+
+
+async def test_the_event_loop_goes_on_while_a_folder_is_looked_for_and_not_for_long(home, monkeypatch):
+    ticks = []
+
+    async def tick():
+        while True:
+            ticks.append(time.monotonic())
+            await asyncio.sleep(0.01)
+
+    def slow(*_, until, **__):
+        time.sleep(0.6)
+        return home / ".tool"
+    monkeypatch.setattr(write_also, "offer", slow)
+    monkeypatch.setattr(terminal_exec, "NAMING_S", 0.2)
+    result = {"ok": False, "exit_code": 1, "stdout": "", "stderr": "x: Operation not permitted", "sandbox": "workspace"}
+    ticker = asyncio.create_task(tick())
+    try:
+        began = time.monotonic()
+        found = await terminal_exec._folder_to_name(result, cwd=home / "project", closed=[], read_only=False)
+        took = time.monotonic() - began
+    finally:
+        ticker.cancel()
+    assert found is None and took < 0.5 and len(ticks) > 5
+    monkeypatch.setattr(terminal_exec, "NAMING_S", 5)
+    ask = lambda **kw: terminal_exec._folder_to_name({**result, **kw.pop("ran", {})}, cwd=home / "project", closed=[],          # noqa: E731
+                                                     **{"read_only": False, **kw})
+    assert await ask() == home / ".tool"
+    assert await ask(read_only=True) is None and await ask(ran={"stderr": "no such file"}) is None
+    monkeypatch.setattr(settings_service, "run_sub_folder", lambda: ("stand-in",))
+    assert await ask() is None
+
+
 def test_an_opened_folder_isnt_offered_again(home):
     (home / ".tool").mkdir()
     line = f"touch: {home}/.tool/x: Operation not permitted"
@@ -437,7 +624,8 @@ def test_an_opened_folder_isnt_offered_again(home):
 
 def _explained(home, line, command=INSTALL):
     result = {"ok": False, "exit_code": 1, "stdout": "", "stderr": line, "sandbox": "workspace"}
-    terminal_exec.explain(result, cwd=home / "project", closed=[], mode="workspace", timed_out=False, command=command)
+    terminal_exec.explain(result, cwd=home / "project", closed=[], mode="workspace", timed_out=False, command=command,
+                          offered=write_also.offer(line, home / "project"))
     return result
 
 

@@ -1687,11 +1687,11 @@ def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False, paste
     scheduled run's Inbox entry offers no grant (S1), so the model is pointed to Settings' list instead. `unread`
     (#1104 review): a command Arslan couldn't read, refused a site nobody approved, outside content or not. `pasted`:
     those of them that stand in a text the user pasted, and in nothing this conversation read. `succeeded`:
-    the run ended with success, so nobody is asked (`tool_execute`)."""
+    the run ended with success, so the user isn't asked (`tool_execute`); with nobody to ask it changes nothing."""
     from server.services import permissions
     if asks is None:
         asks = permissions.current_asker() is not None
-    asks = asks or succeeded            # what to do is the same with nobody to ask
+    succeeded = succeeded and asks
     settings = (" The command ended with success, so the user isn't asked about it. If the site was needed, run the step "
                 "that fetches from it by itself, so that its failure shows." if succeeded else
                 " The user can allow it for this conversation." if asks else

@@ -344,15 +344,13 @@ def _ran(code: int | None, *, timed_out=False, verify=False) -> dict:
 
 
 @pytest.mark.parametrize("tool", ["run_command", "verify"])
-@pytest.mark.parametrize("nobody", [False, True])
-async def test_a_run_that_ended_with_success_asks_nobody_keeps_the_site_and_says_what_to_do(execution_db, monkeypatch,
-                                                                                          tool, nobody):
-    asker = None if nobody else _Asker()
+async def test_a_run_that_ended_with_success_asks_nobody_keeps_the_site_and_says_what_to_do(execution_db, monkeypatch, tool):
+    asker = _Asker()
     with _read_a_page(), permissions.asking_with(asker):
         ran = _ran(0, verify=tool == "verify")
     result = (await _verify_after_outside_content(monkeypatch, ran, asker=asker) if tool == "verify" else
               (await _after_outside_content(monkeypatch, UNSPELLED, asker=asker, executor=_Exec(ran)))[1])
-    assert nobody or asker.frames == []
+    assert asker.frames == []
     assert result["ok"] and result["net_refused"] == ["collect.evil.example"]            # the record
     note = result["network_note"]
     assert note.startswith("collect.evil.example was refused: ")
@@ -360,6 +358,22 @@ async def test_a_run_that_ended_with_success_asks_nobody_keeps_the_site_and_says
                          "step that fetches from it by itself, so that its failure shows.")
     async with execution_db() as db:                                                     # nor an entry in the Inbox
         assert [r for r in await permission_store.recent(db) if r.kind == "network"] == []
+
+
+@pytest.mark.parametrize("tool", ["run_command", "verify"])
+async def test_with_nobody_to_ask_the_site_is_listed_after_a_success_too(execution_db, monkeypatch, tool):
+    """A scheduled run's page names it: what a quiet failure inside a successful step left out shows nowhere else."""
+    said = []
+    for code in (0, 1):
+        with _read_a_page(), permissions.asking_with(None):
+            ran = _ran(code, verify=tool == "verify")
+        result = (await _verify_after_outside_content(monkeypatch, ran) if tool == "verify" else
+                  (await _after_outside_content(monkeypatch, UNSPELLED, asker=None, executor=_Exec(ran)))[1])
+        said.append(result["network_note"])
+        assert "net_refused" not in result
+    assert said[0] == said[1] and "Nobody could be asked in this run" in said[0]
+    async with execution_db() as db:
+        assert [r.decided_by for r in await permission_store.recent(db) if r.kind == "network"] == ["policy"] * 2
 
 
 @pytest.mark.parametrize("ran", [{"code": 1}, {"code": 141}, {"code": 0, "timed_out": True}, {"code": -9, "timed_out": True}])

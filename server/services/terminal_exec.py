@@ -790,7 +790,8 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["error"] = f"exit code {proc.returncode}"
     if cut_out or cut_err:
         result["truncated"] = True
-    result = explain(result, cwd=cwd, closed=closed, mode=mode, timed_out=timed_out, command=command,
+    offered = await _folder_to_name(result, cwd=cwd, closed=closed, read_only=read_only)
+    result = explain(result, cwd=cwd, closed=closed, offered=offered, mode=mode, timed_out=timed_out, command=command,
                      hold=hold_run_later, git_config=git_config_ok, no_launchctl=hold_launchctl or hold_run_later,
                      net_refused=tuple(net_run.refused) if net_run is not None else (),
                      net_pasted=frozenset(net_run.pasted) if net_run is not None else frozenset(), read_only=read_only,
@@ -979,10 +980,32 @@ def succeeded(result: dict) -> bool:
     return result.get("exit_code") == 0 and result.get("code") != "time_limit"
 
 
+#: How long a stopped command's note looks for the folder to name.
+NAMING_S = 1.0
+
+
+async def _folder_to_name(result: dict, *, cwd: Path, closed: list[Path], read_only: bool) -> Path | None:
+    """`write_also.offer` for a stopped command's note, off the event loop and for `NAMING_S` at most: what it reads is
+    the command's own output, and every other conversation waits on that loop. A sub-session's command and plan mode's
+    open no folder."""
+    from arslan import aio
+    from server.services import command_sandbox, settings_service, write_also
+    if read_only or settings_service.run_sub_folder() != () or not command_sandbox.stopped_by_sandbox(result):
+        return None
+    output = f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"
+    try:
+        return await aio.within(asyncio.to_thread(
+            write_also.offer, output, cwd, opened=[f.path for f in WRITE_ALSO.get()], closed=closed,
+            until=time.monotonic() + NAMING_S), NAMING_S)
+    except TimeoutError:
+        return None
+
+
 def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out: bool, command: str,
             hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = (),
             net_pasted: frozenset[str] = frozenset(), no_launchctl: bool = False, read_only: bool = False,
-            temp: str | None = None, net_closed: tuple[tuple[str, str], ...] = (), net_denied: tuple[tuple[str, str], ...] = ()) -> dict:
+            temp: str | None = None, net_closed: tuple[tuple[str, str], ...] = (), net_denied: tuple[tuple[str, str], ...] = (),
+            offered: Path | None = None) -> dict:
     """What the model reads beside a finished command's output: why the sandbox stopped it, if it did. Records the
     SBX-7 denial code through run_trace, never on the result, once per run. `hold`: the outside floor held the files
     that make something run later (HR-1). `git_config`: it ran under the git_config grant (HR-1b), so a refusal on the
@@ -996,8 +1019,9 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     note, and every other note stays. `net_closed` (#1104 audit follow-up): the allowed sites whose connections the
     proxy closed for what an unread command sent, by case; named after the refused ones, with no card. `net_denied`
     (v0.1.66-beta.4): the destinations the proxy refused outright (a local or non-public one, plain http behind fake-IP
-    DNS), by case; named first, with no card, whether or not the command printed the refusal."""
-    from server.services import command_sandbox, net_policy, settings_service, write_also
+    DNS), by case; named first, with no card, whether or not the command printed the refusal. `offered`: the folder the note
+    names for `write_also` (`_folder_to_name`)."""
+    from server.services import command_sandbox, net_policy, settings_service
     net = " ".join(filter(None, (net_policy.refusal_note(net_refused, unread=UNREAD.get(), pasted=net_pasted,
                                                            succeeded=succeeded(result)) if net_refused else "",
                                  net_policy.closed_note(net_closed, unread=UNREAD.get()))))
@@ -1043,15 +1067,12 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             from server.orchestrator import run_trace
             run_trace.note_denial("proxy" if proxy else "eperm")
         output = f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"
-        # a sub-session's command and plan mode's open no folder
-        offered = (None if read_only or proxy or settings_service.run_sub_folder() != () else
-                   write_also.offer(output, cwd, opened=[f.path for f in WRITE_ALSO.get()], closed=closed))
         result["note"] = (command_sandbox.CANT_START_NOTE.format(program=stuck) if stuck
                           else command_sandbox.git_note(git_config=offer) if git else net if net and proxy
                           else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer,
                                                     read_only=read_only, temp=temp,
                                                     terminal=command_sandbox.pty_refused(result), opens=OPENS.get(),
-                                                    refused=output, offered=offered))
+                                                    refused=output, offered=None if proxy else offered))
         if _launchctl_refused(command, result):   # v0.1.66: the kernel refused launchctl here; the other notes stay
             from server.orchestrator import command_gate      # B5: plan mode can't leave the sandbox, so no way out
             result["note"] = (f"{result.get('note') or ''} {command_gate.LAUNCHCTL_RAN_NOTE} "

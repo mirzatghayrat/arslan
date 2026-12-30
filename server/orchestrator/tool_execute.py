@@ -173,9 +173,12 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             # v0.1.69: a command that was handed back names the sites when `process` reads its end
             ended, unread = (result.pop("net_refused_by", ""), result.pop("net_unread", False)) \
                 if tool_key == "process" and isinstance(result, dict) else ("", plan.unread_online)
-            # and a site refused in a run that ended with success brings no card: the result keeps it, and its note says so
+            # and a site refused in a run that ended with success brings no card: the result keeps it, and its note says so.
+            # With nobody to ask it is listed all the same: it may be what is missing later.
+            from server.services import permissions
             if (tool_key in ("run_command", "verify") or ended) and isinstance(result, dict) \
-                    and result.get("net_refused") and not terminal_exec.succeeded(result):
+                    and result.get("net_refused") and (
+                        not terminal_exec.succeeded(result) or permissions.current_asker() is None):
                 # NET-a: the proxy refused sites this run reached (a command's, or verify's smoke test: Codex round 1,
                 # F8, named by its own command); the user is asked once whether commands in this conversation may
                 # reach them (net_policy.offer), and the model reads the answer.

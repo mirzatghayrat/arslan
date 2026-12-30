@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+import time
+import unicodedata
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from server.services import root_pin, run_later
@@ -22,6 +25,8 @@ from server.services import root_pin, run_later
 MOST = 5
 #: The longest path a card shows whole.
 _SHOWN = 1000
+#: macOS's `_PC_CASE_SENSITIVE`, which Python doesn't name.
+_CASE_SENSITIVE = 11
 #: The folders that each of `command_sandbox.CACHE_ENV` stands for: a command has that tool's cache in Arslan's own, and
 #: what it wrote here a program outside would install from. A shared cache folder never opens whole; any other folder in
 #: one is one tool's own and can.
@@ -56,32 +61,65 @@ def _spelled(places: Iterable[Path]) -> list[Path]:
     return list(dict.fromkeys(reported(form) for p in places for form in (p, real(p))))
 
 
-def _never(closed: Iterable[Path]) -> list[Path]:
-    """What is never opened, nor a folder in it, nor one that holds it."""
-    from server.services import command_sandbox as cs
+#: What Arslan runs from in a checkout.
+_CHECKOUT = ("server", "arslan", "web", "desktop", "packaging", "scripts", "spawns", ".venv")
+
+
+def _program(here: Path) -> list[Path]:
+    """Arslan's own program, by a file of `server/services`: the app it is in (Arslan Hands and the other helpers are in
+    it too), or in a checkout the folders it runs from. What a command changed there runs outside every sandbox."""
+    found = []
+    for form in dict.fromkeys((here, Path(os.path.realpath(here)))):
+        apps = [p for p in form.parents if p.suffix.casefold() == ".app"]
+        found += apps[-1:] or [form.parents[2] / name for name in _CHECKOUT]
+    return found
+
+
+#: Where this server runs from, read once.
+_PROGRAM = _program(Path(__file__))
+
+
+def _by_name(path: Path, place: Path) -> bool:
+    """`workspace_paths._within` with nothing looked at."""
+    from server.services.workspace_paths import _folded
+    return _folded(path.parts)[:len(place.parts)] == _folded(place.parts)
+
+
+def _never(closed: Iterable[Path], workspace: Path) -> list[Path]:
+    """What is never opened, nor a folder in it, nor one that holds it. Arslan's own program but for what lies in the
+    working folder, which its commands write as it is (a checkout)."""
+    from server.services import command_sandbox as cs, workspace_paths
     from server.services.sandbox_profile import private_roots
     return _spelled([
         *cs._arslan_spellings(), *cs.arslan_protected(), *cs.restore_folders(), *cs.cap6b_spellings(),
-        *private_roots().values(), cs.SANDBOX_BIN, cs.SANDBOX_PYTHON, *closed, *map(Path, (*cs._SYSTEM_PLACES, "/System", "/dev")),
+        *private_roots().values(), *closed,
+        *(p for p in (*_PROGRAM, cs.SANDBOX_BIN, cs.SANDBOX_PYTHON) if not workspace_paths._within(p, workspace)),
+        *map(Path, (*cs._SYSTEM_PLACES, "/System", "/dev", "/.vol")),
         *_home((*cs._NEVER_OPENED, *run_later.HOME_STARTUP_FILES, *run_later.HOME_STARTUP_FOLDERS,
                 *run_later.HOME_TOOL_FOLDERS, *sum(_REDIRECTED.values(), ()), *(name for _app, names in cs._APP_DATA for name in names)))])
 
 
-def refusal(folder: Path, workspace: Path, *, closed: Iterable[Path] = ()) -> str | None:
+def refusal(folder: Path, workspace: Path, *, closed: Iterable[Path] = (), by_name: bool = False) -> str | None:
     """Why `folder` never opens for a command in `workspace`, or None. Both sides in every form (`_spelled`), compared by
-    what is on disk and, for what isn't there, by name in any letter case (`workspace_paths._within`)."""
+    what is on disk and, for what isn't there, by name in any letter case (`workspace_paths._within`). `by_name`: `folder`,
+    a real path, is not looked at (`offer`). Nor is another disk's Trash: it is one by its name (`is_trash`)."""
     from server.services import command_sandbox as cs, workspace_paths
-    from server.services.sandbox_profile import VOLUMES, is_trash, trash_paths
+    from server.services.sandbox_profile import VOLUMES, is_trash
+    within = _by_name if by_name else workspace_paths._within
 
     def inside(path: Path, places: Iterable[Path]) -> bool:
-        return any(workspace_paths._within(path, place) for place in places)
+        return any(within(path, place) for place in places)
 
     def holds(places: Iterable[Path]) -> bool:
-        return any(workspace_paths._within(place, form) for place in places for form in forms)
-    forms = _spelled([folder])
+        return any(within(place, form) for place in places for form in forms)
+
+    def by_its_name(path: Path) -> bool:
+        return any(part.casefold() in (".trash", ".trashes") or cs._is_restore_name(part) for part in path.parts)
+    forms = [folder] if by_name else _spelled([folder])
     try:
-        never = _never(closed)
-        if any(inside(form, [*never, *_spelled(trash_paths())]) or is_trash(form) or cs.in_a_restore(form) for form in forms):
+        never = _never(closed, workspace)
+        if any(inside(form, [*never, *_spelled(_home([".Trash"]))])
+               or (by_its_name(form) if by_name else is_trash(form) or cs.in_a_restore(form)) for form in forms):
             return "it stays closed to commands in the sandbox"
         # The sign-ins: never one of them or in one. A folder may hold one of its own directly (~/.cargo), which the
         # profile keeps closed in it; one further up (~/.local/share) is no tool's own folder.
@@ -92,7 +130,7 @@ def refusal(folder: Path, workspace: Path, *, closed: Iterable[Path] = ()) -> st
         # folder in them opens
         if holds([*never, *_spelled([*cs._beside_the_data(), VOLUMES, *filter(None, [cs.per_user_temp()])])]):
             return "it holds a place that stays closed to commands in the sandbox"
-        if holds(p for p in signins if not any(workspace_paths._within(form, p.parent) for form in forms)):
+        if holds(p for p in signins if not any(within(form, p.parent) for form in forms)):
             return "it holds more than one tool's folder, sign-ins among them"
         if holds([workspace]) and not any(inside(form, [workspace]) for form in forms):
             return "it holds the working folder"
@@ -111,14 +149,13 @@ def _writable_already(folder: Path, workspace: Path, temp: Path | None) -> bool:
 def read(named, workspace: Path, *, closed: Iterable[Path] = (), temp: Path | None = None) -> tuple[Folder, ...]:
     """The folders the model named, each by its real path, which is what the card shows and what opens; those the command
     writes anyway left out. Refused when one never opens, isn't a folder, or can't be shown on a card as it is."""
-    from server.orchestrator import untrusted
     from server.services import card_purpose, workspace_paths
     from server.services.sandbox_profile import reported
     if not isinstance(named, list) or not all(isinstance(name, str) and name.strip() for name in named):
         raise Refused("write_also takes a list of folder paths")
     if len(named) > MOST:
         raise Refused(f"write_also takes {MOST} folders at most")
-    closed, found = list(closed), {}
+    closed, found, spelled = list(closed), {}, {}
     for name in named:
         name = name.strip()
         said = card_purpose.shown_name(name, 200)
@@ -137,11 +174,34 @@ def read(named, workspace: Path, *, closed: Iterable[Path] = (), temp: Path | No
                 raise Refused(f"{said} can't be opened: {why}")
         if already:
             continue
-        folder = _as_it_is(real, said)
-        if untrusted.clean_name(card_purpose.shown(str(folder.path)), _SHOWN) != str(folder.path):
+        folder = _one_spelling(_as_it_is(real, said), spelled)
+        if not _shows(folder.path):
             raise Refused(f"{said} has characters a card can't show as they are")
         found.setdefault(folder.path, folder)
     return tuple(found.values())
+
+
+def _shows(path: Path) -> bool:
+    """A card can show it as it is."""
+    from server.orchestrator import untrusted
+    from server.services import card_purpose
+    return untrusted.clean_name(card_purpose.shown(str(path)), _SHOWN) == str(path)
+
+
+def _one_spelling(folder: Folder, spelled: dict[str, str]) -> Folder:
+    """`folder` with each part that isn't there yet as the list spelled it first (`spelled`, kept for the list), where the
+    disk takes two spellings for one folder: another letter case, or another Unicode form."""
+    if not folder.new or sys.platform != "darwin":
+        return folder
+    try:
+        cased = os.pathconf(folder.there, _CASE_SENSITIVE) != 0
+    except OSError:
+        cased = True
+    path = folder.there
+    for name in folder.path.relative_to(folder.there).parts:
+        whole = str(path / name)
+        path = Path(spelled.setdefault(unicodedata.normalize("NFD", whole if cased else whole.casefold()), whole))
+    return replace(folder, path=path)
 
 
 def _as_it_is(real: Path, said: str) -> Folder:
@@ -215,6 +275,14 @@ _QUOTED = re.compile(r"""['"‘“`]((?:~)?/[^'"’”`]+)['"’”`]""")
 _BARE = re.compile(r"(?:^|\s)((?:~)?/\S.*?)[\s.]*$")
 #: `unable to create ~/.rustup` is rustup's; `cannot create ~/.x` is a shell's, of a file.
 _A_FOLDER = re.compile(r"""\bmkdir\b|\bdirector(?:y|ies)\b|\bfolder\b|\bcreate_dir|\bunable to create ['"]?[~/]""", re.I)
+#: What a command prints is as long as it likes, and each name is judged on the disk (about 10 ms).
+_LINE, _NAMES = 2000, 12
+#: The part of a name that isn't there yet is the command's own words in Arslan's note: a name, not a sentence.
+_NAME = re.compile(r"(?!(?:\S*\s){3}).{0,200}")
+#: Where macOS asks the user before Arslan may look (or a disk may not answer), in the home folder and outside it.
+_MACOS_ASKS = ("Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage", "Library/Containers",
+               "Library/Group Containers")
+_DISKS = ("/Volumes", "/System/Volumes", "/Network", "/.vol")
 
 
 def _named(line: str) -> list[str]:
@@ -222,26 +290,77 @@ def _named(line: str) -> list[str]:
     return quoted or [found[1] for part in re.split(r":(?:\s|$)|,\s", line) if (found := _BARE.search(part))]
 
 
-def offer(output: str, workspace: Path, *, opened: Iterable[Path] = (), closed: Iterable[Path] = ()) -> Path | None:
+def _unasked() -> tuple[set, set]:
+    """Where nothing is looked at for a note, folded: the places of the home folder, and other disks (one that holds the
+    home folder isn't another one)."""
+    from server.services.move_to_trash import _mounts
+    from server.services.workspace_paths import _folded
+    homes = {Path.home(), Path(os.path.realpath(Path.home()))}
+    disks = [where for where, _own in _mounts() if not any(where in (home, *home.parents) for home in homes)]
+    return ({_folded((home / name).parts) for home in homes for name in _MACOS_ASKS},
+            {_folded(Path(disk).parts) for disk in (*_DISKS, *disks)})
+
+
+def _leads_to(path: Path, unasked: set) -> tuple[Path, Path | None]:
+    """`path` with its links resolved, as `realpath`, but nothing in a folder of `unasked` is looked at: from there on by
+    name, and that folder comes second."""
+    from server.services.workspace_paths import _folded
+    here, rest, links = Path("/"), [*reversed(path.parts[1:])], 0
+    while rest:
+        if (name := rest.pop()) == "..":
+            here = here.parent
+            continue
+        here = here / name
+        if _folded(here.parts) in unasked:
+            return Path(os.path.normpath(here.joinpath(*reversed(rest)))), here
+        try:
+            to = Path(os.readlink(here))
+        except OSError:
+            continue                    # no link, or nothing there
+        if (links := links + 1) > 32:
+            raise OSError("too many links")
+        here = Path("/") if to.is_absolute() else here.parent
+        rest += [name for name in reversed(to.parts) if name != "/"]
+    return here, None
+
+
+def offer(output: str, workspace: Path, *, opened: Iterable[Path] = (), closed: Iterable[Path] = (),
+          until: float = float("inf")) -> Path | None:
     """The folder a stopped command's note names for `write_also`: the nearest one of the first refused path that can
     open, and would help. Only words for the model: what a command prints opens nothing, the user's click on the next
-    command's card does."""
+    command's card does. Looks at the disk, so never on the event loop; `until` (`time.monotonic`): None from then on."""
     from server.services import command_sandbox as cs, workspace_paths
-    closed, output = list(closed), cs.with_tilde(output)
+    closed, opened, output, looked, places = list(closed), list(opened), cs.with_tilde(output), 0, None
     for line in output.splitlines():
-        if not cs._DENIED.search(line) or cs._not_started(line, output) is not None:
+        if time.monotonic() > until:
+            return None
+        if len(line) > _LINE or not cs._DENIED.search(line) or cs._not_started(line, output) is not None:
             continue
         for name in _named(line):
-            path = Path(os.path.realpath(os.path.expanduser(name)))
+            looked += 1
+            if looked > _NAMES:
+                return None
             try:
-                if (_writable_already(path, workspace, None) or any(workspace_paths._within(path, p) for p in opened)
-                        or run_later.matches(path, path.parent) or refusal(path, workspace) is not None):
+                home, disks = places = places or _unasked()
+                path, unasked = _leads_to(Path(os.path.expanduser(name)), home | disks)
+                writes = (any(_by_name(path, p) for p in (cs._real(workspace), *opened)) if unasked else
+                          _writable_already(path, workspace, None) or any(workspace_paths._within(path, p) for p in opened))
+                if writes or run_later.matches(path, path.parent) or refusal(path, workspace, by_name=bool(unasked)) is not None:
                     continue
                 # the folder it is in; or the one it wanted to make, where that one never opens (~/.cargo, not ~)
-                for folder in ([path] if path.is_dir() else [path.parent, *([path] if _A_FOLDER.search(line) else [])]):
-                    if os.path.ismount(folder) or refusal(folder, workspace, closed=closed) is not None:
+                for folder in ([path] if not unasked and path.is_dir() else
+                               [path.parent, *([path] if _A_FOLDER.search(line) else [])]):
+                    there = unasked or _above(folder)
+                    if not _NAME.fullmatch(str(folder)[len(str(there)):]) or '"' in str(folder) or "\\" in str(folder):
                         continue
-                    if os.access(_above(folder), os.W_OK) and (found := read([str(folder)], workspace, closed=closed)):
+                    if refusal(folder, workspace, closed=closed, by_name=bool(unasked)) is not None:
+                        continue
+                    if unasked:         # a disk doesn't open whole
+                        whole = folder.parent == Path("/Volumes") or workspace_paths._folded(folder.parts) in disks
+                        if _by_name(folder, unasked) and not whole and _shows(folder):
+                            return folder
+                    elif (not os.path.ismount(folder) and os.access(there, os.W_OK)
+                          and (found := read([str(folder)], workspace, closed=closed))):
                         return found[0].path
             except (Refused, OSError, ValueError, workspace_paths.PathEscape):
                 continue

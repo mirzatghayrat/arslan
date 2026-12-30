@@ -2267,7 +2267,8 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
 
 #: The way named first where a folder can open: the command stays in the sandbox.
 WRITE_ALSO = "run the same command again with write_also:"
-WRITE_ALSO_WAY = (" If it has to write in {folder}, " + WRITE_ALSO + " [\"{folder}\"] and a short why: it "
+#: The folder is what the command printed: in quotes, and said to be that.
+WRITE_ALSO_WAY = (" If it has to write in \"{folder}\" (the command's own output names it), " + WRITE_ALSO + " [\"{folder}\"] and a short why: it "
                   "stays in the sandbox, and the user is asked to open that folder for it. A tool that writes all over its "
                   "own folder needs that folder named, not one in it. That starts it over from the beginning, and whatever "
                   "it already did stays.")
