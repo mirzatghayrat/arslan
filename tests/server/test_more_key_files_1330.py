@@ -3,7 +3,6 @@ back as `.pem` and `id_rsa` are, on every road a file's text can take to a model
 by what it holds, so an ordinary `.json` never is. Every key here is made up while the test runs, in a scratch home."""
 import json
 import os
-import time
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -13,6 +12,7 @@ from server.registry import file_tools, hands_tools
 from server.services import (artifact_store, checkpoints, execution_context, extract, file_reader, ingest,
                              task_validation, workspace_paths)
 from server.services.input_formats import InputError
+from tests.server.conftest import computing
 from tests.server.test_desktop_open_paths_1138 import _open, asks, hands, home, in_job, opener  # noqa: F401
 from tests.server.test_file_tools import ws  # noqa: F811, F401 — the workspace fixture
 
@@ -176,7 +176,8 @@ async def test_one_is_never_attached_so_the_phone_never_gets_it(ws, monkeypatch)
 
 
 @pytest.mark.parametrize("name, data", [("robot.json", KEYS["indented"]), ("robot.txt", KEYS["one line"]),
-                                        ("id_rsa.txt", MARK), ("AuthKey.p8", EC)])
+                                        ("id_rsa.txt", MARK), ("AuthKey.p8", EC)],
+                         ids=["robot.json", "robot.txt", "id_rsa.txt", "AuthKey.p8"])      # (never the key: each worker makes its own)
 async def test_one_he_drops_on_a_chat_or_a_project_isnt_taken(name, data):
     with pytest.raises(InputError, match="inputs.unsupported"):
         await extract.extract_text(filename=name, data=data.encode())
@@ -184,7 +185,7 @@ async def test_one_he_drops_on_a_chat_or_a_project_isnt_taken(name, data):
         await ingest.ingest_file(None, name, data.encode(), collection_id=1)
 
 
-@pytest.mark.parametrize("text, is_key", [(KEYS["indented"], True), (ORDINARY["package.json"], False)])
+@pytest.mark.parametrize("text, is_key", [(KEYS["indented"], True), (ORDINARY["package.json"], False)], ids=["key", "ordinary"])
 def test_no_app_is_given_one_to_show(tmp_path, text, is_key):
     (path := tmp_path.resolve() / "robot.json").write_text(text)
     seen = hands_tools._look(path)
@@ -252,6 +253,6 @@ def test_the_look_is_bounded_and_leaves_the_file_where_it_was(tmp_path):
                                    '{"private_key": "' + _BEGIN + "A" * 39 + "."])
 def test_the_look_is_quick_on_a_file_made_to_slow_it(piece):
     data = (piece * (workspace_paths.KEY_JSON_BYTES // len(piece) + 1)).encode()
-    began = time.perf_counter()
-    assert workspace_paths.is_key_json(data) is False
-    assert time.perf_counter() - began < 2
+    with computing() as took:
+        assert workspace_paths.is_key_json(data) is False
+    assert took.seconds < 2
