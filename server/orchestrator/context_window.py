@@ -1,20 +1,24 @@
 """How much conversation history a turn may carry, by the model's context window (K2).
 
-The window comes from the static family table below, NOT from the model catalog: the chat path
+The window comes from the tables shipped with the app (arslan.llm.model_windows: the published window for
+the exact id, else the family's), NOT from the model catalog: the chat path
 never reads ModelCatalogCache (its docstring in server/db/models.py: the cache is a Settings-only
 surface, filled from the network, often stale or empty — DeepSeek's /models carries no window).
-⓪Plan decided this for K2 on 2026-10-20 (plan correction E26). An unknown model gets a
-conservative default; the run records which one was used (Budget.note_history), so M2 can count
-how often that happens.
+⓪Plan decided this for K2 on 2026-10-20 (plan correction E26). A cloud model nobody can look up gets
+DEFAULT_WINDOW; the run records which one was used (Budget.note_history), so M2 can count
+how often that happens. A window that turns out smaller is learned from the provider's refusal (`refused`).
 """
 from __future__ import annotations
 
+import logging
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
 from arslan.llm import model_windows
+
+logger = logging.getLogger(__name__)
 
 # The rest of the window holds the system prompt, the tools, the new message and the reply.
 FRACTION = 0.4
@@ -30,20 +34,17 @@ CAP = 80_000
 OLD_CAP = 24_000
 #: The history budget the compact tool block's limits scale with (v0.1.66 (7)'s cap; `limits_for`).
 BLOCK_SCALE_BUDGET = 48_000
-# Small on purpose: too small only costs history (the floor still holds), too large overflows a
-# small model, and the cap already handles big windows.
-DEFAULT_WINDOW = 32_000
+# A cloud model that no table places (the user's decision, 2026-12-30; it was 32k): of the 436 OpenRouter models that take
+# tools, 426 had at least this much then. Too large costs one refused request, which `refused` learns from.
+DEFAULT_WINDOW = 128_000
 # Ollama serves a model with a small context unless the user raised it, whatever the model's own
 # window (③Hands' review: deepseek-r1:8b matched the 128k family). Any Ollama connection, LAN
 # included: the limit comes from how it serves, not from where it runs.
 LOCAL_WINDOW = 8_192
 
-# The family table lives in arslan.llm.model_windows (T1: the Anthropic provider sizes its context editing by it).
-_FAMILIES = model_windows.FAMILIES
-
 
 def window_for(model: str | None, *, provider: str | None = None, base_url: str = "") -> tuple[int, str]:
-    """(window, "table" | "default" | "local") for a model id, provider prefixes and case ignored."""
+    """(window, "table" | "default" | "local") for a model id: the published window or the family's, else the default."""
     name = (model or "").lower()
     # v0.1.66 (7), Exec's after-run: a "claude" id at a self-hosted address is a proxy to Anthropic in practice (LiteLLM,
     # a company gateway, a usage meter), so it keeps Claude's window. Only "claude": a self-hosted "gpt-…" id is often a
@@ -52,7 +53,7 @@ def window_for(model: str | None, *, provider: str | None = None, base_url: str 
     proxied_claude = "claude" in name
     if (provider or "").casefold() == "ollama" or (_self_hosted(base_url) and not proxied_claude):
         return LOCAL_WINDOW, "local"
-    window = model_windows.family_window(name)
+    window = model_windows.cloud_window(name, provider=provider, base_url=base_url)
     return (DEFAULT_WINDOW, "default") if window is None else (window, "table")
 
 
@@ -74,6 +75,54 @@ def _self_hosted(base_url: str) -> bool:
         pass
     return host == "localhost" or "." not in host or host.endswith(
         (".localhost", ".local", ".lan", ".internal", ".home.arpa"))
+
+
+def _key(adapter) -> str:
+    """Where this adapter connects and the model there (model_windows.endpoint_key). The provider's address: it knows its
+    own default where the config leaves the address empty."""
+    base_url = getattr(getattr(adapter, "_provider", None), "base_url", None) or getattr(adapter, "base_url", "")
+    return model_windows.endpoint_key(base_url or "", getattr(adapter, "model", None))
+
+
+def learned(adapter, window: int) -> int | None:
+    """The smaller window an earlier refusal showed for this adapter's endpoint and model, None without one."""
+    return model_windows.learned(_key(adapter), window)
+
+
+#: The settings rows that keep a learned window: this and the endpoint's key -> "window believed".
+_KEPT = "model_window:"
+
+
+async def refused(adapter, window: int) -> None:
+    """The provider refused a request for its length: from here on this endpoint and model has at most this window, on
+    this install, and the run says so. Not a guess for a server of the user's own: that one has LOCAL_WINDOW already."""
+    from arslan.execution_budget import current
+    from server.db import session as db_session
+    from server.db.models import Setting
+    from server.orchestrator import memory
+    believed, source, _trims = memory._believed(adapter)
+    kept = None if source == "local" else model_windows.learn(_key(adapter), window, believed)
+    if kept is None:
+        return
+    if (budget := current()) is not None:
+        budget.note_context("window_smaller", reason=f"refused as too long; believed {believed}", count=kept)
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            await db.merge(Setting(key=_KEPT + _key(adapter), value=f"{kept} {believed}"))
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001 — kept in this process then; the next start learns it again
+        logger.warning("a smaller model window was not saved: %s", type(exc).__name__)
+
+
+async def load(db) -> None:  # noqa: ANN001
+    """At the start: the smaller windows learned before."""
+    from sqlalchemy import select
+
+    from server.db.models import Setting
+    for key, value in (await db.execute(select(Setting.key, Setting.value).where(Setting.key.startswith(_KEPT)))).all():
+        window, _, believed = value.partition(" ")
+        if window.isdigit() and believed.isdigit():
+            model_windows.learn(key.removeprefix(_KEPT), int(window), int(believed))
 
 
 def history_budget(window: int) -> int:

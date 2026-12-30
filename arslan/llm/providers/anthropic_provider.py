@@ -290,8 +290,11 @@ class AnthropicProvider(BaseLLMProvider):
         return self._clears_server_side()
 
     def context_window(self) -> int:
-        """T1: this model's window, from the family table (Claude's standard 200k for an id it can't place)."""
-        return model_windows.family_window(self.model) or model_windows.CLAUDE_WINDOW
+        """T1: this model's window (Claude's standard 200k for an id nothing places), or the smaller one a refusal
+        showed for it at this address."""
+        window = (model_windows.cloud_window(self.model, provider="anthropic", base_url=self.base_url)
+                  or model_windows.CLAUDE_WINDOW)
+        return model_windows.learned(model_windows.endpoint_key(self.base_url, self.model), window) or window
 
     def trims_context_server_side(self) -> bool:
         """The API clears old tool results itself: Claude on Anthropic's host, unless it refused."""
@@ -521,7 +524,7 @@ class AnthropicProvider(BaseLLMProvider):
                 betas.append(BINDING_BETA)
             if self._clears_server_side():
                 names = {t["name"] for t in translated or []}
-                edit = {**model_windows.clear_tool_uses(self.model),
+                edit = {**model_windows.clear_tool_uses(self.model, self.context_window()),
                         **({"exclude_tools": kept} if (kept := [n for n in _KEEP_RESULTS if n in names]) else {})}
                 payload["context_management"] = {"edits": [edit]}
                 betas.append(CONTEXT_BETA)

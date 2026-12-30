@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 import httpx
 from arslan.aio import within
-from server.orchestrator.llm_errors import SPEND_LIMIT
+from server.orchestrator.llm_errors import CONTEXT, SPEND_LIMIT
 
 # Injectable for tests (fake clock / no real waiting).
 sleep = asyncio.sleep
@@ -36,8 +36,6 @@ TURN_RECOVERY_LIMIT = 8       # every recovery in one turn, all kinds together
 CALL_TIMEOUT_S = 600.0
 
 _BALANCE = re.compile(r"insufficient[_ ](balance|quota|credits|funds)|payment required", re.I)
-_CONTEXT = re.compile(r"context[_ ]length|maximum context|context window|too many tokens|"
-                      r"prompt is too long|reduce the length", re.I)
 # A compatible endpoint that rejects the native history (or tool_choice on a
 # forced step) is answered with the legacy rendering, not a failed turn. 0.1.63 K1: Anthropic's and
 # Gemini's words too (tool_use/tool_result pairing, a thinking block it will not take back, a
@@ -54,7 +52,8 @@ class TurnRecovery:
     recoveries: list[str] = field(default_factory=list)
     legacy: bool = False
     reason: str = ""
-    context_retry_used: bool = False
+    context_retry_used: bool = False   # the turn was trimmed after a refusal for its length
+    fits: int | None = None            # then: estimated tokens a later request of the turn keeps to
     output_raises: int = 0
     continuations: int = 0
     truncated_calls: int = 0
@@ -102,7 +101,7 @@ def classify(exc: BaseException) -> tuple[str, int | None] | None:
             return "balance", status
         if status in (401, 403):
             return "auth", status
-        if status in (400, 413, 422) and _CONTEXT.search(text):
+        if status in (400, 413, 422) and (CONTEXT.search(text) or "too many tokens" in text.lower()):
             return "context", status
         if status in (400, 422) and _PROTOCOL.search(text):
             return "protocol", status

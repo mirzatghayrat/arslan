@@ -1,5 +1,8 @@
 """Models' context windows and where a turn's context is trimmed, by window (T1, 2026-12-12).
 
+A cloud model's window is the one published for its id (`published`, from the file scripts/refresh_published_windows.py
+writes at each release), else its family's (`FAMILIES`), and smaller where the provider refused more (`learn`).
+
 The family table moved here from server.orchestrator.context_window (which still sizes the history budget by it), so
 the Anthropic provider can size its context editing by the same windows: arslan never imports server.
 
@@ -11,11 +14,16 @@ but for the Claude models with a 1M window at a flat price (`clear_trigger`).
 """
 from __future__ import annotations
 
-# Substrings of the lower-cased model id; the longest match wins. Only windows the vendors publish.
-# The local families (served through Ollama and the like) are listed at the window they are
-# usually SERVED with, which is far below the model's own: the server's default context is small
-# unless the user raised it. The same names through a cloud provider then get the floor, today's
-# budget — conservative, never less than before.
+import hashlib
+import re
+from urllib.parse import urlsplit
+
+from arslan.llm.presets import NATIVE, PRESETS
+from arslan.llm.published_windows import PUBLISHED
+
+# For a model that `published` doesn't have: one from after the file, or one its provider no longer lists. Substrings of
+# the lower-cased model id; the longest match wins. Only windows the vendors publish. No row for a model that runs on
+# the user's own machine: such an endpoint has one window whatever the id (server context_window.LOCAL_WINDOW).
 FAMILIES: dict[str, int] = {
     "deepseek": 128_000,      # DeepSeek API: 128K
     "claude": 200_000,        # Anthropic: any Claude not listed below (4.5 and earlier, or an id from after this table)
@@ -34,10 +42,6 @@ FAMILIES: dict[str, int] = {
     "gpt-4.1": 1_047_576,     # OpenAI: 1,047,576
     "gpt-5": 400_000,         # OpenAI: 400K
     "gemini": 1_048_576,      # Google: 1,048,576 (1.5 and later)
-    "llama": 8_192,           # local
-    "mistral": 8_192,         # local
-    "gemma": 8_192,           # local
-    "phi": 8_192,             # local
 }
 
 #: What the provider assumes for a Claude id the table can't place.
@@ -75,6 +79,102 @@ def family_window(model: str | None) -> int | None:
     return FAMILIES[max(matches, key=len)] if matches else None
 
 
+_VENDORS = {urlsplit(preset["base_url"]).hostname: name for name, preset in {**PRESETS, **NATIVE}.items()}
+#: What OpenRouter adds to an id to route it, on the same model ("Model variants" in its docs). Not `:free`, `:batch` and
+#: the like: those are entries of their own, and a free one can have a smaller window.
+_ROUTED = re.compile(r":(?:nitro|floor|exacto|online)$")
+_DATED = re.compile(r"-(?:\d{8}|\d{4}-\d{2}-\d{2})$")
+
+
+def published(model: str | None, *, provider: str | None, base_url: str = "") -> int | None:
+    """The window published for this exact id (case ignored), None when no list has it.
+
+    The provider's own list first: by the address where there is one (a relay can sit behind any provider's name), else
+    by the name in Settings. Then, for an id only others list (a relay's, or one its vendor stopped listing), the
+    smallest any of them gives. An id with a full date or a routing suffix that is not listed itself is looked up without
+    it. Never by a part of the id: `FAMILIES` does that, and comes after."""
+    vendor = _VENDORS.get(_host(base_url)) if base_url else (provider or "").casefold()
+    if not base_url and vendor not in PUBLISHED:
+        return None
+    name = (model or "").lower()
+    for spelling in dict.fromkeys((name, _ROUTED.sub("", name), _DATED.sub("", _ROUTED.sub("", name)))):
+        if (own := PUBLISHED.get(vendor, {}).get(spelling)) is not None:
+            return own
+        if others := [ids[spelling] for ids in PUBLISHED.values() if spelling in ids]:
+            return min(others)
+    return None
+
+
+def _host(base_url: str) -> str | None:
+    try:
+        return urlsplit(base_url).hostname
+    except ValueError:
+        return None
+
+
+def cloud_window(model: str | None, *, provider: str | None, base_url: str = "") -> int | None:
+    """A cloud model's window: published for the id, else its family's; None when neither places it."""
+    return published(model, provider=provider, base_url=base_url) or family_window(model)
+
+
+# ── a window that a provider's refusal showed to be smaller ────────────────────────────────────────────────────────
+#: No refusal, whatever it says, makes a window smaller than this.
+SMALLEST_LEARNED = 8_192
+#: Nor, where the refusal states no window, smaller than this: half of what was refused is a guess, and it is kept.
+SMALLEST_GUESSED = 32_000
+#: Endpoint and model (`endpoint_key`) -> (the window to use, the one believed when it was learned). Kept in the
+#: settings table (server context_window.keep, load), so it outlives a restart.
+_learned: dict[str, tuple[int, int]] = {}
+
+
+def endpoint_key(base_url: str, model: str | None) -> str:
+    """An address and a model on it, as one short name that gives neither away. Without the key: another key of the same
+    account, or a new one, meets the same window."""
+    return hashlib.sha256(f"{(base_url or '').rstrip('/').lower()}\n{(model or '').lower()}".encode()).hexdigest()[:16]
+
+
+def learned(key: str, believed: int) -> int | None:
+    """The smaller window kept for this endpoint, while the one it corrected is still what is believed: a release that
+    brings another number for the model starts from that number again."""
+    window, corrected = _learned.get(key, (0, 0))
+    return window if window and corrected == believed else None
+
+
+def learn(key: str, window: int, believed: int) -> int | None:
+    """Keep a smaller window for this endpoint; the one kept, None when it isn't smaller than what is used now."""
+    window = max(SMALLEST_LEARNED, window)
+    if window >= (learned(key, believed) or believed):
+        return None
+    _learned[key] = (window, believed)
+    return window
+
+
+_NUMBER = r"(\d[\d,_]*)"
+#: The window as a provider states it when it refuses a request for its length. In the documentation of Alibaba Cloud
+#: ("Range of input length should be [1, xxx]"; "must be smaller than max_model_seq_len_, <input token count> vs <model
+#: length limit>"); as the other APIs answer: OpenAI, DeepSeek, OpenRouter, Together and Groq ("maximum context length
+#: is N"), Mistral ("too large for model with N maximum context length"), Moonshot ("exceeded model token limit: N
+#: (requested: M)"), Anthropic ("M tokens > N maximum"), Google ("exceeds the maximum number of tokens allowed (N)").
+_STATED = tuple(re.compile(pattern, re.I) for pattern in (
+    rf"maximum context length (?:is|of) {_NUMBER}", rf"model with {_NUMBER} maximum context length",
+    rf"tokens > {_NUMBER} maximum", rf"context limit: [\d,_]+ \+ [\d,_]+ > {_NUMBER}",
+    rf"maximum number of tokens allowed \({_NUMBER}\)", rf"input length should be \[\d+, ?{_NUMBER}\]",
+    rf"max_model_seq_len_?, [\d,_]+ vs {_NUMBER}", rf"model token limit ?: ?{_NUMBER}"))
+_ASKED = tuple(re.compile(pattern, re.I) for pattern in (
+    rf"(?:you requested|requested:|resulted in)(?: about)? {_NUMBER}", rf"contains {_NUMBER} tokens",
+    rf"{_NUMBER} tokens > ", rf"input token count \({_NUMBER}\)", rf"max_model_seq_len_?, {_NUMBER} vs"))
+
+
+def stated_limit(refusal: str) -> tuple[int, int] | None:
+    """(the window, how many tokens the request was) as the provider's message states them; the second is the window where
+    it doesn't say. None: no window in it. What it says is a claim from outside: `learn` bounds it."""
+    def first(patterns) -> int:
+        found = next((m for pattern in patterns if (m := pattern.search(refusal))), None)
+        return int(re.sub(r"\D", "", found[1])[:12]) if found else 0
+    limit = first(_STATED)
+    return (limit, max(limit, first(_ASKED))) if limit else None
+
+
 def in_turn_trigger(window: int) -> int:
     """Input tokens past which a turn's context is trimmed: 80% of the window, at most IN_TURN_CAP."""
     return min(IN_TURN_CAP, int(window * IN_TURN_FRACTION))
@@ -85,19 +185,18 @@ def clear_at_least(window: int) -> int:
     return int(in_turn_trigger(window) * CLEAR_SHARE)
 
 
-def clear_trigger(model: str | None) -> int:
-    """Input tokens past which Anthropic's API clears old tool results for this Claude model. Haiku 5.5 keeps the
+def clear_trigger(model: str | None, window: int) -> int:
+    """Input tokens past which Anthropic's API clears old tool results for this Claude model and window. Haiku 5.5 keeps the
     shared trigger: past 100k input tokens it costs more ("Long context pricing" in Anthropic's docs, read
     2026-12-21), so a later trigger isn't free there."""
-    window = family_window(model) or CLAUDE_WINDOW
     if window >= 1_000_000 and "haiku" not in (model or "").lower():
         return FLAT_CLAUDE_TRIGGER
     return in_turn_trigger(window)
 
 
-def clear_tool_uses(model: str | None) -> dict:
+def clear_tool_uses(model: str | None, window: int) -> dict:
     """Claude's context-editing edit for this model (clear_tool_uses_20250919)."""
-    trigger = clear_trigger(model)
+    trigger = clear_trigger(model, window)
     return {"type": "clear_tool_uses_20250919",
             "trigger": {"type": "input_tokens", "value": trigger},
             "keep": {"type": "tool_uses", "value": KEEP_TOOL_USES},

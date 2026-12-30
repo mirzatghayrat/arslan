@@ -90,7 +90,14 @@ def _provider_said(raw: str, exc: BaseException | None = None) -> str:
     text = " ".join("".join(kept).split())
     return text if len(text) <= SAID_CAP else text[:SAID_CAP].rstrip() + "…"
 _RATE = re.compile(r"(?<![\w.])429(?!\w|\.\w)|too many requests|rate.?limit", re.I)
-_CONTEXT = re.compile(r"context[_ ]length|maximum context", re.I)
+#: A request refused for its length. From the vendors' error pages, read 2026-12-30: "context_length_exceeded"
+#: (OpenRouter, Alibaba Cloud), "Range of input length should be [1, xxx]" and "max_model_seq_len_" (Alibaba Cloud),
+#: "Input token length too long" (Moonshot), 1261 "Prompt too long" (Zhipu, in Chinese on its own site: the escape). The
+#: rest is how they answer without documenting it: DeepSeek and Mistral ("maximum context length"), MiniMax ("context
+#: window exceeds limit"), Moonshot ("exceeded model token limit"), Google ("input token count (N) exceeds").
+CONTEXT = re.compile(r"context[_ ](?:length|limit)|maximum context|context window|reduce the length|"
+                     r"prompt (?:is )?too long|prompt \u8d85\u957f|\"code\": ?\"?1261\b|input token length|"
+                     r"input token count|input length should be|max_model_seq_len|model token limit", re.I)
 # Connection failures, including interruptions after sending. These errors do
 # not establish whether the provider processed the request.
 _TRANSPORT = re.compile(
@@ -110,7 +117,7 @@ def classify(raw_error: str) -> str | None:
         return None
 
     # Context length first: it co-occurs with token counts that read like money.
-    if _CONTEXT.search(raw):
+    if CONTEXT.search(raw):
         return "context"
 
     # Transport first: a stray "401" inside a proxy's connection error should

@@ -309,8 +309,8 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
 
     Recovery (server/orchestrator/model_call.py): classified transport retries;
     a protocol rejection switches this turn to the legacy rendering; a context
-    overflow compacts once; a finish_reason "length" cut is re-sent with the
-    endpoint's ceiling, then a cut answer is continued. A cut tool call is
+    overflow is trimmed to fit, and once more by half (`_shortened`); a
+    finish_reason "length" cut is re-sent with the endpoint's ceiling, then a cut answer is continued. A cut tool call is
     returned as is: run_native never executes it. `state` is per turn.
 
     `status` (0.1.50 S1) is appended to the last message of the step's base
@@ -348,8 +348,9 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
         try:
             resp = await mc.call_with_recovery(_once_shown(call.request, step), state, remaining_s=remaining)
         except mc.ModelCallError as again:
-            # Refused again after one tool was left out: every MCP tool goes, for one last try.
-            if not (relaxed and await call.relax(again, last=True)):
+            # Refused again after one tool was left out: every MCP tool goes, for one last try. Too long again: half goes.
+            if not (relaxed and await call.relax(again, last=True)) and not (
+                    exc.kind == again.kind == "context" and await _shortened(call, again, again=True)):
                 raise
             resp = await mc.call_with_recovery(_once_shown(call.request, step), state, remaining_s=remaining)
     _note_basic_mode(call)
@@ -541,8 +542,8 @@ async def _prepare(call: _Call) -> None:
 async def _recover(call: _Call, exc) -> bool | None:
     """The recovery a refused request gets before it goes once more, in today's order: an answer already shown ends
     the turn (TextShown), refused images are read as text, an MCP tool's refused schema is left out, a protocol
-    rejection switches to the legacy rendering, a context overflow compacts once. Whether a tool was left out, or None
-    where none applies (the caller raises the refusal)."""
+    rejection switches to the legacy rendering, a context overflow is trimmed (`_shortened`). Whether a tool was
+    left out, or None where none applies (the caller raises the refusal)."""
     from server.services import ocr_fallback
     a, convo, state, step = call.a, call.convo, call.state, call.step
     relaxed = False
@@ -603,23 +604,74 @@ async def _recover(call: _Call, exc) -> bool | None:
         logger.warning("native tool protocol degraded to legacy: %s", exc.excerpt[:200])
         _keep_evidence(call, had_evidence)
         await _keep_list(call)
-    elif exc.kind == "context" and not state.context_retry_used and not state.exhausted:
-        state.context_retry_used = True
-        convo[:], _ = bounded_history(convo, max_chars=max(8_000, _rendered_size(convo) // 2),
-                                      size_of=_rendered_size)
-        call.messages = call.build_messages()
-        _keep_evidence(call, had_evidence)
-        call.trimmed = True
-        await _keep_list(call)
-        state.note("compacted context")
-        if _SENT_IS_FINAL.get():
-            # K1b: the one edit of sent history this path allows; thinking blocks after it drop.
-            from arslan.execution_budget import current
-            if (budget := current()) is not None:
-                budget.note_context("compacted", reason="context_overflow", count=1)
+    elif exc.kind == "context" and await _shortened(call, exc):
+        pass
     else:
         return None
     return relaxed
+
+
+def _overhead(system, schemas) -> int:
+    """Estimated tokens of a request besides its messages: the system text and the tools."""
+    from arslan.context_budget import estimate_tokens
+    return estimate_tokens(system or "") + (estimate_tokens(json.dumps(schemas, ensure_ascii=False)) if schemas else 0)
+
+
+def _output_cap(a) -> int:
+    """What a request to this model reserves for its answer."""
+    cap = getattr(getattr(a, "_provider", None), "max_tokens", None)
+    return output_fallback.opens_at(_endpoint(a), cap) if isinstance(cap, int) else 0
+
+
+def _room(a, window: int) -> int:
+    """Input tokens a request may reach in this window: where a turn is trimmed (model_windows.in_turn_trigger), and with
+    the answer's limit beside it, since many providers refuse a request whose input and output limit together pass it (a
+    tenth less than what is left: the count is an estimate)."""
+    from arslan.llm import model_windows
+    return min(model_windows.in_turn_trigger(window), max(window // 2, (window - _output_cap(a)) * 9 // 10))
+
+
+async def _shortened(call: _Call, exc, *, again: bool = False) -> bool:
+    """The provider refused the request for its length: the turn's oldest steps go until it fits the window the refusal
+    states, or half of them where it states none, or refused that too (`again`). The rest of the turn keeps to that size
+    (`fits`), and the endpoint to the window it showed (`context_window.refused`). False: nothing is left to take out, so
+    the refusal stands."""
+    from arslan.llm import model_windows
+    from server.orchestrator import context_window, memory
+    a, convo, state = call.a, call.convo, call.state
+    if state.exhausted or (call.step is not None and call.step.released):
+        return False
+    had_evidence = _carries_evidence(call)
+    overhead, tokens, size = _overhead(call.system, call.schemas), _rendered_tokens(call.messages), _rendered_size(convo)
+    window, source, _trims = memory._window_of(a)
+    # A server of the user's own is believed to have the small window whatever it says, so its number would cut too much.
+    limit, asked = (model_windows.stated_limit(exc.excerpt) if source != "local" else None) or (0, 0)
+    limit = min(max(limit, model_windows.SMALLEST_LEARNED), window) if limit else 0
+    if limit and _output_cap(a) * 2 > limit:
+        output_fallback.refuse(_endpoint(a))           # the answer's limit alone takes most of it: a smaller one from here on
+    if limit and not again:
+        fits = (overhead + tokens) * _room(a, limit) // max(asked, limit)     # by what the provider counted, not our estimate
+        keep = size * max(0, fits - overhead) // max(1, tokens)
+    else:
+        fits, keep = overhead + tokens // 2, size // 2
+    kept, shorter = bounded_history(convo, max_chars=max(8_000, keep), size_of=_rendered_size)
+    if not shorter and (again or state.context_retry_used):
+        return False
+    convo[:], state.context_retry_used, state.fits = kept, True, min(state.fits or fits, fits)
+    if limit or shorter:
+        await context_window.refused(a, limit or max(model_windows.SMALLEST_GUESSED,
+                                                     int(fits / model_windows.IN_TURN_FRACTION)))
+    call.messages = call.build_messages()
+    _keep_evidence(call, had_evidence)
+    call.trimmed = True
+    await _keep_list(call)
+    state.note("compacted context")
+    if _SENT_IS_FINAL.get():
+        # K1b: the one edit of sent history this path allows; thinking blocks after it drop.
+        from arslan.execution_budget import current
+        if (budget := current()) is not None:
+            budget.note_context("compacted", reason="context_overflow", count=1)
+    return True
 
 
 def _carries_evidence(call: _Call) -> bool:
