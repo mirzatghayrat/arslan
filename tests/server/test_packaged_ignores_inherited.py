@@ -48,7 +48,8 @@ def _keep(monkeypatch, *names):
 
 def test_the_frozen_entry_drops_every_inherited_override(server_entry, frozen, monkeypatch):
     dropped = ("ARSLAN_SPAWNS_DIR", "ARSLAN_SANDBOX_PYTHON", "ARSLAN_DEFAULT_WORKSPACE", "ARSLAN_RUN_MAX_TOKENS",
-               "ARSLAN_RUN_MAX_WALL_SECONDS", "ARSLAN_MCP_SUPERVISOR", "ARSLAN_ANTHROPIC_FIRST_PARTY_HOSTS")
+               "ARSLAN_RUN_MAX_WALL_SECONDS", "ARSLAN_MCP_SUPERVISOR", "ARSLAN_ANTHROPIC_FIRST_PARTY_HOSTS",
+               "ARSLAN_ENDPOINT_STANDS_FOR")
     names = ("ARSLAN_DATA_DIR", "ARSLAN_DB_PATH", "ARSLAN_API_TOKEN", "ARSLAN_ENV", "ARSLAN_PACKAGED",
              "ARSLAN_ALLOWED_ORIGINS", "ARSLAN_ALLOWED_HOSTS", *dropped)
     _keep(monkeypatch, *names)
@@ -188,3 +189,15 @@ def test_a_dev_run_still_takes_the_bench_s_first_party_host(monkeypatch):
     from arslan.llm.providers import anthropic_provider
     monkeypatch.setenv("ARSLAN_ANTHROPIC_FIRST_PARTY_HOSTS", "127.0.0.1:8901")
     assert anthropic_provider._first_party_hosts() == frozenset({"127.0.0.1:8901"})
+
+
+def test_the_frozen_app_takes_no_stand_in_from_its_environment(frozen, monkeypatch):
+    from arslan.llm import model_windows
+    monkeypatch.setenv("ARSLAN_ENDPOINT_STANDS_FOR", "127.0.0.1:8902=api.deepseek.com")
+    assert model_windows._stand_ins() == {}
+
+
+def test_a_dev_run_still_takes_the_bench_s_stand_in(monkeypatch):
+    from arslan.llm import model_windows
+    monkeypatch.setenv("ARSLAN_ENDPOINT_STANDS_FOR", "127.0.0.1:8902=api.deepseek.com")
+    assert model_windows._stand_ins() == {"127.0.0.1:8902": "https://api.deepseek.com"}

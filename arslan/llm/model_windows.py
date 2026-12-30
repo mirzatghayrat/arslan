@@ -15,11 +15,19 @@ but for the Claude models with a 1M window at a flat price (`clear_trigger`).
 from __future__ import annotations
 
 import hashlib
+import logging
+import os
 import re
+import sys
+from collections.abc import Mapping
+from ipaddress import ip_address
 from urllib.parse import urlsplit
 
+from arslan.llm.locality import loopback_endpoint
 from arslan.llm.presets import PRESETS
 from arslan.llm.published_windows import PUBLISHED
+
+logger = logging.getLogger(__name__)
 
 # For a model that `published` doesn't have: one from after the file, or one its provider no longer lists. Substrings of
 # the lower-cased model id; the longest match wins. Only windows the vendors publish. No row for a model that runs on
@@ -85,6 +93,59 @@ _ADDRESSES = {**{name: preset["base_url"] for name, preset in PRESETS.items()},
               "anthropic": "https://api.anthropic.com/v1",
               "gemini": "https://generativelanguage.googleapis.com/v1beta"}
 _VENDORS = {urlsplit(address).hostname: name for name, address in _ADDRESSES.items()}
+
+
+def own_server(host: str) -> bool:
+    """Whether a host is this machine or on the user's own network: an address that is not on the internet (LAN,
+    Tailscale), a name without a dot or under .local / .lan / .internal / .home.arpa."""
+    try:
+        return not ip_address(host).is_global
+    except ValueError:
+        return "." not in host or host.endswith((".localhost", ".local", ".lan", ".internal", ".home.arpa"))
+
+
+_PUBLIC_NAME = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,}")
+
+
+def _stand_ins(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """ARSLAN_ENDPOINT_STANDS_FOR as {"host:port": the address it stands for}: comma-separated `host:port=upstream host`
+    entries, such as `127.0.0.1:8902=api.deepseek.com`. One direction only: an address on this Mac stands for one in the
+    cloud. Any other entry is left out, with a line in the log. The desktop app never takes it from its environment."""
+    if env is None and getattr(sys, "frozen", False):
+        return {}
+    found: dict[str, str] = {}
+    entries = (os.environ if env is None else env).get("ARSLAN_ENDPOINT_STANDS_FOR", "").lower().split(",")
+    for number, entry in enumerate(entries, 1):
+        here, _, there = (part.strip() for part in entry.partition("="))
+        address = _address(f"http://{here}")
+        if address and address == here and loopback_endpoint(f"http://{here}") and (
+                _PUBLIC_NAME.fullmatch(there) and not own_server(there)):
+            found[here] = _ADDRESSES.get(_VENDORS.get(there, ""), f"https://{there}")
+        elif entry.strip():
+            logger.warning("ARSLAN_ENDPOINT_STANDS_FOR: entry %d ignored; it is not <loopback host>:<port>=<cloud host>", number)
+    return found
+
+
+def _address(base_url: str) -> str:
+    """host:port of an address that names its port, "" otherwise."""
+    try:
+        parts = urlsplit(base_url)
+        return f"{parts.hostname}:{parts.port}" if parts.hostname and parts.port else ""
+    except ValueError:
+        return ""
+
+
+# For the bench only: it runs Arslan behind a metering proxy on this Mac (scripts/kernel_bench/meter.py) and must measure
+# what a user of the provider's own address gets. Env only, never a setting; read once at startup; an exact host:port.
+# Goes once the models' calibration no longer runs through that proxy.
+_STAND_INS = _stand_ins()
+
+
+def stands_for(base_url: str) -> str:
+    """The address an endpoint's identity goes by: whose models it serves, their windows, what was learned about it. The
+    address itself, but for a bench proxy listed in ARSLAN_ENDPOINT_STANDS_FOR. Where requests go never changes, nor does
+    what may be sent there (arslan.llm.locality)."""
+    return _STAND_INS.get(_address(base_url), base_url) if _STAND_INS else base_url
 #: What OpenRouter adds to an id to route it, on the same model ("Model variants" in its docs). Not `:free`, `:batch` and
 #: the like: those are entries of their own, and a free one can have a smaller window.
 _ROUTED = re.compile(r":(?:nitro|floor|exacto|online)$")
@@ -98,7 +159,7 @@ def published(model: str | None, *, provider: str | None, base_url: str = "") ->
     by the name in Settings. Then, for an id only others list (a relay's, or one its vendor stopped listing), the
     smallest any of them gives. An id with a full date or a routing suffix that is not listed itself is looked up without
     it. Never by a part of the id: `FAMILIES` does that, and comes after."""
-    vendor = _VENDORS.get(_host(base_url)) if base_url else (provider or "").casefold()
+    vendor = _VENDORS.get(_host(stands_for(base_url))) if base_url else (provider or "").casefold()
     if not base_url and vendor not in PUBLISHED:
         return None
     name = (model or "").lower()
@@ -135,6 +196,7 @@ _learned: dict[str, tuple[int, int]] = {}
 def endpoint_key(base_url: str, model: str | None) -> str:
     """An address and a model on it, as one short name that gives neither away. Without the key: another key of the same
     account, or a new one, meets the same window."""
+    base_url = stands_for(base_url)
     return hashlib.sha256(f"{(base_url or '').rstrip('/').lower()}\n{(model or '').lower()}".encode()).hexdigest()[:16]
 
 

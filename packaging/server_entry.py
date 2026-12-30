@@ -85,7 +85,7 @@ def _sanitize_env() -> None:
         # another home folder for the file tools; other run budgets. The code that reads each one
         # ignores it when packaged too.
         for var in ("ARSLAN_SANDBOX_PYTHON", "ARSLAN_DEFAULT_WORKSPACE", "ARSLAN_MCP_SUPERVISOR",
-                    "ARSLAN_ANTHROPIC_FIRST_PARTY_HOSTS",
+                    "ARSLAN_ANTHROPIC_FIRST_PARTY_HOSTS", "ARSLAN_ENDPOINT_STANDS_FOR",
                     *[key for key in os.environ if key.startswith("ARSLAN_RUN_MAX_")]):
             os.environ.pop(var, None)
 
