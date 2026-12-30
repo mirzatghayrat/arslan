@@ -2300,8 +2300,7 @@ def _what_was_refused(refused: str, temp: str | None, opens=(), work: Path | Non
     of these. Since D3 (v0.1.66-beta.4) /tmp is writable, so a write there is no longer named (it was S1-R1's first
     case); a here-document bash couldn't write is (`HEREDOC_NOTE`)."""
     lines = [line for line in str(refused or "").splitlines() if _DENIED.search(line)]
-    if held := held_file(refused, opens, work):
-        return f" ~/{held} is held from sandboxed commands: other programs load it later." + PLACE_NOTE + SWITCH_NOTE
+    held = held_file(refused, opens, work)
     said = HEREDOC_NOTE if _HEREDOC_REFUSED.search(str(refused or "")) else ""
     home = str(Path.home())
     names = [n for p in map(str, opens) for n in (p, *(f"{at}/{p[len(os.path.realpath(home)) + 1:]}" for at in ("~", home)))]
@@ -2322,11 +2321,13 @@ def _what_was_refused(refused: str, temp: str | None, opens=(), work: Path | Non
     else:
         if work is not None and in_tool_folder(f"{work}/"):     # that folder isn't held here: the run-later rule said no
             lines = [line for line in lines if f"{work}/" not in line]
-        for entry in HOME_PROTECTED:
+        for entry in () if held else HOME_PROTECTED:
             if entry not in _SECRETS and any(f"{home}/{entry}" in line or f"~/{entry}" in line for line in lines):
                 said += (f" ~/{entry} is held from sandboxed commands: other programs load it later."
                          + (PLACE_NOTE if opens_on_click(f"{os.path.realpath(home)}/{entry}") else ""))
                 break
+    if held:
+        said += f" ~/{held} is held from sandboxed commands: other programs load it later." + PLACE_NOTE + SWITCH_NOTE
     return said or opened
 
 

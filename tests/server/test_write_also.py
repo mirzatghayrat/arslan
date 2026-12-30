@@ -447,6 +447,7 @@ def test_a_held_startup_file_has_its_own_way_and_an_installer_a_switch(home, lin
     """Leaving the sandbox isn't named for it: the whole installer would run again outside for one line in a file."""
     note = _explained(home, line.format(h=home))["note"]
     assert command_sandbox.PLACE_NOTE + command_sandbox.SWITCH_NOTE in note and "outside_sandbox" not in note, note
+    assert note.count("is held from sandboxed commands") == 1
 
 
 @pytest.mark.parametrize("line", [
