@@ -229,7 +229,7 @@ def test_a_value_a_person_says_is_still_a_credential(words):
 
 
 @pytest.mark.parametrize("words", [
-    "密码是：sunshine", "密码是:sunshine", "密码为：芝麻开门", "密钥是=sunshine", "my password is:sunshine", "the api key is=sunshine",
+    "密码是：sunshine", "密码是:sunshine", "密码为：芝麻开门", "密钥是=sunshine", "my password is:sunshine", "my password is:芝麻开门", "the api key is=sunshine",
     "my password is Müller99", "my password is пароль99", "my password is 小明123456", "my password is correct-horse-battery-staple",
     "my password is blue+green", "my password is open/sesame", "my password is what?ever", "my password is Sonne€",
     "my password is \"blue+green\"", "the api key is " + "abcdefgh" * 3, "ｍｙ password is Müller99", "Password is Müller99?"])
