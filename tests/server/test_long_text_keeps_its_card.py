@@ -314,7 +314,7 @@ def test_every_rule_that_asks_by_name_is_tried_here():
 
 @pytest.mark.parametrize("before", LONG)
 def test_it_still_counts_as_a_line_that_was_not_read(before):
-    """The sandbox's shortcut for lines it was sure of never takes one, and outside it Full access still asks."""
+    """The sandbox's shortcut for lines it was sure of never takes one, and outside it Full access judges what its text shows."""
     line = LONG[before] + "git push"
     assert tp._unparseable(line) and permissions._unreadable(line)
     assert tp.ask_rules(line) >= {tp.UNREADABLE, "git-push"}

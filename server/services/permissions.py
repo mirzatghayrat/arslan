@@ -1158,15 +1158,12 @@ def _unreadable(detail: str) -> str:
     """The policy's own "can't read it" verdict, read directly (`ask_rules` drops `unreadable` once a named rule
     matches), and why (`command_confirm.UNREADABLE`'s keys, else "not-understood"), or "": text the parser refuses, code
     hidden in an argument, a command hidden in an option (`vim -c`), or a line the reader doesn't understand. What such a
-    line writes or starts can't be told."""
+    line writes or starts can't be told. A reader that raises raises here: Full access then asks."""
     from server.services import terminal_policy as tp
     from server.services.command_confirm import UNREADABLE
-    try:
-        why = (tp._unparseable(detail) or tp._hidden_code(tp._detection_texts(detail))
-               or tp._option_command(tp._command_words(detail)) or tp._not_understood(detail))
-        return UNREADABLE.get(why, "not-understood") if why else ""
-    except Exception:  # noqa: BLE001 — fails closed: a reading that breaks is a line it can't read
-        return "not-understood"
+    why = (tp._unparseable(detail) or tp._hidden_code(tp._detection_texts(detail))
+           or tp._option_command(tp._command_words(detail)) or tp._not_understood(detail))
+    return UNREADABLE.get(why, "not-understood") if why else ""
 
 
 def _full_access_runs(req: Request) -> bool:

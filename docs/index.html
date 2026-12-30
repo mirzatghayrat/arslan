@@ -908,7 +908,7 @@ function mark(){list.querySelectorAll('.cmd').forEach(function(b,j){b.classList.
 function pick(k){if(!shown[k])return;sel=k;mark();show(shown[k])}
 function show(g){clearInterval(typing);va.textContent='…';va.style.color='var(--dim)';vw.textContent='';vr.textContent='';
   var fin=function(){va.textContent=g[1];va.style.color=COL[g[1]];
-    vw.textContent=g[1]==='run'?'Runs — inside the sandbox.':g[3]==='unreadable'?'Can’t be read: '+g[2]+'. In the sandbox it runs offline, with no card; outside it asks.':(g[1]==='ask'?'Asks first: ':'Never: ')+g[2]+'.';
+    vw.textContent=g[1]==='run'?'Runs — inside the sandbox.':g[3]==='unreadable'?'Can’t be read: '+g[2]+'. In the sandbox it runs offline, with no card; outside it asks, except under Full access.':(g[1]==='ask'?'Asks first: ':'Never: ')+g[2]+'.';
     vr.textContent=g[3]?'rule · '+g[3]:'rule · default'};
   if(reduced){vc.textContent=g[0];fin();return}
   var n=0;vc.textContent='';typing=setInterval(function(){vc.textContent=g[0].slice(0,++n);if(n>=g[0].length){clearInterval(typing);setTimeout(fin,240)}},20)}

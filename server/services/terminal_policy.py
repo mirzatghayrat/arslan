@@ -2684,61 +2684,72 @@ def _command_targets(words: tuple[str, ...], folders: tuple[str, ...]) -> list[s
 
 
 def later_unread(command: str, targets: list[str] | tuple[str, ...]) -> bool:
-    """Whether `targets` (`run_later_targets`) says no more than that the reader refused the text: it names no file, and no
-    write the reader did read stands behind it."""
+    """Whether `targets` (`run_later_targets`) says no more than that the reader refused the text: it gave up before it
+    looked for a write, so what the text plainly names is `unread_shows`'s to find."""
     return tuple(targets) == (RUN_LATER_UNKNOWN,) and _parsed(command).refused
 
 
 # ── #1353: what the text of a line Arslan can't read plainly shows ───────────
 # Full access asks for that much outside the sandbox and no more: a delete or a login item such a line hides is accepted
 # (the owner's decision of 2026-12-30). So these are patterns over the text, not a reader: a contrived spelling they miss
-# and a card too many are both cheap. Each is linear in the text.
+# and a card too many are both cheap. The longest text the policy reads takes them under a fifth of a second.
 _HERE_TEXT = re.compile(r"(?<!<)(<<-?\s*[\"']?(\w+)[\"']?[^\n<]*)\n.*?(?:\n\s*\2[^\S\n]*(?=\n|$)|\Z)", re.S)
 _A_SHELL = re.compile(r"(?<![\w.-])" + _SHELLS + r"(?![\w.-])")
 #: Where a command begins, past what starts another and its options: `_plain` puts a \x01 there.
 _BEGINS = re.compile(
-    r"(?:^|[\n;&|{(][\n;&|{( ]*|(?<![\w.-])(?!command -v)(?:then|do|else|if|while|until|trap|xargs|xcrun|-c|"
+    r"(?:^|[\n;&|{(][\n;&|{( ]*|(?<![\w.-])(?!command -v)(?:then|do|else|if|while|until|trap|xargs|xcrun|arch|-[a-z]*c|"
     + "|".join(sorted(shell_text._COMMAND_WRAPPER_WORDS | shell_grammar._PLAIN_WRAPPERS))
-    + r") ) ?(?:(?:-[^\s;&|({]*|\w+=[^\s;&|({`]*|[\d.]+[smh]?) ){0,6}")
+    + r") ) ?(?:(?:-[^\s;&|({]*|\w+=[^\s;&|({`]*|\d[\d.]*[smh]?) ){0,6}")
 _PATH = r"\x01(?:[\w.~$+-]*/)*"
 _INTERPRETER = shell_grammar._INTERPRETER.pattern + r"(?![\w/.-])"
 _SPELLED_PROGRAM = re.compile(r"\x01[\w./-]*(?:`|\$(?!\w+/|[\s)]|$))")
 _ASKED_BY_NAME = re.compile(_PATH + r"(?:open(?!\()|batch|at(?! -l)|osascript|crontab(?! -l)|shortcuts run)(?![\w.-])|launchctl", re.I)
 _WRITER = re.compile(r">(?!&)|(?<![\w.-])(?:tee|cp|mv|ln|install|rsync|ditto|dd|touch|truncate|chmod|sed -i|w!)(?![\w-])")
 _HELD_NAME = re.compile("(?=[.lpu])(?:" + "|".join((_PROTECTED_NAME, *sorted({
-    re.escape(name) for _, names in run_later.FAMILIES for name in (n.split("*")[0] for n in names) if name}))) + ")", re.I)
+    re.escape(name.split("*")[0].rstrip("/") or name.lstrip("*")) for _, names in run_later.FAMILIES for name in names}))) + ")", re.I)
+#: Whose work can be to set something up to run later, or to write a file it names: `_command_targets` tells, as for the
+#: command alone.
+_SETS_UP = _TOOLS | _COPIERS | {"git", "brew", "curl", "wget"}
 _FETCHES = r"(?<![\w.-])(?:curl|wget|fetch(?!\()|nc|ncat|base64 (?:-d|-D|--decode)|xxd -r|openssl (?:enc|base64))(?![\w.-])"
 _FETCHED = re.compile(_FETCHES + r"(?:(?!&&)[^\n;])*")
 #: `eval`, a process substitution sourced, and a shell or an interpreter given a download in a substitution, or an address.
-_RUNS_CODE = re.compile(r"\x01(?:eval |(?:source|\.) <\()|" + _PATH + r"(?:source|\.|" + _INTERPRETER + r")(?: run| -[^\s(]*| ?<<<|\x01)*"
+_RUNS_CODE = re.compile(r"\x01(?:eval |(?:source|\.) <\()|" + _PATH + r"(?:source|\.|" + _INTERPRETER + r")(?: run| -[^\s(]*| ?<{1,3}(?!\()| /dev/stdin|\x01)*"
                         r" ?(?:https?://|(?:<\(|\$\(|`)[ \x01]*" + _FETCHES + ")", re.I)
-#: After a download: one with no script of its own (it runs what it is given), a file made executable, and a download
-#: piped into a Python module, but for `json.tool`, which only reads it.
-_RUNS_ITS_INPUT = re.compile(_PATH + _INTERPRETER + r"(?: run| -[^\s;&|<]*)* ?(?:$|[\n;&|)]|<(?!<))|\x01chmod \S*[x1357](?!\S)"
-                             r"|\| ?\x01(?:sudo |env )?\x01?" + _SHELLS + r"(?![\w.-])"
+#: After a download: one with no script of its own (it runs what it is given), or told to read its input, a file made
+#: executable, and a download piped into a shell, or into a Python module, but for `json.tool`, which only reads it.
+_RUNS_ITS_INPUT = re.compile(_PATH + _INTERPRETER + r"(?: run| -[^\s;&|<]*)* ?(?:$|[\n;&|)]|<(?!<))|\x01chmod (?:-\S+ )*\S*[x1357](?!\S)"
+                             r"|" + _PATH + _INTERPRETER + r"(?: run| -[^\s;&|<]+)* - (?![^\n;&|]*<<)"
+                             r"|\|[^\n;&|]*(?:" + _PATH + _SHELLS + r"(?![\w./-])|(?<![\w.$-])" + _SHELLS + r" -s?(?!\S))"
                              r"|\|[^\n;&|]*" + _PATH + _INTERPRETER + r"(?: -[^\s;&|<]*)*(?<=m) (?!json(?:\.tool)?(?![\w.-]))", re.I)
 _EVALUATES = re.compile(r"(?<![/.\w-])(?:exec|eval|compile|system)(?![/\w.-])|os\.(?:system|popen|exec)|subprocess|child_process"
                         r"|(?<![/\w-])(?:posix_)?spawn|runpy|new Function|(?:instance|class)_eval|(?:perl|ruby)[\d.]* -[^\n`]{0,200}`")
-_SAVED = re.compile(r"(?: -\w*o ?|--output(?:-document)?[ =]|> ?|tee |/)([\w.-]+)(?=$|[\s?#)])")
-_RUNS_A_FILE = re.compile(r"\x01(?:(?:source|\.|cd|" + _INTERPRETER + r") (?:-[^\s;&|]* )*)?([^\s;&|()<>\x01]+)", re.I)
+_SAVED = re.compile(r"(?: -\w*o ?|--output(?:-document)?[ =]|> ?|tee |/)([\w.$-]+)(?=$|[\s?#)])")
+_RUNS_A_FILE = re.compile(r"\x01(?:(?:source|\.|cd|(?:[\w.~$+-]*/)*" + _INTERPRETER + r") (?:-[^\s;&|]* )*)?([^\s;&|()<>\x01]+)", re.I)
+#: A download kept in a variable; an unpacked one; and what then runs from a folder, whose name an archive needn't show.
+_FILLED = re.compile(r"(?<!\w)(\w+)=\$\([ \x01]*" + _FETCHES)
+_UNPACKS = re.compile(_PATH + r"(?:\w*tar|unzip|ditto|unar|7z)(?![\w.-])")
+_RUNS_FROM_A_FOLDER = re.compile(r"\x01(?:[\w.~$+-]*/)+[\w.$+-]|\x01cd [^\x01]*" + _PATH + _INTERPRETER + r"(?: -[^\s;&|]*)* [\w./$]")
 
 
 @functools.lru_cache(maxsize=64)        # each rule under Full access asks
 def _plain(command: str) -> str:
     """The text with its quotes and backslashes, blank runs and here-documents taken out (not one a shell may read), and a
     \\x01 where a command begins."""
-    text = re.sub(r"\x01|\\\n|(?<=-[ce] [\"'])\n", "", command)           # (a script that starts on the next line)
+    text = re.sub(r"\x01|\\\n|(?<=>)\||(?<=-[ce] [\"'])\n", "", command)  # (`>|`; a script that starts on the next line)
     if not any("<<" in line and _A_SHELL.search(line) for line in text.split("\n")):
         text = _HERE_TEXT.sub(r"\1", text)
+    text = re.sub(r"(?<=\w=)([\"'])([^\"'\n;&|$`]*)\1(?=[ \t]+[\w./~])", lambda m: m[2].replace(" ", ""), text)      # (`A="b c" sh`: one word)
     text = re.sub(r"\$\{(\w+)\}", r"$\1", re.sub(r"[\"'\\]|\(\((?!\()", "", text))      # `((`: arithmetic
     text = "\n".join(filter(None, (" ".join(line.split()) for line in text.split("\n"))))
     return _BEGINS.sub("\\g<0>\x01", text)
 
 
 def words_from(command: str, programs: frozenset[str]) -> list[list[str]]:
-    """The words of each command of the text that names one of `programs`, from that name on."""
-    found = (part.split() for part in re.split(r"[\n;&|]", _plain(command).replace("\x01", "")))
-    return [words[i:] for words in found for i in [next((i for i, w in enumerate(words) if w.rsplit("/", 1)[-1] in programs), -1)] if i >= 0]
+    """The words of each command of the text that names one of `programs`, from that name (without its folder) on."""
+    def name(word: str) -> str:
+        return re.split(r"[/(`]", word)[-1]
+    found = ([word.rstrip("`)") for word in part.split()] for part in re.split(r"[\n;&|]", _plain(command).replace("\x01", "")))
+    return [[name(words[i]), *words[i + 1:]] for words in found for i in [next((i for i, w in enumerate(words) if name(w) in programs), -1)] if i >= 0]
 
 
 def spells_a_program(command: str) -> bool:
@@ -2755,18 +2766,25 @@ def _runs_fetched_code(plain: str) -> bool:
     if not fetched:
         return False
     after = plain[fetched[0].start():]
-    names = {part for m in fetched for name in _SAVED.findall(re.sub(r"\| ?\x01(?!tee )\S+", "|", m[0])) for part in (name, name.split(".")[0])}
-    return bool(_RUNS_ITS_INPUT.search(after) or _EVALUATES.search(after)
+    names = {name for m in fetched for name in _SAVED.findall(re.sub(r"\| ?\x01(?!tee )\S+", "|", m[0]))}
+    names |= {name[:i] for name in names for i, c in enumerate(name[:99]) if i and c == "."}         # (`a-1.2.tgz` unpacks to `a-1.2`)
+    unpacked, filled = _UNPACKS.search(after), set(_FILLED.findall(plain))
+    return bool(_RUNS_ITS_INPUT.search(after) or _EVALUATES.search(after) or unpacked and _RUNS_FROM_A_FOLDER.search(after, unpacked.end())
+                or filled and re.search(_PATH + _INTERPRETER + r"[^\n;&|]*(?: -\w*[ce]|<<<) ?\$(?:" + "|".join(filled) + r")(?!\w)", after)
                 or any(names & set(m[1].split("/")) for m in _RUNS_A_FILE.finditer(after)))
 
 
 def unread_shows(command: str) -> bool:
     """Whether the text of a line Arslan can't read shows what Full access asks for: code it downloads and runs at once, a
-    program that is asked by name, a program the shell spells, a write beside a name that runs later or is protected, or
-    what a never-run rule names (its pattern, here with the quotes out; a delete from the Trash asks as any delete)."""
+    program that is asked by name, a program the shell spells, a command that sets something up to run later, a write
+    beside a name that runs later or is protected, or what a never-run rule names (its pattern, here with the quotes out; a
+    delete from the Trash asks as any delete)."""
     plain = _plain(command)
-    lines = plain.replace("\x01", "\n")
-    return bool(_runs_fetched_code(plain) or any(p.search(lines) for key, p, _, _ in _FORBID_C if key != "trash") or _ASKED_BY_NAME.search(plain) or spells_a_program(command) or _HELD_NAME.search(plain)
+    lines = re.sub(r"\x01(?=(?:time|exec|nohup) \x01)", "", plain).replace("\x01", "\n")      # (their rows are read as one: a square)
+    sets_up = (_command_targets(tuple(words), ("",)) for words in words_from(command, _SETS_UP))
+    return bool(_runs_fetched_code(plain) or any(p.search(lines) for key, p, _, _ in _FORBID_C if key != "trash")
+                or _ASKED_BY_NAME.search(plain) or spells_a_program(command) or any(hit != RUN_LATER_UNKNOWN for hits in sets_up for hit in hits)
+                or _HELD_NAME.search(plain)
                 and any(_WRITER.search(part) and _HELD_NAME.search(part) for part in re.split(r"[\n;&|]", plain)))
 
 

@@ -766,7 +766,7 @@ class _Draft:
     out_kw: dict = field(default_factory=dict)
     later: tuple = ()                  # HR-3 part 1: what `run_later_targets` found (a hit, or unknown)
     later_line: tuple = ()             # what the card names: `later`, except for a refused text that names nothing (a rules card)
-    lift: bool = False                 # HR-3 part 1: a hit where it runs outside; only its own card's click lets it run
+    lift: bool = False                 # HR-3 part 1: a hit where it runs outside; whose yes lets it run is `_lifted`'s
     net_due: bool = False
     net_kw: dict = field(default_factory=dict)
     net_clicked: bool = False          # the command's own card, clicked, asked for the network too
@@ -976,12 +976,17 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
     """The third stage: the card, if any, in today's order; the first branch that applies answers. The refusal to
     record, or None. A new card branch (HR-1b's `git_config` card is not one: it follows this stage) is one more
     branch here, in its place in the order."""
-    from server.services import command_sandbox, terminal_policy
+    from server.services import command_sandbox, permissions, terminal_policy
     if d.wants_out and not d.run_outside:
         return await _outside_card(d, args, confirm_command, conversation_id)
     inside = d.confined and not d.run_outside      # in the sandbox, not let out by a grant (`d.outside` then)
     rules = terminal_policy.ask_rules(d.command, cwd=d.cwd)
     routed = _routers(d.command, rules) if inside else ()
+    if (routed and not d.own and set(routed) <= {"keychain-write", "screen-clipboard", "system-settings"}
+            and await _full_access() and permissions._unreadable(d.command)):
+        # #1353: the mode would let it out with no card, though nobody asked to leave and a word in its text needn't be a
+        # command. It runs in the sandbox as any line Arslan can't read; the model can ask to leave
+        rules, routed = rules - set(routed) | {terminal_policy.UNREADABLE}, ()
     if inside and "protected-write" in rules and not routed:
         if not d.own and (refused := _protected(d)) is not None:
             return refused
