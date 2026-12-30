@@ -1058,14 +1058,17 @@ CARD_WORK_FOLDER: ContextVar = ContextVar("card_work_folder", default=None)
 #: subcommand slot, and the words after a git subcommand that can overwrite or remove, so a line main answers with
 #: such characters elsewhere (`ls *.py`, `kill -9 $(lsof -ti:3000)`) is answered here too.
 _SPELLS = re.compile(r"[$`*?\[\]{}]")
-_SPELLED_PROGRAMS = frozenset({"git", "tar", "gtar", "bsdtar", "rsync"})
+_SPELLED_PROGRAMS = frozenset({"git", "tar", "gtar", "bsdtar", "rsync", "find"})
+#: A dash where an option could begin, behind what the shell spells: `$E--unlink-first`, `{-,}f`, `$D-delete`, not `$D-1.2`.
+_GLUED_OPTION = re.compile(r"\{(?:[^{}]*,)?-|(?:\$\w*|\{[^{}]*\}|\([^()]*\)|`[^`]*`|[*?\[\]])+-(?:-|[a-z-]+(?:=|$))", re.IGNORECASE)
 _GIT_OVERWRITERS = frozenset({"checkout", "switch", "reset", "restore", "stash", "clean", "worktree", "rm"})
 _GIT_OPTIONS_WITH_A_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
 
 
 def _spelled_removing(detail: str) -> bool:
-    """Whether a git, tar or rsync command on the line has a spelled option name, a spelled git subcommand, or a
-    spelled word after a git subcommand that can overwrite or remove (see `_SPELLS`)."""
+    """Whether a git, tar, rsync or find command on the line has a spelled option name (#1329: glued behind what spells
+    it too, `$E--unlink-first`), a spelled git subcommand, or a spelled word after a git subcommand that can overwrite or
+    remove (see `_SPELLS`)."""
     from server.services import terminal_policy as tp
     try:
         commands = tp._command_words(detail)
@@ -1087,7 +1090,7 @@ def _spelled_removing(detail: str) -> bool:
                     return True
                 args = args[i + 1:]
         for word in args:
-            if word.startswith("-") and _SPELLS.search(word.split("=", 1)[0]):
+            if word.startswith("-") and _SPELLS.search(word.split("=", 1)[0]) or _GLUED_OPTION.match(word):
                 return True
             if sub is not None and sub.lower() in _GIT_OVERWRITERS and _SPELLS.search(word):
                 return True

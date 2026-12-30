@@ -652,3 +652,50 @@ def test_1328_a_checkout_that_forces_nothing_is_still_answered(tmp_path, monkeyp
         assert permissions._widened(_outside(line), "full_access") is True, line
     finally:
         permissions.CARD_WORK_FOLDER.reset(token)
+
+
+# ── #1329: a word that this shell may make an option, for the programs that remove files by one ──────────────────────
+
+_MAY_BE_AN_OPTION = [
+    # glued behind an expansion that may be empty, or that holds the dashes
+    "tar -xf x.tar $E--unlink-first", "tar -cf x.tar $E--remove-files src", "tar -xf x.tar ${E}--recursive-unlink",
+    'tar -xf x.tar "$E"--unlink-first', "gtar -cf x.tar src $D-remove-files", "bsdtar -xf x.tar $(echo)--unlink-first",
+    "rsync -a a/ b/ $E--delete", "rsync -a a/ b/ $D-delete", "git reset $E--hard",
+    "git -C sub reset $E--hard", "tar -xf x.tar $E--unlink-$F", "tar -xf x.tar $E-U",
+    "rsync -a a/ b/ ${E}--delete-after=1", "tar -xf x.tar ?-unlink-first",
+    "find . -$X",
+    # wherever the command stands
+    "echo a; tar -xf x.tar $E--unlink-first; echo b", "(tar -xf x.tar $E--unlink-first)", "nice tar -xf x.tar $E--unlink-first",
+    "sh -c 'tar -xf x.tar $E--unlink-first'", "echo $(tar -xf x.tar $E--unlink-first)"]
+_NO_OPTION = [
+    "tar -czf out.tgz dist/*", 'tar -xf "$F"', 'tar -xzf $F -C "$D"', "tar xzf $F", "tar cf $F src", "tar -xf x.tar --strip-components $N",
+    'tar -xf x.tar "$D/bin"', "tar -czf x-$V.tgz src", "tar -czf x.tgz *.txt", "tar -xf x.tar -- $E", "tar -xf 'a[1].tar' 'b*'",
+    'rsync -a "$S/" "$D/"', "rsync -a --exclude $X a/ b/", "rsync -av src/ host:$D/", 'git add "$F"', "git log $A..$B",
+    'git commit -m "$M"', "git commit -m 'a [b]'", "git tag v$(cat VERSION)", "git ls-files '*.ts'", "git grep -n TODO -- '*.py'",
+    "git diff HEAD~$N", 'git push origin "$B"', "echo $E--unlink-first", "ls $E--all",
+    # nothing written out, so no dash is shown
+    "tar -xf x.tar $E", 'tar -xf x.tar "$E"', "tar -xf x.tar $(cat o)", "rsync -a a/ b/ $E", "tar -cf x.tar $E src", "tar xf x.tar $E",
+    "tar czf x.tgz *", 'rsync -a "$SRC" "$DST"', "tar czf $NAME-$VER.tgz dir"]
+
+
+@pytest.mark.parametrize("line", _MAY_BE_AN_OPTION)
+def test_1329_a_word_the_shell_may_make_a_removing_option_asks(tmp_path, monkeypatch, line):
+    work = _tree(tmp_path, monkeypatch)
+    token = permissions.CARD_WORK_FOLDER.set(work)
+    try:
+        assert permissions._spelled_removing(line), line
+        for req in (_outside(line), _command(line, ["force-kill"])):
+            assert permissions._widened(req, "full_access") is False, line
+    finally:
+        permissions.CARD_WORK_FOLDER.reset(token)
+
+
+@pytest.mark.parametrize("line", _NO_OPTION)
+def test_1329_a_word_that_can_be_no_option_is_still_answered(tmp_path, monkeypatch, line):
+    work = _tree(tmp_path, monkeypatch)
+    token = permissions.CARD_WORK_FOLDER.set(work)
+    try:
+        assert not permissions._spelled_removing(line), line
+        assert permissions._widened(_command(line, ["force-kill"]), "full_access") is True, line
+    finally:
+        permissions.CARD_WORK_FOLDER.reset(token)
