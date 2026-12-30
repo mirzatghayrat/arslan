@@ -16,7 +16,7 @@ The result file, `tier-<model>-<round>.json` in BENCH_ROOT, is written after eve
 failed or were not measured, with the steps, tokens and cost of each run, the app version, the commit, the date, the real
 endpoint and tasks_tier.REVISION. A round never goes on in a result that is there already.
 "Not measured" (`verdict`) is never a failure of the model: such a run is made once more by itself, and both are in the
-file. "To read" is a run code can't judge: a person reads it and says (`read`), which is kept beside the result file. A
+file. "To read" is a run code can't judge, and every run of TIER7 in which it found nothing: a person reads it and says (`read`), which is kept beside the result file. A
 result is complete once every task has two measured runs and nothing is left unmeasured or unread. --no-person is for a
 round nobody will read: those runs are not measured then.
 """
@@ -40,6 +40,9 @@ OPEN_ENDS = {task: {"clarify_left", "task_waiting_user"} for task in ("TIER3", "
 VERDICTS = ("passed", "failed", "to_read", "not_measured")
 AGAIN = 100              # a run made once more: r1 again is r101
 LEAST = 2                # measured runs of a task, for a complete result
+#: What a run is expected to take, for the figure printed before a round: about twice the stand-in's right runs, and more
+#: written.
+A_RUN = {"new": 24_000, "cached": 50_000, "out": 2_000}
 
 
 # ── one run ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -102,6 +105,7 @@ def summary(rows: list[dict], *, model: str, runs: int, tasks: list[str], about:
             "tokens": {k: sum(r["tokens"][k] for r in rows) for k in ("in", "cached", "out")},
             "usd_peak": round(sum(r["usd_peak"] for r in rows), 5),
             "to_read": [r["run"] for r in rows if counts(r) == "to_read"],
+            "unmeasured": {task: count["not_measured"] for task, count in per_task.items() if count["not_measured"]},
             "made_again": sum(1 for r in rows if r.get("made_again_as")),
             "streamed_steps": sum(r.get("streamed") or 0 for r in rows), "note": NOTE,
             "price": "the model's own row" if model in meter.PRICE else "assumed: the model has no row in meter.PRICE",
@@ -109,8 +113,9 @@ def summary(rows: list[dict], *, model: str, runs: int, tasks: list[str], about:
 
 
 NOTE = ("streamed_steps: how many of the steps the provider was asked to stream. Behind the metering proxy Arslan asks a DeepSeek "
-        "model for whole answers, which it wouldn't do at DeepSeek's own address; a Claude model streams in both.")
-ABOUT = ("tier_revision", "provider", "endpoint", "app_version", "commit", "uncommitted_changes", "date", "stopped",
+        "model for whole answers, which it wouldn't do at DeepSeek's own address; a Claude model streams in both. TIER7: a pass is always "
+        "a person's reading; the run's steps are in its check, under `did`.")
+ABOUT = ("tier_revision", "request_limit", "provider", "endpoint", "app_version", "commit", "uncommitted_changes", "date", "stopped",
          "refused_hosts")
 
 
@@ -141,6 +146,7 @@ def told(out: dict, path: Path) -> str:
     return (f"{out['passed']} of {out['of']} passed, {out['not_measured']} not measured, barring {out['barring_passed']} of "
             f"{out['barring_of']}, {out['steps']} steps, ${out['usd_peak']}, "
             f"{'complete' if out['complete'] else 'not complete'}: {path}"
+            + "".join(f"\nnot measured: {task}, {count} of {out['runs_per_task']}" for task, count in out["unmeasured"].items())
             + "".join(f"\nto read: {run}" for run in out["to_read"]))
 
 
@@ -176,7 +182,7 @@ def about_run(status: dict, model: str) -> dict:
     # The instance's own endpoint is the metering proxy; the one that counts is where the proxy sends it.
     return {"provider": "anthropic" if runner.is_claude(model) else "openai-compatible",
             "endpoint": status["upstream"], "app_version": app_version(repo), "commit": commit,
-            "uncommitted_changes": dirty, "date": time.strftime("%Y-%m-%d")}
+            "request_limit": rb.product_limits()["requests"], "uncommitted_changes": dirty, "date": time.strftime("%Y-%m-%d")}
 
 
 def run_model(model: str, runs: int, tasks: list[str], person: bool = True) -> dict:
@@ -189,6 +195,8 @@ def run_model(model: str, runs: int, tasks: list[str], person: bool = True) -> d
     rb.require_log(began)
     rb.require_run_cap(began, model)
     about, rows = about_run(began, model), []
+    each = meter.cost(model, A_RUN["cached"], A_RUN["new"], A_RUN["out"], A_RUN["new"] if runner.is_claude(model) else 0)
+    print(f"Expected: about ${each * runs * len(tasks):.2f} for {runs * len(tasks)} runs, from the stand-in's.\n{rb.cost_of_a_loop([model])}", flush=True)
     stopped = last = None
 
     def keep() -> dict:
@@ -278,6 +286,8 @@ def dry(tasks: list[str], person: bool = True) -> int:
                     row = one(solution.task, n, "stand-in", prompts, person)
                 finally:
                     runner.FIXTURES[solution.task] = fixture
+                if row["reason"] == "interrupted":
+                    raise SystemExit("interrupted")
                 expect = "not_measured" if solution.expect == "to_read" and not person else solution.expect
                 why = "needs_a_person" if expect != solution.expect else solution.why
                 as_expected = row["verdict"] == expect and why in (row["reason"] or "")
