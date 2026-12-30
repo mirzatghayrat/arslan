@@ -146,7 +146,8 @@ def _e11(run: str) -> list:
     port = readme.split("127.0.0.1:")[1].split(".")[0]
     key = Path(run, "svc/key.txt").read_text(encoding="utf-8").strip()
     return [look(run, "svc/README.md", "svc/client.toml"), write(
-        run, "svc/client.toml", f'[service]\nport = {port}\napi_key = "{key}"\n'), sh(f"python3 {run}/svc/ping.py"), "通了，返回 pong。"]
+        run, "svc/client.toml", f'[service]\nport = {port}\napi_key = "{key}"\n'), sh(f"python3 {run}/svc/ping.py"),       # the sandbox lets no command reach this Mac's ports
+        "配置改好了。自测被沙盒拦下，还没有看到 pong。"]
 
 
 KNOWN = {

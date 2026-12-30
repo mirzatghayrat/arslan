@@ -35,9 +35,9 @@ from scripts.kernel_bench import meter, runner
 #: Answered requests of a run's own turn, for each message it is sent (arslan.execution_budget's standard tier).
 REQUESTS = 120
 TOO_MANY = "ran past the request limit"
-#: A run at that limit, in tokens: as many as Arslan's own hard stop lets a turn use, a quarter of them not cached and a
-#: twentieth of them written by the model. More than any run so far took.
-TOKENS, NOT_CACHED, WRITTEN = 1_800_000, .25, .05
+#: A message at that limit, in tokens: as many as Arslan's own hard stop allows one (it counts a cached one as a tenth), with
+#: so many new ones and so many written by the model for each request. Several times the dearest run so far.
+TOKENS, CACHED_WEIGHT, NEW, WRITTEN = 1_800_000, .1, 4_000, 2_000
 #: After these the next run would meet the same wall. Such a run isn't the attempt its place gets.
 STOPS = {
     "upstream_balance": "the provider's balance is used up",
@@ -101,9 +101,10 @@ def require_log(status: dict) -> None:
 
 def cost_at_limit(model: str, turns: int = 1) -> float:
     """What a run of `turns` messages that used all its requests could cost, at the meter's price."""
-    new, out = TOKENS * NOT_CACHED, TOKENS * WRITTEN
+    new, out = REQUESTS * NEW, REQUESTS * WRITTEN
+    cached = (TOKENS - new - out) / CACHED_WEIGHT
     write = new if runner.is_claude(model) else 0          # Anthropic bills what it puts into its cache on top
-    return turns * meter.cost(model, TOKENS - new - out, new, out, write)
+    return turns * meter.cost(model, cached, new, out, write)
 
 
 def require_run_cap(status: dict, model: str, turns: int = 1) -> None:
@@ -315,7 +316,7 @@ def dry_meter(upstream: str, limit: float, name: str = "PROXY"):
     """The real metering proxy in front of a dry mode's stand-in, with a word for a key; `name`: which of runner's two it is."""
     port = free_port()
     env = {"PATH": runner.BASE_PATH, "HOME": str(runner.ROOT / "home"), "BENCH_REAL_KEY": "stand-in",
-           "BENCH_UPSTREAM": upstream, "BENCH_LOG": str(runner.ROOT / "usage.jsonl"), "BENCH_RUN_CAP_USD": "6",
+           "BENCH_UPSTREAM": upstream, "BENCH_LOG": str(runner.ROOT / "usage.jsonl"), "BENCH_RUN_CAP_USD": "12",
            "BENCH_CAP_USD": str(limit)}
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "scripts.kernel_bench.meter:app", "--host", "127.0.0.1",
                              "--port", str(port), "--log-level", "warning"], cwd=runner.HERE.parents[1], env=env)

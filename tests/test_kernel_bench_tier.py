@@ -506,7 +506,7 @@ PROMPTS = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8"))
 
 def _meter(**more) -> dict:
     return {"upstream": "https://upstream.test", "log": os.path.abspath(runner.ROOT / "usage.jsonl"), "started": 1.0, "refused": {},
-            "cap": 5, "cand_cap": 6, "total_peak_usd": 0.1, **more}
+            "cap": 5, "cand_cap": 11, "total_peak_usd": 0.1, **more}
 
 
 def test_an_instance_that_does_not_start_is_not_measured(bench, monkeypatch):
@@ -637,7 +637,7 @@ def test_a_round_never_goes_on_in_a_result_that_is_there(bench, monkeypatch):
         (bench / name).unlink()
 
 
-@pytest.mark.parametrize("other, why", [({"log": "/elsewhere"}, "not to this"), ({"started": None}, None), ({"cand_cap": .45}, "BENCH_RUN_CAP_USD=1.01")])
+@pytest.mark.parametrize("other, why", [({"log": "/elsewhere"}, "not to this"), ({"started": None}, None), ({"cand_cap": .45}, "BENCH_RUN_CAP_USD=2.06")])
 def test_a_round_needs_this_folders_proxy_and_a_run_cap_above_the_request_limit(bench, monkeypatch, other, why):
     monkeypatch.setattr(rb, "meter_status", lambda model="": _meter(**other))
     monkeypatch.setattr(tier_run, "one", lambda task, *a: _result(task, "passed"))

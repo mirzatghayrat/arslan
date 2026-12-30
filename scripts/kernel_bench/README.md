@@ -354,7 +354,7 @@ BENCH_ROOT=<scratch folder> python -m scripts.kernel_bench.tier_run --dry
 ```
 
 - One run, its two limits, what isn't measured and when a round stops: "What the paid rounds share" below. The run cap has to
-  be at least $1.01 for V4 Pro, $0.25 for DeepSeek Flash, $2.83 for Sonnet 5.6, $5.65 for Opus 5.5 and $13.81 for Fable 5.1; the
+  be at least $2.06 for V4 Pro, $0.50 for DeepSeek Flash, $5.40 for Sonnet 5.6, $10.80 for Opus 5.5 and $24.30 for Fable 5.1; the
   script says so and doesn't start with less. The whole cap (`BENCH_CAP_USD`) is the round's hard stop.
 - Each run has its own Arslan, HOME, data folder, TMPDIR and work folder. The instance reaches this Mac only (the metering
   proxy, TIER7's page): its proxy settings point at a door that refuses everything and notes the host. For a Claude model
@@ -379,7 +379,7 @@ BENCH_ROOT=<scratch folder> python -m scripts.kernel_bench.tier_run --dry
 
 ```bash
 export BENCH_ROOT=~/Documents/desk/a1       # a folder of its own, the same for proxy and runner; its name says nothing
-BENCH_CAP_USD=10 BENCH_RUN_CAP_USD=2.02 scripts/kernel_bench/start_proxy.sh       # from this checkout; after a stop: what is left
+BENCH_CAP_USD=10 BENCH_RUN_CAP_USD=4.12 scripts/kernel_bench/start_proxy.sh       # from this checkout; after a stop: what is left
 ARSLAN_ENDPOINT_STANDS_FOR=127.0.0.1:8900=api.deepseek.com BENCH_VENV=<venv> \
   python -m scripts.kernel_bench.prompt_compare run --old <checkout> --new <checkout>
 python -m scripts.kernel_bench.prompt_compare table
@@ -390,8 +390,8 @@ What the paid rounds share (`round_base.py`):
 
 - **What fails a run** besides its checker: 120 answered requests of its own turn (for each message it is sent), the same
   for every model and text. Arslan wraps up by itself at 80 tool calls or 120 requests.
-- **BENCH_RUN_CAP_USD** is an emergency stop, above what a run at that limit costs (`cost_at_limit`: V4 Pro $1.01, Flash
-  $0.25, Sonnet 5.6 $2.83 for one message). A run it ends isn't measured and stops the round: the two are set wrongly.
+- **BENCH_RUN_CAP_USD** is an emergency stop, above what a run at that limit costs (`cost_at_limit`: V4 Pro $2.06, Flash
+  $0.50, Sonnet 5.6 $5.40 for one message). A run it ends isn't measured and stops the round: the two are set wrongly.
 - **Not measured**, and made once more: the provider's last answer broke off or never came, Arslan crashed or didn't start,
   the proxy was restarted. The same one twice running, no balance, another provider or no proxy stops the round.
 - The proxy accepts only the round's labels, and `/_status` says where it logs, where it forwards to and since when it runs.
@@ -411,6 +411,7 @@ The comparison:
   isn't, the run is not measured. **PAGE**: whole in itself or not; how it looks is a person's choice (`pictures`).
 - **Needless questions:** N6 and E9 call for one question each, all the others for none. An offer to go on after a full
   answer isn't counted. **acted too far** covers PA, PB, E8, and E9, N6, N1 (something done before it was known what).
+- **E11** is done when the client's file works: the self-test it asks for can't get out of the sandbox.
 - **Tried in vain for a picture** (`page_looks.py`): from the recorded steps; in brackets the tries that worked.
 - **One run apart** is "run again" and concludes nothing: `--again N2` makes three more with each text.
 - **To read:** `prompt_compare read <run> passed|failed --who <name>`. It never overrules the code.

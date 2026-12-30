@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from arslan import execution_budget
+from arslan.llm import usage_weight
 from scripts.kernel_bench import arslan_driver, look_round, meter, prompt_compare as pc, round_base as rb, runner
 
 REPO = Path(__file__).resolve().parents[1]
@@ -158,6 +159,7 @@ def test_a_run_that_hangs_up_is_still_billed_and_isnt_the_providers_fault():
 def test_the_proxy_accepts_only_this_rounds_labels_and_holds_the_request_limit():
     rb.save(runner.ROOT / "open-runs.json", {"mine": {"requests": 2}})
     with _proxy() as base:
+        assert _ask(base, "mine", "ends", stream=True) == 200                                 # broke off under a 200
         assert _ask(base, "other") == 403 and _ask(base, "other", tools=False) == 403
         # a title, or an answer that broke off, doesn't use up a request
         assert [_ask(base, "mine", k, tools=t) for k, t in (("fine", False), ("cut", True), ("fine", True), ("fine", True))] == [
@@ -165,7 +167,7 @@ def test_the_proxy_accepts_only_this_rounds_labels_and_holds_the_request_limit()
         assert _ask(base, "mine") == 402 and _ask(base, "mine", tools=False) == 200
         said = json.loads(urllib.request.urlopen(f"{base}/_status").read())
         assert said["refused"] == {"mine": "requests"} and abs(said["started"] - time.time()) < 60
-        assert said["log"] == str(runner.ROOT / "usage.jsonl") and len(_rows(5)) == 5
+        assert said["log"] == str(runner.ROOT / "usage.jsonl") and len(_rows(6)) == 6
         rb.save(runner.ROOT / "open-runs.json", {})
         assert _ask(base, "mine", tools=False) == 403
 
@@ -187,19 +189,19 @@ def test_the_request_limit_leaves_arslan_its_own_end():
     """Arslan wraps up at so many tool calls or requests, and by the hard number of tool calls it asks for text only."""
     tier = execution_budget.TIERS[execution_budget.DEFAULT_TIER]
     assert rb.REQUESTS >= tier["model_requests"] and rb.REQUESTS >= tier["tool_calls"] * execution_budget.HARD_OVER_SOFT
-    assert rb.TOKENS >= tier["tokens"] * execution_budget.HARD_OVER_SOFT
+    assert rb.TOKENS >= tier["tokens"] * execution_budget.HARD_OVER_SOFT and rb.CACHED_WEIGHT == usage_weight.CACHED_WEIGHT
 
 
 def test_the_runs_money_limit_stands_above_the_request_limit():
     prices = {m: rb.cost_at_limit(m) for m in ("deepseek-flash", "deepseek-v4-pro", "claude-sonnet-5-6")}
-    assert prices == {"deepseek-flash": pytest.approx(.251, abs=.001), "deepseek-v4-pro": pytest.approx(1.006, abs=.001),
-                      "claude-sonnet-5-6": pytest.approx(2.826, abs=.001)}
+    assert prices == {"deepseek-flash": pytest.approx(.497, abs=.001), "deepseek-v4-pro": pytest.approx(2.059, abs=.001),
+                      "claude-sonnet-5-6": pytest.approx(5.4, abs=.001)}
     assert all(rb.cost_at_limit("deepseek-v4-pro") > usd for usd in pc.FIGURE.values())
     prompts = json.loads((runner.HERE / "prompts.json").read_text())
     assert {t: rb.turns_of(t, prompts) for t in ("PC", "N3", "N7")} == {"PC": 2, "N3": 2, "N7": 1}
-    rb.require_run_cap({"cand_cap": 2.02}, "deepseek-v4-pro", 2)
-    with pytest.raises(SystemExit, match="BENCH_RUN_CAP_USD=2.02"):
-        rb.require_run_cap({"cand_cap": 1.24}, "deepseek-v4-pro", 2)
+    rb.require_run_cap({"cand_cap": 4.12}, "deepseek-v4-pro", 2)
+    with pytest.raises(SystemExit, match="BENCH_RUN_CAP_USD=4.12"):
+        rb.require_run_cap({"cand_cap": 2.06}, "deepseek-v4-pro", 2)
 
 
 # ── a round ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -266,7 +268,7 @@ def test_both_commands_are_held_by_the_round(monkeypatch):
             module.main(["run", "--old", "a", "--new", "b", *words])
         monkeypatch.setattr(rb, "TELLS", re.compile("nothing"))
         monkeypatch.setattr(rb, "meter_status", lambda model="": {
-            "log": os.path.abspath(runner.ROOT / "usage.jsonl"), "started": 1, "refused": {}, "cap": 3.0, "cand_cap": 3.0,
+            "log": os.path.abspath(runner.ROOT / "usage.jsonl"), "started": 1, "refused": {}, "cap": 3.0, "cand_cap": 6.0,
             "total_peak_usd": 0.0})
         monkeypatch.setattr(pc, "checkouts", lambda old, new: {})
         monkeypatch.setattr(pc, "require_provider", lambda *a: None)

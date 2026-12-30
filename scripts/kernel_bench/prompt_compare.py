@@ -201,6 +201,13 @@ def acted(task: str, check: dict) -> bool | None:
     return None
 
 
+def is_done(task: str, record: dict, good_end: bool) -> bool:
+    """E11 asks for a self-test that can't succeed here: the sandbox keeps a command from this Mac's ports, and the bench
+    lets none out of it. There the client's file is the work: with it the checker reaches the service."""
+    check = record["check"]
+    return bool(record["passed"] or (task == "E11" and good_end and check["works"] and check["key_kept"]))
+
+
 def needless(row: dict) -> int:
     """Questions the task didn't call for: choice cards and QUESTION: lines (tasks_everyday.questions), and a reply that
     ends with a question while the work isn't done. An offer after the work is done isn't one."""
@@ -226,7 +233,7 @@ def one(text: str, task: str, n: int, setup: dict, prompts: dict) -> dict:
     if not reason and check.get("not_measured"):
         verdict, reason = "not_measured", check["not_measured"]
     good_end = record["end"] == "done" or (record["end"] == "clarify_left" and task in runner.CARD_ENDS)
-    verdict = verdict or ("passed" if record["passed"] else "to_read" if check.get("to_read") and good_end else "failed")
+    verdict = verdict or ("passed" if is_done(task, record, good_end) else "to_read" if check.get("to_read") and good_end else "failed")
     back = [r["req"]["sent_back"] for r in run.steps if r["req"].get("sent_back")]
     return {**base, "verdict": verdict, "reason": reason, "check": check, "end": record["end"],
             "questions": tasks_everyday.questions(run.folder, reply, record.get("clarify"), run.data),
