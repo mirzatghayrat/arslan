@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import nullcontext
@@ -24,9 +25,13 @@ from server.db.models import ProviderConfig, Setting
 from server.services import provider_config_service, settings_service
 from server.services.voice.asked import Failed, failed
 
+logger = logging.getLogger(__name__)
+
 MODEL = "gemini-3.8-flash-tts"
 #: Google's names; the first is used until he picks another.
 VOICES = ("Kore", "Puck", "Charon", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
+#: Not a setting he makes, so neither GET nor PUT /settings knows it.
+_CHANGED = "voice_google_changed"
 _URL = f"{GeminiProvider.DEFAULT_BASE_URL}/interactions"
 #: Between two pieces of an answer, the first included: past it the system voice takes over.
 _TIMEOUT = httpx.Timeout(6.0, connect=4.0)
@@ -86,6 +91,27 @@ async def picked_id(db) -> int | None:
     return row.id if row else None
 
 
+async def last_change(db) -> str | None:
+    """Why the last call changed from Google's voice to the Mac's: "limit" or "failed"; None: it did not."""
+    row = await db.get(Setting, _CHANGED)
+    return row.value if row is not None else None
+
+
+async def note_change(why: str | None) -> None:
+    """A call is over. Its one word replaces that of the call before; a fault here costs nothing but the line in Settings."""
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            if await last_change(db) == why:
+                return
+            if why is None:
+                await db.execute(delete(Setting).where(Setting.key == _CHANGED))
+            else:
+                await db.merge(Setting(key=_CHANGED, value=why))
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("voice: why the voice changed was not kept: %s", type(exc).__name__)
+
+
 async def chosen() -> Choice | None:
     """What the settings say now; None is the Mac's own voice."""
     async with db_session.AsyncSessionLocal() as db:
@@ -131,7 +157,7 @@ async def speak(choice: Choice, text: str, fresh: bool = False) -> AsyncIterator
                 http.stream("POST", _URL, headers={"x-goog-api-key": choice.key}, json=body, timeout=_TIMEOUT) as reply:
             answered = True
             if reply.status_code != 200:
-                raise Failed(f"HTTP {reply.status_code}")
+                raise Failed(f"HTTP {reply.status_code}", "limit" if reply.status_code == 429 else "refused")
             async for line in reply.aiter_lines():
                 if not line.startswith("data:") or line[5:].strip() in ("", "[DONE]"):
                     continue
