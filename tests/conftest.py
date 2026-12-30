@@ -606,6 +606,7 @@ def _param_heal_forgotten():
     output_fallback.forget()      # v0.1.64: a refused output cap is remembered the same way
     model_windows._learned.clear()     # and a smaller window, which the settings table keeps too
     context_window._TURN.set(context_window.Limits())      # a test that calls the loop outside a task leaves its turn's limits
+    context_window.half_refused.clear()
     yield
     param_heal.forget()
     output_fallback.forget()

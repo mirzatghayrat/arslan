@@ -341,15 +341,14 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
     sent = output_fallback.track()
     relaxed = False
     try:
-        resp = await mc.call_with_recovery(_once_shown(call.request, step), state, remaining_s=remaining)
+        resp = await _ask(call.request, state, remaining, step)
     except mc.ModelCallError as exc:
         from arslan.llm import model_windows
         from server.orchestrator import context_window
         before = context_window.as_learned(a)
 
         async def once_more():
-            return await mc.call_with_recovery(_once_shown(call.request, step), state, remaining_s=remaining,
-                                               **({"once": True} if call.guessed else {}))
+            return await _ask(call.request, state, remaining, step, **({"once": True} if call.guessed else {}))
         try:
             relaxed = await _recover(call, exc)
             if relaxed is None:
@@ -370,6 +369,8 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
             if call.halved and isinstance(last, mc.ModelCallError) and last.kind == "context":
                 # Three requests, each half the last, all too long: the next turn starts lower, until a restart.
                 context_window.refused(a, model_windows.SMALLEST_GUESSED)
+            if call.guessed and isinstance(last, mc.ModelCallError) and last.status in _ODD_REFUSALS:
+                context_window.half_refused.add(context_window._key(a))
             raise
         if call.stated:
             await context_window.keep(a)
@@ -574,16 +575,13 @@ async def _prepare(call: _Call) -> None:
 
 
 async def _recover(call: _Call, exc) -> bool | None:
-    """The recovery a refused request gets before it goes once more, in today's order: an answer already shown ends
-    the turn (TextShown), refused images are read as text, an MCP tool's refused schema is left out, a protocol
-    rejection switches to the legacy rendering, a context overflow is trimmed (`_shortened`). Whether a tool was
-    left out, or None where none applies (the caller raises the refusal)."""
+    """The recovery a refused request gets before it goes once more, in today's order: refused images are read as text,
+    an MCP tool's refused schema is left out, a protocol rejection switches to the legacy rendering, a context overflow
+    is trimmed (`_shortened`). Whether a tool was left out, or None where none applies (the caller raises the refusal)."""
     from server.services import ocr_fallback
-    a, convo, state, step = call.a, call.convo, call.state, call.step
+    a, convo, state = call.a, call.convo, call.state
     relaxed = False
     had_evidence = _carries_evidence(call)
-    if step is not None and step.released:
-        raise TextShown(exc.excerpt) from exc
     # First: an image refusal can also look like a protocol rejection; switching protocols
     # would send the same screenshots again and fail the same way.
     if (trajectory.image_count(convo) and not state.images_read_locally
@@ -665,13 +663,19 @@ def _room(a, window: int) -> int:
     return min(model_windows.in_turn_trigger(window), max(window // 2, (window - _output_cap(a)) * 9 // 10))
 
 
+#: The statuses of a refusal that may be the length in words nobody listed (`_may_be_too_long`). A 500 may be one too, but
+#: it may as well be an outage, so nothing is learned from it.
+_ODD_REFUSALS = (400, 413, 422)
+
+
 def _may_be_too_long(call: _Call, exc) -> bool:
     """A refusal that doesn't say what it is for, of a long request to a model whose window nobody states (the default):
     it may be the length in words `llm_errors.CONTEXT` doesn't know, and then every later turn would be refused too. So
-    it is sent once more at half its size, once a turn; if that is not answered, nothing is learned and the refusal stands."""
+    it is sent once more at half its size, once a turn; if that is not answered, the refusal stands, and where the half was
+    refused as well (its prompt and tools stay whole), the next turn's goes at SMALLEST_GUESSED."""
     from arslan.llm import model_windows
     from server.orchestrator import llm_errors, memory
-    if (call.state.context_retry_used or exc.kind not in ("input", "server") or exc.status not in (400, 413, 422, 500)
+    if (call.state.context_retry_used or exc.kind not in ("input", "server") or exc.status not in (*_ODD_REFUSALS, 500)
             or memory._window_of(call.a)[1] != "default"
             or _overhead(call.system, call.schemas) + _rendered_tokens(call.messages) <= model_windows.SMALLEST_GUESSED):
         return False
@@ -688,7 +692,7 @@ async def _shortened(call: _Call, exc, *, again: bool = False) -> bool:
     from arslan.llm import model_windows
     from server.orchestrator import context_window, llm_errors, memory
     a, convo, state = call.a, call.convo, call.state
-    if state.exhausted or (call.step is not None and call.step.released):
+    if state.exhausted:
         return False
     had_evidence = _carries_evidence(call)
     overhead, tokens, size = _overhead(call.system, call.schemas), _rendered_tokens(call.messages), _rendered_size(convo)
@@ -702,16 +706,19 @@ async def _shortened(call: _Call, exc, *, again: bool = False) -> bool:
         output_fallback.refuse(_endpoint(a))           # the answer's limit alone takes most of it: a smaller one from here on
     if limit and not again:
         fits = sent * _room(a, limit) // max(asked or sent, limit)       # by what the provider counted, not our estimate
-        keep = size * max(0, fits - overhead) // max(1, tokens)
     else:
-        fits, keep = overhead + tokens // 2, size // 2
+        fits = overhead + tokens // 2
+        if context_window._key(a) in context_window.half_refused:
+            fits = min(fits, model_windows.SMALLEST_GUESSED)
+    keep = size * max(0, fits - overhead) // max(1, tokens)
     kept, shorter = bounded_history(convo, max_chars=max(8_000, keep), size_of=_rendered_size)
     if not shorter and (again or state.context_retry_used):
         return False
     convo[:], state.context_retry_used, state.fits = kept, True, min(state.fits or fits, fits)
-    call.shortened, call.halved, call.stated = True, again, bool(limit)
-    if limit or shorter:
-        context_window.refused(a, limit or max(model_windows.SMALLEST_GUESSED, int(fits / model_windows.IN_TURN_FRACTION)))
+    call.shortened, call.halved = True, again
+    if (limit or shorter) and exc.status != 500:
+        learned = limit or max(model_windows.SMALLEST_GUESSED, int(fits / model_windows.IN_TURN_FRACTION))
+        call.stated = context_window.refused(a, learned) and bool(limit)     # what was guessed before is not kept with it
     call.messages = call.build_messages()
     _keep_evidence(call, had_evidence)
     call.trimmed = True
@@ -766,6 +773,18 @@ def _add_to_status(call: _Call, text: str) -> None:
     if call.status_record is not None:
         call.status_record["content"] = call.status
     call.messages = call.build_messages()
+
+
+async def _ask(make, state, remaining, step, **how):
+    """One request of the step, with its retries. Whatever ends it once a part of the answer was shown, of this request or
+    of the one it continues: TextShown, so the turn ends with that text, and it is saved."""
+    from server.orchestrator import model_call as mc
+    try:
+        return await mc.call_with_recovery(_once_shown(make, step), state, remaining_s=remaining, **how)
+    except mc.ModelCallError as exc:
+        if step is not None and step.released:
+            raise TextShown(exc.excerpt) from exc
+        raise
 
 
 def _once_shown(make, step: "_StepStream | None"):
@@ -849,7 +868,6 @@ async def _recover_truncation(a, resp, request, state, remaining, step=None, *, 
     the provider's `streamed_max_tokens` where it has one (Claude on Anthropic's host), past any raise.
     `left` (`_Call.left`): a continuation asks for no more than the window still holds beside what was written, and none
     is asked for where that is less than MIN_CONTINUED."""
-    from server.orchestrator import model_call as mc
     if getattr(resp, "finish_reason", None) != "length" or _output_clamped():
         return resp
     provider = getattr(a, "_provider", None)
@@ -860,8 +878,7 @@ async def _recover_truncation(a, resp, request, state, remaining, step=None, *, 
     if raise_to and state.output_raises < 2 and not state.exhausted and not (step is not None and step.released):
         state.output_raises += 1
         state.note(f"raised output limit to {raise_to}")
-        resp = await mc.call_with_recovery(_once_shown(lambda: request(max_tokens=raise_to), step), state,
-                                           remaining_s=remaining)
+        resp = await _ask(lambda: request(max_tokens=raise_to), state, remaining, step)
         if note is not None:
             await note(resp)
         if getattr(resp, "finish_reason", None) != "length" or _output_clamped():
@@ -881,8 +898,7 @@ async def _recover_truncation(a, resp, request, state, remaining, step=None, *, 
         extra = [trajectory.assistant(text, continuation=getattr(last, "continuation", None)
                                       if last is resp else None),
                  {"role": "user", "content": CONTINUE_PROMPT}]
-        last = await mc.call_with_recovery(_once_shown(lambda: request(extra=extra, max_tokens=limit), step),
-                                           state, remaining_s=remaining)
+        last = await _ask(lambda: request(extra=extra, max_tokens=limit), state, remaining, step)
         if note is not None:
             await note(last)
         text += last.content or ""

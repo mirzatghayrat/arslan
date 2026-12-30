@@ -84,15 +84,22 @@ def learned(adapter, window: int) -> int | None:
 _KEPT = "model_window:"
 
 
-def refused(adapter, window: int) -> None:
+#: Endpoints and models (`_key`) that refused a request in unknown words, and its half too, in this process: the next such
+#: request goes once more at model_windows.SMALLEST_GUESSED (`model_step._shortened`).
+half_refused: set[str] = set()
+
+
+def refused(adapter, window: int) -> bool:
     """The provider refused a request for its length: from here on this endpoint and model has at most this window in
-    this process, and the run says so. Never for a server of the user's own: LOCAL_WINDOW is the smallest there is."""
+    this process, and the run says so. Never for a server of the user's own: LOCAL_WINDOW is the smallest there is. False:
+    no smaller than what is used now."""
     from arslan.execution_budget import current
     from server.orchestrator import memory
     believed, _source, _trims = memory._believed(adapter)
     kept = model_windows.learn(_key(adapter), window, believed)
     if kept is not None and (budget := current()) is not None:
         budget.note_context("window_smaller", reason=f"refused as too long; believed {believed}", count=kept)
+    return kept is not None
 
 
 def as_learned(adapter):
