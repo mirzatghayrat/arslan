@@ -83,3 +83,64 @@ def test_a_cloud_address_never_becomes_a_local_one_and_locality_is_not_asked(lis
     assert model_windows.stands_for("https://api.deepseek.com") == "https://api.deepseek.com"
     assert locality.loopback_endpoint(PROXY) and not locality.local_model("custom", PROXY)
     assert context_window.window_for("m", provider="ollama", base_url=PROXY) == (8_192, "local")
+
+
+# ── what a request to the provider's own address looks like ────────────────────────────────────────────────────────
+
+_ADDRESSES = [PROXY, "http://localhost:1234/v1", "https://api.deepseek.com", "https://api.deepseek.com/v1",
+              "https://api.openai.com/v1", "https://openrouter.ai/api/v1", "https://relay.example.com/v1", ""]
+
+
+async def _requests(base_url: str, model: str) -> dict:
+    """Each of the four places by what goes over the wire: the streaming of a step with tools, the limit a request opens at,
+    the one it is raised to after a cut, and the short critique; for this address and model."""
+    import httpx
+
+    from arslan.llm import request_policy
+    from arslan.llm.providers.openai_provider import OpenAIProvider
+    sent = []
+
+    def handler(request):
+        sent.append(request.content)
+        if b'"stream": true' in request.content or b'"stream":true' in request.content:
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  text='data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "ok"},
+                                                      "finish_reason": "stop"}], "usage": {}})
+    provider = OpenAIProvider(model=model, api_key="k", base_url=base_url, transport=httpx.MockTransport(handler))
+    messages = [{"role": "system", "content": "S"}, {"role": "user", "content": "q"}]
+    tools = [{"type": "function", "function": {"name": "t", "description": "d", "parameters": {"type": "object"}}}]
+    await provider.chat(messages, tools=tools, stream=provider.streams_tool_calls())
+    await provider.chat(messages)
+    await provider.chat(messages, max_tokens=provider.output_ceiling)
+    token = request_policy.bounded_critique.set(True)
+    try:
+        await provider.chat(messages)
+    finally:
+        request_policy.bounded_critique.reset(token)
+    return dict(zip(("streaming", "opening limit", "raised limit", "critique"), sent, strict=True))
+
+
+@pytest.mark.parametrize("place", ["streaming", "opening limit", "raised limit", "critique"])
+@pytest.mark.parametrize("model", ["deepseek-v4-flash", "deepseek-of-tomorrow"])
+async def test_a_listed_proxy_gets_the_requests_of_its_provider(listed, monkeypatch, model, place):
+    real = (await _requests("https://api.deepseek.com", model))[place]
+    assert (await _requests(PROXY, model))[place] == real
+    monkeypatch.setattr(model_windows, "_STAND_INS", {})
+    unlisted = (await _requests(PROXY, model))[place]
+    if model == "deepseek-v4-flash" and place != "opening limit" or model != "deepseek-v4-flash" and place != "critique":
+        assert unlisted != real                                                    # the place does look at the address
+
+
+@pytest.mark.parametrize("place", ["streaming", "opening limit", "raised limit", "critique"])
+@pytest.mark.parametrize("base_url", _ADDRESSES)
+async def test_without_it_every_request_is_what_it_was(monkeypatch, base_url, place):
+    """Byte for byte what the code sent when these places read the address itself."""
+    from arslan.llm import output_budget
+    from arslan.llm.providers import openai_provider
+    for model in ("deepseek-v4-flash", "deepseek-of-tomorrow", "gpt-5.6-terra", "someone-new"):
+        now = await _requests(base_url, model)
+        with monkeypatch.context() as before:
+            for module in (output_budget, openai_provider):
+                before.setattr(module, "stands_for", lambda address: address)
+            assert now[place] == (await _requests(base_url, model))[place]

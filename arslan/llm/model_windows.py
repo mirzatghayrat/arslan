@@ -142,8 +142,8 @@ _STAND_INS = _stand_ins()
 
 
 def stands_for(base_url: str) -> str:
-    """The address an endpoint's identity goes by: whose models it serves, their windows, what was learned about it. The
-    address itself, but for a bench proxy listed in ARSLAN_ENDPOINT_STANDS_FOR. Where requests go never changes, nor does
+    """The address an endpoint's identity goes by: whose models it serves, their windows, what was learned about it, and what
+    only that provider's own address is sent (OpenAIProvider, output_budget). The address itself, but for a bench proxy listed in ARSLAN_ENDPOINT_STANDS_FOR. Where requests go never changes, nor does
     what may be sent there (arslan.llm.locality)."""
     return _STAND_INS.get(_address(base_url), base_url) if _STAND_INS else base_url
 #: What OpenRouter adds to an id to route it, on the same model ("Model variants" in its docs). Not `:free`, `:batch` and
