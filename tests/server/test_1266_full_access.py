@@ -664,7 +664,8 @@ _MAY_BE_AN_OPTION = [
     'tar -xf x.tar "$E"--unlink-first', "gtar -cf x.tar src $D-remove-files", "bsdtar -xf x.tar $(echo)--unlink-first",
     "tar -xf x.tar `echo`--unlink-first", "rsync -a a/ b/ $E--delete", "rsync -a a/ b/ $D-delete", "git reset $E--hard",
     "git -C sub reset $E--hard", "tar -xf x.tar $E--unlink-$F", "tar -xf x.tar {--unlink-first,}", "tar -xf x.tar $E-U",
-    "rsync -a a/ b/ ${E}--delete-after=1", "tar -xf x.tar ?-unlink-first", "tar -xf x.tar $'--unlink-first'",
+    "rsync -a a/ b/ ${E}--delete-after=1", "tar -xf x.tar ?-unlink-first", "find . $E-delete", "find . $E-exec sh x", "find . $E-ok sh x",
+    "git reset $D-hard", "git switch $D-discard-changes a", "tar -xf x.tar $D-recursive-unlink", "find . $E-execdir sh x", "rsync -a a/ b/ $D-del", "tar -xf x.tar $'--unlink-first'",
     "find . -$X",
     # wherever the command stands
     "echo a; tar -xf x.tar $E--unlink-first; echo b", "(tar -xf x.tar $E--unlink-first)", "nice tar -xf x.tar $E--unlink-first",
@@ -677,7 +678,11 @@ _NO_OPTION = [
     "git diff HEAD~$N", 'git push origin "$B"', "echo $E--unlink-first", "ls $E--all",
     # nothing written out, so no dash is shown
     "tar -xf x.tar $E", 'tar -xf x.tar "$E"', "tar -xf x.tar $(cat o)", "rsync -a a/ b/ $E", "tar -cf x.tar $E src", "tar xf x.tar $E",
-    "tar czf x.tgz *", 'rsync -a "$SRC" "$DST"', "tar czf $NAME-$VER.tgz dir", "find . $X"]
+    "tar czf x.tgz *", 'rsync -a "$SRC" "$DST"', "tar czf $NAME-$VER.tgz dir", "find . $X",
+    # a name that ends in a word
+    'git push origin "$B-fix"', 'git push -u origin "$USER-feature"', 'git push origin "$(git branch --show-current)-backup"', 'git tag "$V-rc"',
+    'git commit -m "$(date +%F)-wip"', "git add *-notes", "git log -- '*-lock'", "find . -name '*-lock'", "find . -path '*-cache'", "find . -name '?-old'",
+    "tar xzf *-linux", "tar czf x.tgz $NAME-src", 'git branch "$B-remote"', 'git branch "$B-harden"', "find . -name '*-unlinked'", "find . -name '*-exec-1'"]
 
 
 @pytest.mark.parametrize("line", _MAY_BE_AN_OPTION)

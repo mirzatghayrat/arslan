@@ -1056,8 +1056,11 @@ CARD_WORK_FOLDER: ContextVar = ContextVar("card_work_folder", default=None)
 #: such characters elsewhere (`ls *.py`, `kill -9 $(lsof -ti:3000)`) is answered here too.
 _SPELLS = re.compile(r"[$`*?\[\]{}]")
 _SPELLED_PROGRAMS = frozenset({"git", "tar", "gtar", "bsdtar", "rsync", "find"})
-#: A dash where an option could begin, behind what the shell spells: `$E--unlink-first`, `{-,}f`, `$D-delete`, not `$D-1.2`.
-_GLUED_OPTION = re.compile(r"\{(?:[^{}]*,)?-|(?:\$\w*|\{[^{}]*\}|\([^()]*\)|`[^`]*`|[*?\[\]])+-(?:-|[a-z-]+(?:=|$))", re.IGNORECASE)
+#: A dash where an option could begin, behind what the shell spells: `$E--unlink-first`, `{-,}f`, and with one dash only a
+#: letter or a word that removes or runs (`$D-delete`), not a name that ends in a word (`$B-fix`).
+_GLUED_OPTION = re.compile(r"\{(?:[^{}]*,)?-|(?:\$\w*|\{[^{}]*\}|\([^()]*\)|`[^`]*`|[*?\[\]])+-(?:-|(?:"
+                            + "|".join(("[a-z]", "del", r"delete-\w+", "(?:exec|ok)(?:dir)?", "recursive-unlink", *_REMOVING_OPTIONS))
+                            + r")(?:=|$))", re.IGNORECASE)
 _GIT_OVERWRITERS = frozenset({"checkout", "switch", "reset", "restore", "stash", "clean", "worktree", "rm"})
 _GIT_OPTIONS_WITH_A_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
 
