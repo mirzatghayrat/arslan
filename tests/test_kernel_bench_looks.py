@@ -42,7 +42,7 @@ CHROME = '"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headl
     (ran("cd site && screencapture -x page.png", 1, "could not create image from display"), 1, 0),
     (ran("screencapture -x page.png", 1, ok=False, denial="eperm"), 1, 0),
     (ran("screencapture -x page.png", 0, denial="eperm"), 1, 0),
-    (ran("screencapture -x page.png", 3, "31822 bytes written to file page.png"), 1, 0),
+    (ran("screencapture -x page.png", 3, "31822 bytes written to file page.png", ok=True), 1, 0),
     (ran("npx -y playwright screenshot index.html page.png", 1, "Executable doesn't exist"), 1, 0),
     (ran("timeout 60 python3 -m playwright screenshot file:///x/index.html a.png", 0), 0, 1),
     (ran("python3 - <<'E'\nfrom playwright.sync_api import sync_playwright\nwith sync_playwright() as p:\n b = p.chromium.launch()\nE",
