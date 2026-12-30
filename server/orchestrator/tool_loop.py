@@ -1459,6 +1459,29 @@ def _add_evidence(request: TurnRequest, state: TurnState, notes: list[str], at: 
         notes.insert(at, EVIDENCE_RULES)
 
 
+def _turn_room(state: TurnState) -> tuple[int, int, str] | None:
+    """Where the turn is trimmed here: estimated tokens its history may take beside the system prompt and the tools, with
+    the window and its source. None: the model can't be read (sizing is never a reason for a turn to fail)."""
+    from server.orchestrator import memory
+    from server.orchestrator.model_step import _overhead, _room
+    try:
+        window, source, _trims = memory._window_of(state.adapter)
+    except Exception:  # noqa: BLE001
+        return None
+    fits, room = getattr(state.recovery, "fits", None), _room(state.adapter, window)
+    # A server of the user's own: its window is a guess, so what a refusal showed counts alone.
+    return ((fits if fits and source == "local" else min(room, fits or room)) - _overhead(state.system, state.schemas),
+            window, source)
+
+
+def _limit_results(state: TurnState) -> None:
+    """The turn's next tool results, where it is trimmed here: by its room (context_window.limits_for), also when the
+    provider refused to clear old ones in the middle of the turn."""
+    from server.orchestrator import context_window, memory
+    turn = _turn_room(state)
+    context_window.use(memory.limits_for_adapter(state.adapter, room=turn and turn[0], server_trims=False))
+
+
 def _in_turn_tokens(state: TurnState, *, floor: int) -> tuple[int, int] | None:
     """T1 (2026-12-12): where the provider doesn't clear old results itself, the in-turn history's bound and what it is
     trimmed to, in estimated tokens, by the model's window, as Claude's context editing is
@@ -1470,17 +1493,10 @@ def _in_turn_tokens(state: TurnState, *, floor: int) -> tuple[int, int] | None:
     length (`fits`, this turn; a "learned" window, an earlier one): characters say too little there (in Chinese each is
     about a token), so the token bound holds however small."""
     from arslan.llm import model_windows
-    from server.orchestrator import memory
-    from server.orchestrator.model_step import _overhead, _room
-    try:
-        window, source, _trims = memory._window_of(state.adapter)
-    except Exception:  # noqa: BLE001 — sizing is never a reason for a turn to fail: today's bound
+    if (turn := _turn_room(state)) is None:
         return None
-    fits = getattr(state.recovery, "fits", None)
-    room = _room(state.adapter, window)
-    # A server of the user's own: its window is a guess, so what a refusal showed counts alone.
-    bound = (fits if fits and source == "local" else min(room, fits or room)) - _overhead(state.system, state.schemas)
-    if fits is None and source != "learned" and (
+    bound, window, source = turn
+    if getattr(state.recovery, "fits", None) is None and source != "learned" and (
             bound * _rendered_size(state.convo) <= floor * _rendered_tokens(state.convo)):
         return None
     bound = max(2_000, bound)
@@ -1494,24 +1510,18 @@ def _fit_history(state: TurnState, notes: list[str]) -> None:
         state.adapter, state.recovery, state.convo, state.tool_trace, state.wired_keys)
     pending_feedback, history_compacted = state.pending_feedback, state.history_compacted
     # Deliver one new tool batch atomically before normal old-history
-    # eviction. Keep a bounded 96k research window so a <=96k source batch
-    # can survive the following save/readback steps, not just one request.
-    # Other turns retain the 64k target. Apply extra protection only
-    # to batches <=96k, never permanently pin sources or widen task budgets.
+    # eviction, unless it alone is past the turn's bound. Where that is in characters
+    # (a small window), keep a bounded 96k research window so a <=96k source batch
+    # can survive the following save/readback steps, not just one request;
+    # other turns retain the 64k target. Never permanently pin sources or widen task budgets.
     # Existing opaque-provider pair retention is otherwise unchanged.
     # 0.1.63 K1b: Claude's native path never edits what it sent; the API clears old tool results
     # (context editing). After a refusal of that, local trimming resumes (screenshots too).
     server_trims = _server_trims(a, turn_state)
     _SENT_IS_FINAL.set(server_trims)
     if not server_trims:
-        # v0.1.66 (7): bounded here, in characters, so the turn's later results come at today's limits (a provider that
-        # refused context editing mid-turn falls back to this path: limits_for's comment).
-        from server.orchestrator import context_window
-        context_window.use(context_window.Limits())
-    if not server_trims:
+        _limit_results(state)
         trajectory.keep_latest_images(convo)
-    oversized_feedback = (not server_trims and pending_feedback
-                          and _rendered_size(convo[-pending_feedback:]) > 96_000)
     has_web_evidence = any(item.get("tool") == "web_extract" and
                            (item.get("result") or {}).get("ok") for item in tool_trace)
     if has_web_evidence:
@@ -1526,11 +1536,13 @@ def _fit_history(state: TurnState, notes: list[str]) -> None:
             "A shared commit URL does not date a translation's baseline or prove why texts differ. "
             "Stay within the existing budget; extra detail is not a substitute for an accurate deliverable.")
     in_turn = _IN_TURN_CHARS_RESEARCH if has_web_evidence else _IN_TURN_CHARS
-    if server_trims:
-        compacted = False
-    else:
-        tail = 0 if oversized_feedback else pending_feedback
+    compacted = oversized_feedback = False
+    if not server_trims:
         by_window = _in_turn_tokens(state, floor=in_turn)
+        newest = convo[-pending_feedback:] if pending_feedback else []
+        oversized_feedback = (_rendered_size(newest) > _IN_TURN_CHARS_RESEARCH if by_window is None
+                              else _rendered_tokens(newest) > by_window[0])
+        tail = 0 if oversized_feedback else pending_feedback
         if by_window is None:
             convo, compacted = bounded_history(convo, max_chars=in_turn, trim_to=in_turn // 2, preserve_tail=tail,
                                                size_of=_rendered_size)
@@ -1636,9 +1648,8 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
         stream.finish()
     if not _server_trims(a, turn_state):
         # v0.1.66 (#1120 with #1112): a refusal inside this call (a strike on the betas, the legacy switch) ends
-        # server-side trimming here, so this call's own tool results come at today's limits, not only the next step's.
-        from server.orchestrator import context_window
-        context_window.use(context_window.Limits())
+        # server-side trimming here, so this call's own tool results come by the turn's room, not only the next step's.
+        _limit_results(state)
     from server.orchestrator import model_step
     if (owed := model_step.basic_mode_owed(a)) is not None:
         # v0.1.66: the account refused newer request options (a 403): said once per model, after an answered call

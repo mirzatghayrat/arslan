@@ -88,7 +88,7 @@ async def turn_budget(conversation_id: str | None, *, has_images: bool = False) 
             window, source, budget = None, "unresolved", context_window.FLOOR
     # v0.1.66 (7): the turn's other limits by the same window (today's when it is unknown or fixed). The tool loop sets
     # them again from the model that actually answers (limits_for_adapter), which wins.
-    context_window.use(context_window.limits_for(window, server_trims=server_trims))
+    context_window.use(context_window.limits_for(window, source=source, server_trims=server_trims))
     run_budget = current()
     if run_budget is not None:
         run_budget.note_history(window=window, source=source, budget=budget)
@@ -125,19 +125,20 @@ def _believed(adapter) -> tuple[int, str, bool]:
     return window, source, trims
 
 
-def limits_for_adapter(adapter):
+def limits_for_adapter(adapter, *, room: int | None = None, server_trims: bool | None = None):
     """v0.1.66 (7), the audit: the turn's limits by the model that actually answers, set where the tool loop picks it.
     `turn_budget` resolves the model on its own (and a run started inside a turn inherits the outer turn's limits), so
     a run on a smaller model must never keep limits sized for a bigger one. A pinned budget or an adapter that can't be
-    read gets today's limits."""
+    read gets today's limits. `room`, `server_trims`: once the turn is under way, what it holds and who trims it."""
     from server.orchestrator import context_window
     if _fixed_budget() is not None:
         return context_window.Limits()
     try:
-        window, _source, server_trims = _window_of(adapter)
+        window, source, trims = _window_of(adapter)
     except Exception:  # noqa: BLE001 — the limits are never a reason for a turn to fail
         return context_window.Limits()
-    return context_window.limits_for(window, server_trims=server_trims)
+    return context_window.limits_for(window, source=source, room=room,
+                                     server_trims=trims if server_trims is None else server_trims)
 
 
 def _summary_token_cap() -> int:

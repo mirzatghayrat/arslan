@@ -140,12 +140,14 @@ def history_budget(window: int) -> int:
 
 
 # ── v0.1.66 (7): the turn's other limits, by the same window (docs/plans/0166/limits-scale-with-model.md) ──────────
-#: A tool result in the model's context: 0.24 chars per token of window (6 % of it at 4 chars a token), never below
+#: Where the provider clears old results, a tool result in the model's context: 0.24 chars per token of window (6 % of it at 4 chars a token), never below
 #: what every model had before (8,000), nor above RESULT_CAP. Past it, the head and tail (80:20 of the cap's 7,500/8,000
 #: share, as before) and the full copy on disk.
 RESULT_PER_WINDOW = 0.24
 RESULT_FLOOR = 8_000
 RESULT_CAP = 32_000
+#: Characters of a result besides its text, with room to spare: its frame (untrusted.wrap_external), its call's name and id.
+RESULT_FRAME = 500
 
 
 @dataclass(frozen=True)
@@ -167,17 +169,34 @@ class Limits:
         return self.result_chars * 3 // 16   # 1,500 of 8,000, as before
 
 
-def limits_for(window: int | None, *, server_trims: bool = True) -> Limits:
-    """The limits for a model's window; today's for None. Each scales from today's value and never goes below it:
-    the tool result with the window, `turn_tools`' block with the history budget (×2 at the 48k cap).
+def limits_for(window: int | None, *, source: str = "table", server_trims: bool = True, room: int | None = None) -> Limits:
+    """The limits for a model's window; today's for None. Each scales from today's value and never goes below it.
 
-    #1112 high review: only where the provider clears old tool results itself (`model_step._server_trims`: Claude's
-    native path). Everywhere else the in-turn history is bounded locally in CHARACTERS (`tool_loop._IN_TURN_CHARS`,
-    the 96k oversized batch, half of it when trimmed), and for Chinese text a character is about a token: growing that
-    window to hold the bigger results would overflow a 128k model, and not growing it would drop results and history
-    seen today. So those turns keep today's limits exactly; a token-based in-turn window is the way to raise them."""
-    if window is None or not server_trims:
+    Where the provider clears old tool results itself (`model_step._server_trims`: Claude's native path): the tool result
+    with the window, `turn_tools`' block with the history budget (×2 at the 48k cap).
+
+    Everywhere else the turn is trimmed here, at `room` estimated tokens (`tool_loop._turn_room`), and only the result
+    grows, to what lets a full batch of reads made side by side (parallel_reads.CONCURRENCY) fit whole when every
+    character is a token, as in Chinese:
+
+        trigger = min(160,000, 80% of the window)                                   model_windows.in_turn_trigger
+        input   = min(trigger, max(half the window, 90% of what the answer's limit leaves of it))     model_step._room
+        room    = input - system prompt - tools
+        result  = room / 4 - RESULT_FRAME characters, from 8,000 to 19,500
+
+    With an answer of up to 32,768 and 10,000 tokens of prompt and tools: 8,000 at a window of 32k and 64k, 18,427 at 128k
+    (14,677 with 25,000 tokens of them), 19,500 from 200k on. A reply with more reads than that is delivered whole while it
+    fits, else its oldest results are left out and the model is told (`tool_loop._fit_history`). The top is turn_tools.STORED_RESULT_CHARS less the frame:
+    past it a turn can't be sent again as it was, and the next one pays for it anew. A window nobody states ("default") or
+    a server of the user's own ("local") keeps 8,000: a guess widens nothing."""
+    if window is None:
         return Limits()
+    if not server_trims:
+        from server.orchestrator import parallel_reads, turn_tools
+        if room is None or source in ("default", "local"):
+            return Limits()
+        return Limits(result_chars=max(RESULT_FLOOR, min(turn_tools.STORED_RESULT_CHARS, room // parallel_reads.CONCURRENCY)
+                                       - RESULT_FRAME))
     # T1: the compact block keeps v0.1.66's scale (x2 at most, at its 48k budget); the results themselves now ride in
     # turn_tools.results, bounded by the history budget.
     scale = max(1.0, min(history_budget(window), BLOCK_SCALE_BUDGET) / OLD_CAP)
