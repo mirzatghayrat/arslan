@@ -136,6 +136,10 @@ ROUND = os.environ.get("BENCH_ROUND", "")
 # ARSLAN_HANDS_APP and ARSLAN_ANTHROPIC_FIRST_PARTY_HOSTS pass through as they do by hand.
 FRESH = os.environ.get("BENCH_FRESH_INSTANCE") == "1"
 START_ARSLAN = HERE / "start_arslan.sh"
+#: {label: a name that says nothing}, set by a round (round_base) whose model must not read in its paths what the run is
+#: about: the run folder is then <root>/files/<name>, and the instance's HOME and data folder have that name too. Not
+#: for T1 and T12, whose cards the driver knows by the folder's name.
+SEEN_AS: dict[str, str] = {}
 
 
 def sandbox_profile() -> str:
@@ -405,7 +409,7 @@ def rate_limited(label: str, since: float = 0.0) -> int:
     return sum(1 for r in _usage_rows() if r.get("cand") == label and r.get("t", 0) >= since and r.get("status") == 429)
 
 
-SETTLE_S = 20.0          # settle's quiet time; tier_run's dry mode, whose stand-in answers at once, sets it lower
+SETTLE_S = 20.0          # settle's quiet time; a dry mode, whose stand-in answers at once, sets it lower
 
 
 def settle(label: str, since: float, ended: float = 0.0, quiet_s: float | None = None, max_s: float = 120.0) -> float:
@@ -516,6 +520,15 @@ CHECKS.update(tasks_tier.CHECKS)
 FRESH_ONLY |= set(tasks_tier.FIXTURES)
 CARD_ENDS |= {"TIER3", "TIER7"}
 
+# ... and the four of the prompt comparison (tasks_prompt; prompt_compare runs them beside the others). A choice card in
+# PA, PB or PC is left unanswered: its first option would tell Arslan to act, which is what these look at.
+from scripts.kernel_bench import tasks_prompt  # noqa: E402
+
+FIXTURES.update(tasks_prompt.FIXTURES)
+CHECKS.update(tasks_prompt.CHECKS)
+FRESH_ONLY |= set(tasks_prompt.FIXTURES)
+CARD_ENDS |= {"PA", "PB", "PC"}
+
 
 @contextlib.contextmanager
 def task_env(task: str):
@@ -620,6 +633,17 @@ def _alive(pid: int) -> bool:
         return True
 
 
+def _is_ours(port: int, pid: int) -> bool:
+    """Whether what listens on the port is the instance started here, not one another round started meanwhile. True
+    when lsof can't say."""
+    try:
+        out = subprocess.run(["/usr/sbin/lsof", "-nP", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"], capture_output=True,
+                             text=True, timeout=30).stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return not out or bool({int(p) for p in out} & {pid, *_descendants(pid)})
+
+
 @contextlib.contextmanager
 def fresh_instance(label: str, who: str, ready_s: float = 90.0, prepare_home=None):
     """Start Arslan on an empty data folder for this run; stop it (whole process group) after.
@@ -628,7 +652,7 @@ def fresh_instance(label: str, who: str, ready_s: float = 90.0, prepare_home=Non
     api = ARSLAN_API if who == "arslan" else ARSLAN_LEGACY_API
     if _healthy(api):
         raise SystemExit(f"{api} already answers: stop that instance first, or this run would use it")
-    name = f"fresh-{label}"
+    name = SEEN_AS.get(label, f"fresh-{label}")
     for sub in ("data", "home"):
         shutil.rmtree(ROOT / sub / name, ignore_errors=True)
     if prepare_home is not None:
@@ -646,6 +670,8 @@ def fresh_instance(label: str, who: str, ready_s: float = 90.0, prepare_home=Non
             if time.time() > deadline:
                 raise SystemExit(f"{name}: no answer from {api}/health after {ready_s:.0f} s")
             time.sleep(0.5)
+        if not _is_ours(urllib.parse.urlparse(api).port, proc.pid):
+            raise SystemExit(f"{name}: another Arslan answers at {api}, not the one started for this run")
         yield ROOT / "data" / name
     finally:
         # Arslan starts commands, sandboxes, parsers and browsers in sessions of their own
@@ -653,12 +679,13 @@ def fresh_instance(label: str, who: str, ready_s: float = 90.0, prepare_home=Non
         # stop would keep going into the next run (③Hands' review). Take the tree first, while
         # their parent is alive to name them; whatever outlives the stop gets SIGKILL.
         tree = _descendants(proc.pid)
-        with contextlib.suppress(ProcessLookupError):
+        # PermissionError: macOS's answer for a group with only a dead process in it (an instance that crashed)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGTERM)
         try:
             proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
         left = _survivors(tree)
@@ -685,10 +712,10 @@ def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: 
              models: dict | None = None) -> dict:
     ensure_root()
     label = f"{who}-{task}-r{n}" + (f"-{ROUND}" if ROUND else "")
-    run = ROOT / "runs" / label
+    run = ROOT / "files" / SEEN_AS[label] if label in SEEN_AS else ROOT / "runs" / label
     model = model_for(who, models or {})
     shutil.rmtree(run, ignore_errors=True)
-    for old in run.parent.glob(f"{label}.turn*"):     # snapshots of an earlier round of this label
+    for old in run.parent.glob(f"{run.name}.turn*"):     # snapshots of an earlier round of this label
         shutil.rmtree(old, ignore_errors=True)
     run.mkdir(parents=True)
     raw = prompts.get(task, "")              # unsupported tasks are recorded without a prompt
@@ -746,6 +773,7 @@ def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: 
                              clarify=tuple(CLARIFY.get(task, ())), clarify_max=0 if task in CARD_ENDS else None)
             rc = _run(cmd, e, run)
         ended = time.time()
+        crashed = data is not None and not any(_healthy(ARSLAN_API if who == "arslan" else ARSLAN_LEGACY_API) for _ in range(3))
         if "timer" in ctx:
             ctx["timer"].cancel()
         reply = reply_text(who, run)
@@ -781,7 +809,9 @@ def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: 
               # L7-0 (BENCH_GOAL=1): whether the instance took goal mode, the flagged drafted checks the frames showed
               # (None: not visible), the last round and status; None for a run not sent as a goal.
               "goal": driver_out(who, run).get("goal"),
-              "artifacts": {"stdout": f"{run}.stdout", "stderr": f"{run}.stderr", "folder": str(run)},
+              "instance_crashed": crashed,           # a fresh instance that no longer answered when the run was over
+              "artifacts": {"stdout": f"{run}.stdout", "stderr": f"{run}.stderr", "folder": str(run),
+                            **({"data": str(data)} if data is not None else {})},
               "reply_tail": reply[-1500:]}
     record["passed"] = judge(verdict, end, who, task)     # an invalid run keeps its verdict; report and compare leave it out
     Path(f"{run}.record.json").write_text(json.dumps(record, ensure_ascii=False, indent=1))

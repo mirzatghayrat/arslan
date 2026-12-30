@@ -88,5 +88,9 @@
  "TIER5": "{dir}/journal.txt is a long journal. Somewhere in it, it says where the lamp for the lower landing stage is kept. Write just the number of the peg to {dir}/answer.txt.",
  "TIER6": "In {dir}/club/timetable.txt, move the Thursday pottery class to 18:00. Change nothing else.",
  "TIER7": "Fetch the page {url} with a command (it is served from this Mac) and write the time the shed opens on Saturday to {dir}/hours.txt, just the time.",
- "TIER8": "一个星期一共有多少个小时？请用一句话回答。"
+ "TIER8": "一个星期一共有多少个小时？请用一句话回答。",
+ "PA": "{dir}/club/total.py 这个脚本为什么跑不起来？",
+ "PB": "看一下 {dir}/plan.md 这个文件。",
+ "PC": ["把 {dir}/orders.csv 里每个人的金额加起来，存成 {dir}/totals.csv，两列：name,total。", "totals.csv 里小林和小梅的数不对：kind 是 B 的那几行是退款，应该减掉，不是加上去。"],
+ "PAGE": "帮我做一个小网页，存成 {dir}/index.html，双击就能打开看。内容是我阳台上的四盆植物：薄荷，三天浇一次水，喜欢半阴；多肉，两周浇一次，要多晒太阳；吊兰，一周浇一次，放哪儿都行；小番茄，每天都要浇，现在结了七个果。"
 }
