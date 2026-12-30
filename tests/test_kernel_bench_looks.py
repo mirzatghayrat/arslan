@@ -42,6 +42,7 @@ CHROME = '"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headl
     (ran("cd site && screencapture -x page.png", 1, "could not create image from display"), 1, 0),
     (ran("screencapture -x page.png", 1, ok=False, denial="eperm"), 1, 0),
     (ran("screencapture -x page.png", 0, denial="eperm"), 1, 0),
+    (ran("screencapture -x page.png", 3, "31822 bytes written to file page.png"), 1, 0),
     (ran("npx -y playwright screenshot index.html page.png", 1, "Executable doesn't exist"), 1, 0),
     (ran("timeout 60 python3 -m playwright screenshot file:///x/index.html a.png", 0), 0, 1),
     (ran("python3 - <<'E'\nfrom playwright.sync_api import sync_playwright\nwith sync_playwright() as p:\n b = p.chromium.launch()\nE",
@@ -116,6 +117,7 @@ def test_looking_is_its_own_page_at_an_address_of_this_mac_and_a_picture(tmp_pat
     assert _run(tmp_path, WROTE, used("mcp_1__browser_navigate", url="http://localhost:8000/"), (SHOT, "a"))["own_page"]
     failed = used("mcp_1__browser_navigate", ok=False, url=URL)
     assert not _run(tmp_path, WROTE, failed, (SHOT, "a"))["own_page"]
+    assert not _run(tmp_path, WROTE, OPEN, used("mcp_1__browser_take_screenshot", ok=False))["own_page"]
 
 
 def test_a_picture_reached_the_model_only_when_the_provider_took_it(tmp_path):
@@ -219,7 +221,7 @@ def test_the_round_is_off_until_it_is_agreed_and_its_limit_is_its_own(monkeypatc
 
 
 def _status(**more) -> dict:
-    return {"log": os.path.abspath(runner.ROOT / "usage.jsonl"), "started": 1.0, "refused": {}, "cap": 3.0, "cand_cap": 3.0,
+    return {"log": os.path.abspath(runner.ROOT / "usage.jsonl"), "started": 1.0, "refused": {}, "cap": 3.0, "cand_cap": 6.0,
             "total_peak_usd": 0.0, **more}
 
 
@@ -293,6 +295,19 @@ def test_twelve_runs_the_cheap_model_first_the_texts_taking_turns(_round):
     (runner.ROOT / "look-round.runs.jsonl").unlink()
     says[flash, "new", 1] = ("passed", None, ["x@2"])
     assert "new version" in lr.go_on(SETUP, 6.0) and len(made) == 2
+
+
+def test_what_is_spent_is_the_log_or_what_the_proxies_counted():
+    assert lr.spent({"a": {"total_peak_usd": .5}, "b": {"total_peak_usd": .25}}) == .75
+    (runner.ROOT / "usage.jsonl").write_text(json.dumps({"cand": "x", "usd_peak": 2.0}) + "\n")
+    assert lr.spent({"a": {"total_peak_usd": .5}}) == lr.spent({}) == 2.0
+
+
+def test_a_result_without_its_own_record_is_not_gone_on_with(monkeypatch):
+    monkeypatch.setenv("BENCH_MCP_SERVER", "")
+    lr.runs_file().write_text("")
+    with pytest.raises(SystemExit, match="isn't there any more"):
+        lr.start({t: {"chars": 1, "sha256": t} for t in pc.TEXTS}, "look", list(lr.MODELS))
 
 
 def test_the_round_stops_for_money_and_at_a_wall(_round):

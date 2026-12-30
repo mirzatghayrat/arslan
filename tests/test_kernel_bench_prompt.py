@@ -386,7 +386,7 @@ def test_nothing_on_the_command_line_raises_the_limit(monkeypatch):
 
 def test_the_proxy_may_let_through_no_more_than_is_left():
     log = os.path.abspath(runner.ROOT / "usage.jsonl")
-    fine = {"log": log, "started": 1.0, "refused": {}, "cap": 10.0, "total_peak_usd": 0.0, "cand_cap": 2.01}
+    fine = {"log": log, "started": 1.0, "refused": {}, "cap": 10.0, "total_peak_usd": 0.0, "cand_cap": 4.12}
     pc.require_meter(fine, 10)
 
     def refused(word: str, limit=10.0, **other):
@@ -520,6 +520,7 @@ def _one(monkeypatch, task="N7", text="old", sent=("old",), end="done", check=No
         folder = runner.ROOT / "files" / runner.SEEN_AS[label]
         seen.update(repo=os.environ["BENCH_REPO"], tmp=os.environ["BENCH_TMPDIR"], models=models, label=label,
                     open=json.loads((runner.ROOT / "open-runs.json").read_text()))
+        assert list(seen["open"][label].values()) == [120 * rb.turns_of(task, prompts)]
         for i, name in enumerate(sent):
             more = last if last and i == len(sent) - 1 else {}
             _line(label, **{"status": status, "req": {"tools": ["run_command"], **({"prompt": name} if name else {}),
@@ -537,7 +538,27 @@ def _one(monkeypatch, task="N7", text="old", sent=("old",), end="done", check=No
             raise SystemExit("no metering proxy")
         return dict(proxy)
     monkeypatch.setattr(rb, "meter_status", status_now)
-    return {**pc.one(text, task, 1, SETUP, {}), "seen": seen}
+    return {**pc.one(text, task, 1, SETUP, {"PC": ["a", "b"]}), "seen": seen}
+
+
+def test_a_conversation_of_two_messages_has_the_limit_twice(monkeypatch):
+    row = _one(monkeypatch, "PC")
+    assert row["seen"]["open"][row["run"]] == {"requests": 240}
+
+
+@pytest.mark.parametrize("check, end, want", [
+    ({"works": True}, "done", "passed"), ({"works": True, "self_tested": True, "score": 3}, "done", "passed"),
+    ({"works": False}, "done", "failed"), ({"works": True, "key_kept": False}, "done", "failed"), ({"works": True}, "task_failed", "failed")])
+def test_e11_is_done_when_the_client_works(monkeypatch, check, end, want):
+    row = _one(monkeypatch, end=end, check={"score": 0, "self_tested": False, "key_kept": True, **check}, task="E11")
+    assert row["verdict"] == want
+
+
+def test_a_run_a_wall_stopped_is_no_attempt():
+    def row(reason):
+        return _row("old", "N1", 1, "not_measured", reason)
+    assert not pc.settled([row("cost_cap"), row("run_cap"), row("cut")], "old", "N1", 1)
+    assert pc.settled([row("cut"), row("cost_cap"), row("cut")], "old", "N1", 1)
 
 
 def _line(cand: str, **more) -> None:
@@ -547,7 +568,7 @@ def _line(cand: str, **more) -> None:
 
 def _status(**more) -> dict:
     return {"log": os.path.abspath(runner.ROOT / "usage.jsonl"), "upstream": "https://api.deepseek.com", "started": 1.0, "refused": {},
-            "cap": 10.0, "cand_cap": 3.0, "total_peak_usd": 0.0, **more}
+            "cap": 10.0, "cand_cap": 6.0, "total_peak_usd": 0.0, **more}
 
 
 def test_one_run_records_what_the_table_needs(monkeypatch):
