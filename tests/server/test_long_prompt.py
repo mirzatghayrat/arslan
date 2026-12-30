@@ -8,7 +8,7 @@ from server.orchestrator import arslan, turn_context
 from server.registry import tool_defs
 
 #: Of the settled file, `{version}` not filled in. The file ends with a newline, the prefix doesn't.
-SETTLED = "480fec769823da3400b063678cbb6b70f074192546a95e76682030e4077a83b2"
+SETTLED = "c99a8b01d30563df232051add49cd2d42be268c3547076f704e65e15cd5d1fb5"
 
 PIECES = (rules.WHO_ARSLAN_IS, rules.WHAT_THE_REQUEST_CALLS_FOR, rules.HOW_YOU_WORK, rules.YOUR_TOOLS,
           rules.WHAT_YOU_WRITE, rules.HONESTY, rules.SAFETY, rules.ABOUT_YOURSELF)
