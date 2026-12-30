@@ -233,7 +233,7 @@ describe("a call", () => {
     expect(screen.getByTestId("call-mute")).toHaveTextContent("call.mute");
   });
 
-  it.each([["google_failed", "call.noteGoogle"], ["server_failed", "call.noteServer"]])("says which voice stopped, to the end of the call: %s", async (code, note) => {
+  it.each([["google_failed", "call.noteGoogle"], ["google_limit", "call.noteLimit"], ["server_failed", "call.noteServer"]])("says which voice stopped, to the end of the call: %s", async (code, note) => {
     render(<App />);
     await start();
     line({ t: "notice", code });

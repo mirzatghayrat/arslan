@@ -50,9 +50,9 @@ async def line(conversation: str = Body(max_length=50), line: Literal["still_the
 @router.get("/voice/options")
 async def options(db: AsyncSession = Depends(get_session)):
     """`server`: the name of his own speech server if he said yes to one, whether it is up or not. He says it in the Mac's
-    window, over the shell, and nowhere here."""
+    window, over the shell, and nowhere here. `changed`: why the last call went on with the Mac's voice (`google.last_change`)."""
     return {"keys": await google.keys(db), "voices": list(google.VOICES), "chosen": await google.picked_id(db),
-            "server": own_server.name()}
+            "server": own_server.name(), "changed": await google.last_change(db)}
 
 
 @router.get("/voice/default")

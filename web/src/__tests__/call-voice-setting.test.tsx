@@ -44,6 +44,21 @@ describe("the voice of a call", () => {
     expect(onChange).toHaveBeenLastCalledWith({ voiceGoogleConfigId: "" });
   });
 
+  it.each([["limit", "settings.callVoiceLimit"], ["failed", "settings.callVoiceFailed"]])("says why the last call changed its voice, while Google's is picked: %s", async (changed, text) => {
+    await show("3", { ...KEYS, chosen: 3, changed });
+    expect(await screen.findByTestId("call-voice-changed")).toHaveTextContent(text);
+    cleanup();
+    await show("", { ...KEYS, changed });
+    await screen.findByText("settings.callVoiceGoogle:Mine");
+    expect(screen.queryByTestId("call-voice-changed")).toBeNull();
+  });
+
+  it("says nothing of it when the last call kept its voice", async () => {
+    await show("3", { ...KEYS, chosen: 3, changed: null });
+    await screen.findByTestId("call-voice-name");
+    expect(screen.queryByTestId("call-voice-changed")).toBeNull();
+  });
+
   it("has nothing to pick without a key, and says behind Details what one is for", async () => {
     await show("9", { keys: [], voices: ["Kore"], chosen: null });
     expect(await screen.findByTestId("call-voice-default")).toHaveTextContent("settings.callVoiceDefault");
