@@ -190,6 +190,24 @@ async def test_a_stop_that_was_written_down_first_still_ends_the_run_as_stopped(
         assert (await db.scalar(select(CompanionTask.phase))) == "cancelled"
 
 
+async def test_a_stop_of_the_task_is_his_too(execution_db, left):
+    """The Stop of a task's own card, which names the task and no run."""
+    frames, began = [], asyncio.Event()
+
+    async def body(_emit):
+        began.set()
+        await asyncio.Event().wait()
+    turn = asyncio.create_task(_in_a_task("c", frames.append, body))
+    await asyncio.wait({asyncio.create_task(began.wait())}, timeout=10)
+    async with execution_db() as db:
+        task_id = await db.scalar(select(CompanionTask.id))
+    await task_service.cancel(task_id)
+    await asyncio.wait({turn}, timeout=10)
+    assert [e["by"] for e in frames if e["type"] == "run_cancelled"] == ["user"]
+    [run] = await _runs(execution_db, "c")
+    assert (run.status, run.error_text) == ("cancelled", None)
+
+
 async def test_a_run_its_task_does_not_take_is_a_failed_one(execution_db, left, monkeypatch):
     async def link(self, run_id):
         raise TaskError("task_version_conflict")

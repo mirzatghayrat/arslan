@@ -8,19 +8,21 @@ import asyncio
 import json
 import threading
 import time
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select, update
 
 from arslan import execution_budget
 from arslan.models import LLMResponse
-from server.db.models import ArslanMessage, Run
+from server.db.models import ArslanMessage, Run, RunStep
 from server.orchestrator import tool_loop
-from server.services import host_run, run_recorder, run_registry, turn_failures
+from server.services import host_run, run_registry, turn_failures
 from tests.server.conftest import SOON_S
 from tests.server.test_run_command_confirm_flow import _collect_until, app_client  # noqa: F401 (fixture)
 
 PART = "Half an answer about pears"
+CHOICE = {"question": "Which pears?", "options": [{"label": "Green"}, {"label": "Red"}]}
 #: A stopped turn as the next request's note has always told it.
 TOLD = ("The user's previous turn in this chat ended without its answer: the user stopped it. "
         "Their message may be about that.")
@@ -47,11 +49,11 @@ class _Loop:
         monkeypatch.setattr(tool_loop, "run_native", run_native)
 
 
-def _stop(app_client, loop, text="tell me about pears", cid="main", then=None):  # noqa: F811
+def _stop(app_client, loop, text="tell me about pears", cid="main", then=None, more=None):  # noqa: F811
     """Ask, wait until the turn has said its part, stop it: its frames. `then(ws, run_id)`: between the two."""
     with app_client.websocket_connect(f"/ws/arslan/{cid}") as ws:
         ws.receive_json()
-        ws.send_json({"type": "user_message", "content": text})
+        ws.send_json({"type": "user_message", "content": text, **(more or {})})
         frames = _collect_until(ws, "stream_start")
         run_id = frames[-1]["run_id"]
         assert loop.there.wait(30)
@@ -172,6 +174,131 @@ def test_after_a_restart_erased_details_are_still_gone(app_client, monkeypatch):
     assert "turn_stopped" not in _reopened(app_client)[0]
 
 
+def test_erased_details_stay_gone_where_his_own_message_has_the_same_words(app_client, monkeypatch):  # noqa: F811
+    """A message the turn read as it ran carries its run too, and is no reply: it keeps no copy of what the turn had said."""
+    from server.orchestrator import memory
+    from server.services import personal_context, run_redact
+
+    async def note(_kw):
+        await memory.add_message("main", "user", f"I said: {PART}", run_id=personal_context.current().source_run_id)
+    run_id = _stop(app_client, _Loop(monkeypatch, notes=[note]))[-1]["run_id"]
+    assert "turn_stopped" in _reopened(app_client)[0]
+    app_client.post(f"/api/v1/runs/{run_id}/redact")
+    monkeypatch.setattr(run_redact, "was_erased", lambda run_id: False)         # after a restart
+    assert "turn_stopped" not in _reopened(app_client)[0]
+    assert _db(app_client, lambda db: db.scalar(select(Run.final_output))) is None
+
+
+def test_erasing_all_names_every_run_of_a_conversation(app_client, monkeypatch):  # noqa: F811
+    runs = {_stop(app_client, _Loop(monkeypatch, text=text))[-1]["run_id"] for text in ("one", "two", "three")}
+    with app_client.websocket_connect("/ws/arslan/main") as ws:
+        ws.receive_json()
+        assert app_client.post("/api/v1/runs/redact-all").status_code == 200
+        named = []
+        while set(named) != runs:
+            named += _collect_until(ws, "run_erased")[-1]["run_ids"]
+    assert len(named) == 3
+
+
+#: What an erase before v0.1.68 left of a run: its steps' summaries, and the text it had said.
+_CLEARED = {"system_prompt": None, "injected_kb": None}
+_THEN = turn_failures._ERASED_WHOLE_SINCE - timedelta(days=1)
+
+
+@pytest.mark.parametrize("before, left, shown", [
+    (True, {}, False),
+    (True, {"system_prompt": "You are Arslan."}, True),         # a turn nobody erased
+    (True, {"args_full": "{}"}, True),
+    (True, {"result_raw": "{}"}, True),
+    (False, {}, True),          # it is only old: an erase of today takes the text itself
+], ids=["erased", "its prompt is there", "a step's input is there", "a step's output is there", "cleared by its age"])
+def test_a_turn_an_older_version_erased_stays_gone(app_client, monkeypatch, before, left, shown):  # noqa: F811
+    from server.services import run_redact
+    run_id = _stop(app_client, _Loop(monkeypatch))[-1]["run_id"]
+
+    async def age(db):
+        for step in await db.scalars(select(RunStep).where(RunStep.run_id == run_id)):
+            run_redact._without_bulk(step)
+            step.detail = {**step.detail, **{k: v for k, v in left.items() if k != "system_prompt"}}
+        await db.execute(update(Run).values(**_CLEARED, **{"started_at": _THEN} if before else {}))
+        if "system_prompt" in left:
+            await db.execute(update(Run).values(system_prompt=left["system_prompt"]))
+        if before:
+            await db.execute(update(ArslanMessage).values(timestamp=_THEN - timedelta(seconds=1)))
+    _db(app_client, age)
+    assert ("turn_stopped" in _reopened(app_client)[0]) is shown
+
+
+@pytest.mark.parametrize("sent", [
+    {"content": "", "images": [{"name": "a.png", "mime_type": "image/png", "data": "AAAA"}]},
+    {"content": "tell me about pears", "came_in": "spoken", "sentence": 1},
+    {"content": "tell me about pears"},
+], ids=["a picture alone", "spoken", "typed"])
+def test_every_stopped_turn_has_a_prompt_of_its_own(app_client, monkeypatch, sent):  # noqa: F811
+    """What tells it from one an older version erased."""
+    from server.services.voice import call as calls
+    call = app_client.portal.call(calls.begin, "main", "call-1") if "sentence" in sent else None
+    try:
+        _stop(app_client, _Loop(monkeypatch), more=sent)
+    finally:
+        if call:
+            app_client.portal.call(call.close)
+    assert _db(app_client, lambda db: db.scalar(select(Run.system_prompt)))
+    assert _reopened(app_client)[0]["turn_stopped"]["text"] == PART
+
+
+@pytest.mark.parametrize("ends", [{"final": PART}, {"clarify": CHOICE, "final": PART}, {"clarify": CHOICE}],
+                         ids=["a reply", "a choice card after a text", "a choice card alone"])
+def test_a_stop_right_after_its_reply_was_stored_shows_nothing_twice(app_client, monkeypatch, ends):  # noqa: F811
+    from server.orchestrator import memory
+    loop, real = _Loop(monkeypatch), memory.add_message
+
+    async def run_native(**kw):
+        if "final" in ends:
+            kw["on_chunk"](PART)
+        return ends
+
+    async def add_message(conversation_id, role, *args, **kw):
+        stored = await real(conversation_id, role, *args, **kw)
+        if role == "arslan":
+            loop.there.set()
+            await asyncio.Event().wait()
+        return stored
+    monkeypatch.setattr(tool_loop, "run_native", run_native)
+    monkeypatch.setattr(memory, "add_message", add_message)
+    cancelled = _stop(app_client, loop)[-1]
+    asked, reply = _reopened(app_client)
+    assert "turn_stopped" not in asked
+    assert reply["content"] == ends.get("final") or reply["content"] == "Which pears?\n- Green\n- Red"
+    assert reply["run_id"] == (cancelled["run_id"] if "final" in ends else None)       # a card alone has no footer
+
+
+@pytest.mark.parametrize("more", [{"client_id": "sent-1"}, {}], ids=["the window's", "nobody's"])
+def test_a_turn_says_as_it_begins_which_message_it_answers(app_client, monkeypatch, more):  # noqa: F811
+    """So that the window that sent several finds the turn's own."""
+    [begins] = [f for f in _stop(app_client, _Loop(monkeypatch), more=more) if f["type"] == "stream_start"]
+    assert ("answers" in begins, begins.get("answers")) == (bool(more), more.get("client_id"))
+
+
+def test_the_pages_it_opened_are_not_sent_along(app_client, monkeypatch):  # noqa: F811
+    """They stand under a stored reply. Its steps, its files and its pictures come."""
+    _stop(app_client, _Loop(monkeypatch))
+
+    async def page(db):
+        for step in await db.scalars(select(RunStep)):
+            step.ref = {**step.ref, "page": {"url": "https://example.com/pears", "title": "Pears"}}
+    _db(app_client, page)
+    kept = _reopened(app_client)[0]["turn_stopped"]
+    assert kept["process"]["steps"] == 1 and "opened_pages" not in kept
+
+
+def test_a_cancelled_turn_whose_time_was_up_was_ended_by_its_limit(app_client, monkeypatch):  # noqa: F811
+    """As earlier versions wrote a time limit down."""
+    _stop(app_client, _Loop(monkeypatch))
+    _db(app_client, lambda db: db.execute(update(Run).values(execution_budget={"stop_reason": "wall_seconds"})))
+    assert _reopened(app_client)[0]["turn_stopped"]["by"] == "limit"
+
+
 def test_details_being_erased_are_not_shown_until_they_are(app_client, monkeypatch):  # noqa: F811
     """Erased as it ran, a run's end is written first and erased right after: a window opened in between shows nothing."""
     from server.services import run_redact
@@ -254,11 +381,14 @@ async def test_arslan_quitting_is_told_apart_from_a_stop_and_the_status_stays(ex
         assert await turn_failures.of(db, messages) == {}
 
 
-def test_the_text_is_cut_where_a_running_turns_is(app_client, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(turn_failures, "CHECKPOINT_CHARS", 10)
-    assert run_recorder.CHECKPOINT_CHARS == 262_144
-    _stop(app_client, _Loop(monkeypatch))
-    assert _reopened(app_client)[0]["turn_stopped"]["text"] == PART[:10]
+@pytest.mark.parametrize("over", [False, True], ids=["whole", "too long"])
+def test_a_long_text_is_cut_at_its_end_and_says_so_and_the_runs_details_have_it_whole(app_client, monkeypatch, over):  # noqa: F811
+    assert turn_failures.STOPPED_CHARS == 32_000
+    text = "a" * turn_failures.STOPPED_CHARS + "z" * over
+    run_id = _stop(app_client, _Loop(monkeypatch, text=text))[-1]["run_id"]
+    kept = _reopened(app_client)[0]["turn_stopped"]
+    assert (kept["text"], kept.get("cut")) == ("a" * 32_000, True if over else None)
+    assert app_client.get(f"/api/v1/runs/{run_id}").json()["run"]["final_output"] == text
 
 
 def test_it_stands_under_what_the_turn_stored_and_above_what_came_after(app_client, monkeypatch):  # noqa: F811

@@ -125,9 +125,11 @@ async def erase(db, runs: set[int] | None) -> set[int]:
     _erased.update(ids)
     _going.update((await db.execute(select(Run.id).where(of(Run.id), Run.status == "recording"))).scalars())
     await db.execute(update(Run).where(of(Run.id)).values(error_text=None))
-    # The run's own copy of its answer stays only where the chat shows the same text. One pass over the answers.
-    shown = select(ArslanMessage.run_id).join(Run, Run.id == ArslanMessage.run_id).where(messages, func.instr(
-        func.coalesce(ArslanMessage.display_content, ArslanMessage.content), func.trim(Run.final_output, " \n\t")) > 0)
+    # The run's own copy of its answer stays only where the chat shows the same text. One pass over the answers; what the
+    # user wrote is none, though a message the turn read as it ran carries its run too.
+    shown = select(ArslanMessage.run_id).join(Run, Run.id == ArslanMessage.run_id).where(
+        messages, ArslanMessage.role == "arslan", func.instr(
+            func.coalesce(ArslanMessage.display_content, ArslanMessage.content), func.trim(Run.final_output, " \n\t")) > 0)
     await db.execute(update(Run).where(of(Run.id), Run.final_output.is_not(None), Run.id.not_in(shown.correlate(None)))
                      .values(final_output=None).execution_options(synchronize_session=False))
     await db.execute(update(Judgment).where(of(Judgment.run_id)).values(state={}, state_hash=""))

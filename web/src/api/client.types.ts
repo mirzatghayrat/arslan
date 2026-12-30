@@ -869,6 +869,7 @@ export interface ArslanThreadItem {
   /** S3-M1: this item is what a turn that was cut short had said and done (a run_cancelled frame, or a history row's
    *  `turn_stopped`): true when it was stopped, "interrupted" when its time limit or Arslan quitting ended it. */
   cancelled?: boolean | "interrupted";
+  textCut?: boolean;
   /** S3-M3: the turn's usage from the terminal stream_end frame — drives the
    *  bubble's usage chip. Absent on cancelled/usage-free turns. */
   usage?: StreamUsage;
@@ -946,8 +947,8 @@ export interface ArslanHistoryRow {
   opened_pages?: OpenedPage[];
   turn_failed?: import("../types").TurnFailure;
   /** The turn this message started was cut short: what it had said and done, from its run (server `turn_failures.stopped`).
-   *  It stands under the message `after`. No message of its own, and never sent to the model. */
-  turn_stopped?: { run_id: number; by: "user" | "limit" | "shutdown"; text: string; after: number;
+   *  It stands under the message `after`; `cut`: `text` is only its beginning. No message of its own, and never sent to the model. */
+  turn_stopped?: { run_id: number; by: "user" | "limit" | "shutdown"; text: string; cut?: boolean; after: number;
     process?: ProcessSummary; files?: StoredArtifact[]; pictures?: StoredArtifact[] };
   /** A user message: the files attached to it, in order (server: ws/protocol.attached). */
   attached?: AttachedFile[];
@@ -972,7 +973,9 @@ export type ArslanServerMessage =
   | { type: "dequeued"; inserted?: boolean }
   // run_id (S3-M1): present only on recorded (spawn) runs — the cancel target for
   // POST /runs/{id}/cancel. Omitted on unrecorded streams.
-  | { type: "stream_start"; source: "arslan" | "spawn"; spawn_id?: number | null; run_id?: number; temporary?: boolean }
+  | { type: "stream_start"; source: "arslan" | "spawn"; spawn_id?: number | null; run_id?: number; temporary?: boolean;
+      /** The `client_id` of the user's message the turn is about; not there: one no window of the Mac sent. */
+      answers?: string }
   | { type: "stream_chunk"; content: string }
   // K8a (2026-11-03): a guard sent back a step's text that already went out; what follows replaces it. The reply
   // starts over from `keep` (what earlier steps showed, which stays). `label` is the server's, in the language of

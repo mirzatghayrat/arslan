@@ -308,6 +308,15 @@ describe("RunReplay", () => {
     });
   }
 
+  it("a stopped run that something had gone wrong in was stopped, and says what", async () => {
+    (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(
+      { ...scored, run: { ...scored.run, status: "cancelled", error_kind: "HostError", error_text: "The service went away." } });
+    render(<RunReplay runId={7} onClose={() => {}} />);
+    await screen.findByText("replay.title");
+    expect(screen.getByText("⏸ working.stopped")).toBeTruthy();
+    expect(screen.getByTestId("run-replay-error-banner").textContent).toContain("The service went away.");
+  });
+
   it("a cancelled run nobody stopped was interrupted, with no error notice of its code", async () => {
     (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(
       { ...scored, run: { ...scored.run, status: "cancelled", error_text: "process_interrupted" } });

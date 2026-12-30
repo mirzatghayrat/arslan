@@ -1270,16 +1270,17 @@ async def _store_end(conversation_id: str, result: dict, text: str, *, shown: st
     turn read outside content; one that only followed such a turn doesn't say so (`untrusted.FOLLOWED`). K2: the block
     with it and the turn's tools rides after the text in `content` (the model's history); display_content keeps what the
     user saw (`shown`, or `text`). None for an empty reply: readers fall back to `content` when display_content is empty,
-    and would show it. A turn that ends on a question (`asks`) keeps that line alone, and no run."""
+    and would show it. A turn that ends on a question (`asks`) keeps that line alone, and its run only
+    if it said something first (`shown`)."""
+    from server.services import execution_context
     marked, columns = result.get("external_seen") is True, {}
+    if shown or not asks:       # from the first: a stop right after this commit leaves the row tied, so its text isn't shown twice
+        columns["run_id"] = execution_context.current_run_id()
     read = marked and result.get("read_outside") is not False
     if asks:
         block = turn_tools.MARK_ALONE if read else ""
     else:
-        from server.services import execution_context
         block = turn_tools.block(result.get("tool_trace"), outside=read) if text else ""
-        # from the first: a stop right after this commit leaves the row tied
-        columns["run_id"] = execution_context.current_run_id()
         if block:   # T1: what the calls returned, which the next turns' history replays while it fits (turn_tools.results)
             columns["tool_results"] = turn_tools.results(result.get("tool_trace"), outside=marked, read=read)
         if text and result.get("native_turn"):      # T1b: the same turn as the model saw it (turn_replay)

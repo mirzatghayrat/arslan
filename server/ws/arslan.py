@@ -876,7 +876,7 @@ def _to_frame(ev: dict) -> dict:
     if t == "stream_start":
         # run_id must ride through the rebuild — it is the client's cancel handle (S3-M1).
         return protocol.stream_start_src(ev.get("source", "arslan"), ev.get("spawn_id"),
-                                         run_id=ev.get("run_id"))
+                                         run_id=ev.get("run_id"), answers=ev.get("answers"))
     if t == "fact_saved":
         return protocol.fact_saved(ev.get("content", ""), bool(ev.get("sensitive")),
                                    entry_id=ev.get("entry_id"), version=ev.get("version"),

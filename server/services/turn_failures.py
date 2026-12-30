@@ -8,20 +8,25 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections import defaultdict
+from datetime import datetime
 from operator import attrgetter
 
-from sqlalchemy import Row, bindparam, func, select, text
+from sqlalchemy import Row, bindparam, exists, func, or_, select, text
 
 from arslan.companion.content_policy import masked
-from server.db.models import ArslanMessage, Run
+from server.db.models import ArslanMessage, Run, RunStep
 from server.orchestrator.turn_context_facts import NOT_A_CHAT_TURN
 from server.services import run_redact
-from server.services.run_recorder import CHECKPOINT_CHARS
 
 #: The run's status, as the conversation list's `outcome` names it. A turn the user stopped is not one of these.
 ENDED = ("failed", "interrupted")
 #: The reason of a turn that ended because Arslan did: a task code. Also the `error_text` of a cancelled run nobody stopped.
 INTERRUPTED = "process_interrupted"
+#: How much of a stopped turn's text its conversation shows; the run's details hold all of it.
+STOPPED_CHARS = 32_000
+#: Until v0.1.68 an erase of a run's details left the run's copy of what it had said. A run from before this day (UTC) whose
+#: prompt and steps are cleared may be one of those; a later one was cleared by its age alone (`run_redact.sweep`).
+_ERASED_WHOLE_SINCE = datetime(2026, 12, 30)
 #: The task each run was an attempt of. Resuming a turn's task runs its words again, with no new message.
 _TASK_OF = text("SELECT j.value, a.task_id FROM companion_tasks AS t JOIN task_attempts AS a ON a.task_id = t.id, "
                 "json_each(a.run_ids) AS j WHERE t.conversation_id IN :cids").bindparams(bindparam("cids", expanding=True))
@@ -86,20 +91,24 @@ async def of(db, messages: list[ArslanMessage]) -> dict[int, dict]:
 async def stopped(db, messages: list[ArslanMessage]) -> dict[int, dict]:
     """By the id of the user message that started it, each turn among `messages` (in id order) that was cut short and has no
     reply: `{"run_id", "by", "text", "after"}`. `by`: `user`, `limit` (its own time was up) or `shutdown`. `text`: what it had
-    said, the run's own copy as its details show it, cut where a running run's is (`CHECKPOINT_CHARS`). `after`: the message
-    it stands under, the last one stored while it ran.
+    said, the run's own copy; of a longer one the beginning (`STOPPED_CHARS`), with `cut: True`. `after`: the message it
+    stands under, the last one stored while it ran.
 
     For the window alone: it is no message, and nothing here reaches the model. None once the run's details are erased,
-    which takes that copy (`run_redact.erase`)."""
+    which takes that copy (`run_redact.erase`; before v0.1.68 it didn't, `_ERASED_WHOLE_SINCE`)."""
     ended = await _ended(db, messages, ("cancelled", "failed"))
     answered = {m.run_id for m in messages if m.role != "user"}
     cut = {run.id: message_id for message_id, run in ended.items()
            if run.id not in answered and not run_redact.was_erased(run.id)}
+    kept = exists().where(RunStep.run_id == Run.id, or_(*(RunStep.detail[key].as_string().is_not(None)
+                                                          for key in ("args_full", "result_raw"))))
     out = {}
     for run in await db.execute(select(
-            Run.id, Run.status, Run.error_text, Run.ended_at, func.substr(Run.final_output, 1, CHECKPOINT_CHARS).label("text"),
+            Run.id, Run.status, Run.error_text, Run.ended_at, func.substr(Run.final_output, 1, STOPPED_CHARS).label("text"),
+            (func.length(Run.final_output) > STOPPED_CHARS).label("longer"),
             Run.execution_budget["stop_reason"].as_string().label("stop_reason")).where(
-            Run.id.in_(cut), Run.final_output.is_not(None))):
+            Run.id.in_(cut), Run.final_output.is_not(None),
+            or_(Run.started_at >= _ERASED_WHOLE_SINCE, Run.system_prompt.is_not(None), kept))):
         if run.status == "failed" and (run.error_text != "task_budget_exhausted" or run.stop_reason not in (None, "wall_seconds")):
             continue                    # it failed, or a count ended it: its error took its text off the window
         after = cut[run.id]
@@ -110,8 +119,9 @@ async def stopped(db, messages: list[ArslanMessage]) -> dict[int, dict]:
                 break                   # the next turn's
             if m.run_id == run.id or m.timestamp and run.ended_at and m.timestamp <= run.ended_at:
                 after = m.id
-        out[cut[run.id]] = {"run_id": run.id, "text": run.text, "after": after,
-                            "by": "limit" if run.status == "failed" else "shutdown" if run.error_text == INTERRUPTED else "user"}
+        out[cut[run.id]] = {"run_id": run.id, "text": run.text, "after": after, **({"cut": True} if run.longer else {}),
+                            "by": "limit" if run.status == "failed" or run.stop_reason == "wall_seconds"
+                            else "shutdown" if run.error_text == INTERRUPTED else "user"}
     return out
 
 

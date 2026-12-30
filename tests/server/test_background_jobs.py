@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from arslan.execution_budget import current as current_budget
 from arslan.models import LLMResponse
-from server.db.models import AppEvent, ArslanMessage, CompanionTask, RunStep
+from server.db.models import AppEvent, ArslanMessage, CompanionTask, Run, RunStep
 from server.orchestrator import tool_loop
 from server.registry.task_tools import StartBackgroundWorkExecutor
 from server.services import (app_events, approvals, background_jobs, permissions, desktop_status, personal_context as pc, run_process,
@@ -193,6 +193,22 @@ async def test_a_stopped_job_says_stopped_and_posts_no_filler(execution_db, acti
     assert job.outcome == "stopped"
     async with execution_db() as db:
         assert (await db.scalars(select(ArslanMessage))).all() == []
+
+
+async def test_a_stopped_jobs_end_is_no_end_of_a_turn_of_the_chat(execution_db, active, frames, monkeypatch):
+    """The chat's window ends the reply it shows on such a frame, or shows an empty one as stopped (#1260). The job's card says
+    it; the job's own task still hears it."""
+    gate = asyncio.Event()
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: JobAdapter(gate))
+    job = await background_jobs.start(CID, "long work", _criteria(), outside_seen=False)
+    await _wait(lambda: job.phase == "running" and job.run_id is not None)
+    assert background_jobs.stop(CID, job.job_id)
+    await _wait(_spoken(frames, job))
+    assert not [f for f in frames if f["type"] == "run_cancelled"]
+    assert [f["outcome"] for f in frames if f["type"] == "job_update"][-1] == "stopped"
+    async with execution_db() as db:
+        assert await db.scalar(select(CompanionTask.phase)) == "cancelled"
+        assert await db.scalar(select(Run.status)) == "cancelled"
 
 
 async def test_an_answer_missing_the_criterion_is_not_done(execution_db, active, monkeypatch):

@@ -2,6 +2,7 @@ import asyncio
 
 from sqlalchemy import func, select
 
+from arslan.aio import within
 from arslan.models import LLMResponse
 from server.db.models import ArslanMessage, ArslanSummary, ConversationEvent, MemoryEntry, Run, RunStep, UsageLedger
 from server.orchestrator import arslan, tool_loop
@@ -50,6 +51,23 @@ async def test_temporary_cancel_has_no_recovery_record(execution_db, monkeypatch
         for model in (ArslanMessage, ConversationEvent, Run, RunStep):
             assert await db.scalar(select(func.count()).select_from(model)) == 0
     assert temporary_turn.history("temp-cancel") == []
+
+
+async def test_a_temporary_turn_arslan_quits_in_is_not_said_to_be_stopped(execution_db, monkeypatch):
+    entered, events = asyncio.Event(), []
+
+    class Adapter:
+        async def chat(self, system, user, **kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: Adapter())
+    with pc.bind(pc.TaskMemoryContext(task_id="temp-task", run_id="temp-run", temporary=True)):
+        task = asyncio.create_task(arslan.handle_user_message("temp-quit", "Wait", events.append))
+        await within(entered.wait(), 30)
+        [run_id] = run_registry.active_for("temp-quit")
+        run_registry._tasks[run_id].cancel()                # as a quitting server ends its tasks: nobody asked for it
+        await asyncio.wait({task}, timeout=SOON_S)
+    assert [e["by"] for e in events if e["type"] == "run_cancelled"] == ["shutdown"]
 
 
 async def test_temporary_forged_tool_is_not_executed(execution_db, monkeypatch):

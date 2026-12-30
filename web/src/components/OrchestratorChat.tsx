@@ -694,7 +694,7 @@ export default function OrchestratorChat({
                           </>
                         : <><EarlierDrafts drafts={msg.drafts} /><MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-[12.5px] leading-relaxed font-sans [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" /></>
                       }
-                      {msg.cancelled && <CutShort how={msg.cancelled} />}
+                      {msg.cancelled && <CutShort how={msg.cancelled} textCut={msg.textCut} />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                       {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
 {hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} cut={!!msg.cancelled} />}
@@ -784,7 +784,7 @@ export default function OrchestratorChat({
                     ? <p className="whitespace-pre-line text-muted-foreground font-mono leading-relaxed [overflow-wrap:anywhere]">{msg.text}</p>
                     : <><EarlierDrafts drafts={msg.drafts} /><MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-muted-foreground font-sans leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" /></>
                   }
-                  {msg.cancelled && <CutShort how={msg.cancelled} />}
+                  {msg.cancelled && <CutShort how={msg.cancelled} textCut={msg.textCut} />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
 {hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} cut={!!msg.cancelled} />}
@@ -859,7 +859,7 @@ export default function OrchestratorChat({
                   {/* Body Content */}
                   <EarlierDrafts drafts={msg.drafts} />
                   <MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans text-[15px] leading-[1.75] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
-                  {msg.cancelled && <CutShort how={msg.cancelled} />}
+                  {msg.cancelled && <CutShort how={msg.cancelled} textCut={msg.textCut} />}
                   {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
 {hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} cut={!!msg.cancelled} />}

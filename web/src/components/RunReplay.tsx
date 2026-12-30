@@ -167,6 +167,8 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
     return { seq: s.seq, kind: s.kind, label: s.kind, tooltipLabel, offsetMs, durationMs: s.durationMs ?? 0, color };
   });
 
+  const quit = run.status === "cancelled" && run.errorText === "process_interrupted";       // a code, not an error: Arslan quit
+
   return (
     <div className="run-replay" data-testid="run-replay">
       <header className="run-replay__head">
@@ -180,7 +182,7 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
       <ArtifactDownloads files={run.artifacts?.filter((f) => !f.from_tool)} />
       <ToolPictures pictures={run.artifacts?.filter((f) => f.from_tool)} />
 
-      {run.errorText != null && run.status !== "cancelled" && (
+      {run.errorText != null && !quit && (
         <Notice tone="error" testId="run-replay-error-banner" title={run.errorKind ?? undefined}>{run.errorText}</Notice>
       )}
 
@@ -377,7 +379,7 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
 
       {/* S3-M1: a run cut short says how: stopped, or interrupted (Arslan quit or died; a cancelled run nobody stopped says so). */}
       {(run.status === "cancelled" || run.status === "interrupted") && (
-        <p className="run-replay__pending">⏸ {t(run.status === "cancelled" && !run.errorText ? "working.stopped" : "working.interrupted")}</p>
+        <p className="run-replay__pending">⏸ {t(run.status === "cancelled" && !quit ? "working.stopped" : "working.interrupted")}</p>
       )}
 
       <section className="run-replay__debug">

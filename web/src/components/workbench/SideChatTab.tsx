@@ -53,7 +53,7 @@ function ReplyLine({ line, onBringBack }: { line: SideLine; onBringBack: () => v
   const pages = webPages(line.pages);
   return <div className="group/side min-w-0" data-testid="side-reply">
     <MessageBody text={line.text} className={REPLY} />
-    {line.cancelled && <CutShort how={line.cancelled} />}
+    {line.cancelled && <CutShort how={line.cancelled} textCut={line.textCut} />}
     <div className="-ml-1.5 mt-1.5 flex flex-wrap items-center gap-1">
       {pages.length > 0 && <PagesButton count={pages.length} open={open} onToggle={() => setOpen(!open)} className={act} />}
       <CopyButton text={line.text} className={act} />

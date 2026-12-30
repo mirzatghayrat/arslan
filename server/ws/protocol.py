@@ -92,12 +92,14 @@ def run_in_progress(run_id: int, age_ms: int) -> dict[str, Any]:
 
 
 def stream_start_src(source: str, spawn_id: int | None = None,
-                     run_id: int | None = None) -> dict[str, Any]:
+                     run_id: int | None = None, answers: str | None = None) -> dict[str, Any]:
     # run_id (S3-M1): only on recorded runs — the cancel target for POST /runs/{id}/cancel.
     # Key omitted when unset so unrecorded streams stay byte-identical.
     frame: dict[str, Any] = {"type": "stream_start", "source": source, "spawn_id": spawn_id}
     if run_id is not None:
         frame["run_id"] = run_id
+    if answers is not None:             # the message the turn is about, by its window's id (`steering.answers`)
+        frame["answers"] = answers
     return frame
 
 

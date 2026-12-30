@@ -13,7 +13,7 @@ import { useWebSocket } from "./useWebSocket";
 /** An attachment as it is sent and stored: its name and, when not all of it was read, why. */
 export interface AttachedEarlier { name: string; status?: string }
 export interface SideLine {
-  id: number; role: "user" | "arslan"; text: string; runId?: number; cancelled?: boolean | "interrupted"; failed?: TurnFailure;
+  id: number; role: "user" | "arslan"; text: string; runId?: number; cancelled?: boolean | "interrupted"; textCut?: boolean; failed?: TurnFailure;
   /** What was attached to a message sent from here (this window's own previews); a stored one's names and saved pictures. */
   attachments?: MessageAttachment[]; attached?: AttachedEarlier[]; pasted?: PastedPicture[];
   /** The web pages opened for a reply. */
@@ -57,13 +57,14 @@ export function useSideChat(id: string) {
     setCards((prev) => prev.filter((p) => p.callId !== callId));
   }, []);
   const live = useRef<string | null>(null);
+  const run = useRef<number | null>(null);           // whose frames `live` is made of
   /** Whether one of `lines` waits for the history that comes with the connection. */
   const aheadOfHistory = useRef(false);
 
   const onFrame = useCallback((raw: unknown) => {
     const f = raw as Frame;
     const end = (text: string | null, messageId: number | null | undefined, cut: Pick<SideLine, "cancelled" | "runId"> = {}, pages?: OpenedPage[]) => {
-      live.current = null;
+      live.current = run.current = null;
       setStreaming(null);
       setBusy(false);
       if (text) setLines((prev) => (messageId != null && prev.some((l) => l.id === messageId)
@@ -72,7 +73,7 @@ export function useSideChat(id: string) {
     };
     switch (f.type) {
       case "history":
-        live.current = null;
+        live.current = run.current = null;
         setStreaming(null);
         setBusy(aheadOfHistory.current);
         aheadOfHistory.current = false;
@@ -85,7 +86,7 @@ export function useSideChat(id: string) {
             ...(m.role === "arslan" && m.opened_pages?.length ? { pages: m.opened_pages } : {}),
             ...(m.role === "user" && m.attached?.length ? { attached: m.attached } : {}),
             ...(m.role === "user" && m.pasted?.length ? { pasted: m.pasted } : {}) }),
-          (cut): SideLine => ({ id: clientSeq--, role: "arslan", text: cut.text, runId: cut.run_id, cancelled: cutBy(cut.by) }))
+          (cut): SideLine => ({ id: clientSeq--, role: "arslan", text: cut.text, runId: cut.run_id, cancelled: cutBy(cut.by), textCut: cut.cut }))
           .filter((l) => l.text || l.role === "user"),       // it shows no steps, so one that said nothing is nothing here
           ...prev.filter((l) => l.ahead).map(({ ahead: _, failed: __, ...l }) => l)]);
         break;
@@ -94,10 +95,12 @@ export function useSideChat(id: string) {
           setLines((prev) => [...prev, { id: f.message_id!, role: f.role as SideLine["role"], text: f.content! }]);
         break;
       case "run_in_progress":
+        run.current = f.run_id ?? null;
         setBusy(true);
         break;
       case "stream_start":
         live.current = "";
+        run.current = f.run_id ?? null;
         setStreaming("");
         setBusy(true);
         break;
@@ -110,6 +113,7 @@ export function useSideChat(id: string) {
         end(live.current, f.message_id, {}, f.opened_pages);
         break;
       case "run_cancelled":
+        if (run.current != null ? run.current !== f.run_id : live.current == null) break;     // another run's
         end((!f.erased && live.current) || null, f.message_id, { cancelled: cutBy(f.by), runId: f.run_id });
         break;
       case "run_erased":

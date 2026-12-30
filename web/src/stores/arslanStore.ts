@@ -39,8 +39,8 @@ export type CardApply = { busy: boolean; error?: string;
   /** The person hid the card while the apply was in flight (`hideCard`): it goes on with no card, and the chat says how it ended. */
   hidden?: boolean };
 
-/** A message this window sent, by the id it went out with (`user_message.client_id`). */
-type Sent = { id: string; text: string };
+/** A message this window sent, by the id it went out with (`user_message.client_id`); `item`: where it stands in `items`. */
+type Sent = { id: string; text: string; item: number };
 
 export interface ArslanState {
   items: ArslanThreadItem[];
@@ -118,7 +118,8 @@ export interface ArslanState {
   // stream_start's run_id — both host and spawn runs). The stop button POSTs
   // /runs/{activeRunId}/cancel. Cleared on stream_end/error/run_cancelled.
   activeRunId: number | null;
-  /** The last item there was when the running turn began (0: none; null: not known). What came after it came meanwhile. */
+  /** The message the running turn is about, or else the last item there was as it began (0: none; null: not known). What
+   *  stands after it came meanwhile, or waits. */
   turnBegan: number | null;
   // L7-5h: `/goal` is drafting its checks; `runId` is the run to stop for Cancel. Cleared when anything answers.
   goalDrafting: { runId: number | null } | null;
@@ -166,6 +167,11 @@ export interface ArslanState {
 // A turn is "stalled" (server went quiet mid-turn) after this many ms without
 // any incoming frame. Indicators then show 「已中断」 instead of animating.
 export const STALL_MS = 90_000;
+
+// Where in `items` what came after the running turn's beginning starts; -1: it isn't known.
+function turnStart({ items, turnBegan }: { items: ArslanThreadItem[]; turnBegan: number | null }): number {
+  return turnBegan === 0 ? 0 : items.findIndex((it) => it.id === turnBegan) + 1 || -1;
+}
 
 // When the reply now on screen started, or now if none is streaming.
 function runningSince(s: { streaming: boolean; workStartedAt: number | null }): number {
@@ -405,10 +411,11 @@ function makeActions(set: SetState, get: GetState) {
 
     // attachments = session-only display echo (image thumbnails via object-URL, doc chips);
     // never persisted — history-restored items simply won't carry them.
-    addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) =>
+    addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) => {
+      const item = nextClientId();
       set({
-        items: [...get().items, { id: nextClientId(), kind: "message", role: "user", content, ...(attachments?.length ? { attachments } : {}) }],
-        ...(clientId ? { sent: [...get().sent, { id: clientId, text: content }] } : {}),
+        items: [...get().items, { id: item, kind: "message", role: "user", content, ...(attachments?.length ? { attachments } : {}) }],
+        ...(clientId ? { sent: [...get().sent, { id: clientId, text: content, item }] } : {}),
         pending: true,
         cardExpired: false,               // the user is back: the "waiting for you" line has done its job
         cardExpiredKind: null,
@@ -416,7 +423,8 @@ function makeActions(set: SetState, get: GetState) {
         lastFrameAt: Date.now(),
         lastStepAt: Date.now(),
         stalled: false,
-      }),
+      });
+    },
 
     /** The message just added waits for a connection and its history (`ReconnectingSocket.send` said false). */
     lastSentAheadOfHistory: () => {
@@ -499,6 +507,8 @@ function makeActions(set: SetState, get: GetState) {
 
     handleFrame: (frame: ArslanServerMessage) => {
       const state = get();
+      // Another run's end is not this turn's, nor one of an idle chat.
+      if (frame.type === "run_cancelled" && (state.activeRunId != null ? state.activeRunId !== frame.run_id : !state.streaming)) return;
       // Every incoming frame proves the server is alive: refresh the watchdog
       // baseline and un-stall. stream_end/error additionally clear the activity
       // flags below, ending the turn entirely. 0.1.59: the server's "working" beat
@@ -577,6 +587,7 @@ function makeActions(set: SetState, get: GetState) {
         case "history": {
           const items: ArslanThreadItem[] = withStopped(frame.messages, rowToItem, (cut) => ({
             id: nextClientId(), kind: "message", role: "arslan", content: cut.text, runId: cut.run_id, cancelled: cutBy(cut.by),
+            ...(cut.cut ? { textCut: true } : {}),
             ...(cut.process ? { processSummary: cut.process } : {}),
             ...(cut.files?.length ? { files: cut.files } : {}),
             ...(cut.pictures?.length ? { pictures: cut.pictures } : {}),
@@ -643,7 +654,10 @@ function makeActions(set: SetState, get: GetState) {
             activeRunId: frame.run_id,
           });
           break;
-        case "stream_start":
+        case "stream_start": {
+          // The turn's own message, which others may wait behind; else, or once a history replaced it, what is there last.
+          const own = state.sent.find((it) => it.id === frame.answers)?.item;
+          const began = state.items.find((it) => it.id === own) ?? state.items[state.items.length - 1];
           set({
             pending: false,
             streaming: true,
@@ -656,9 +670,10 @@ function makeActions(set: SetState, get: GetState) {
             activeRunId: frame.run_id ?? null,
             // A turn that `run_in_progress` announced began before what the window added to its history.
             ...(frame.run_id != null && frame.run_id === state.activeRunId ? {}
-              : { turnBegan: state.items[state.items.length - 1]?.id ?? 0 }),
+              : { turnBegan: began?.id ?? 0 }),
           });
           break;
+        }
         case "stream_chunk":
           if (!state.streaming) break;
           // First real content arrived — clear thinking so the indicator hands
@@ -771,8 +786,8 @@ function makeActions(set: SetState, get: GetState) {
             cancelled: cutBy(frame.by),
           };
           // Before a message sent meanwhile that waits for its own turn; one it read as it ran has its run.
-          const from = state.items.findIndex((it) => it.id === state.turnBegan) + 1;
-          const next = from || state.turnBegan === 0 ? state.items.findIndex((it, i) => i >= from && it.kind === "message"
+          const from = turnStart(state);
+          const next = from >= 0 ? state.items.findIndex((it, i) => i >= from && it.kind === "message"
             && it.role === "user" && it.runId !== frame.run_id) : -1;
           const at = next < 0 ? state.items.length : next;
           set({
@@ -1054,10 +1069,10 @@ function makeActions(set: SetState, get: GetState) {
           // K9b: added to the turn that is running — that turn goes on, timer and all.
           if (frame.inserted) {
             // That turn's run on it, as its history row has it: the oldest message sent since the turn began that has none.
-            const from = state.items.findIndex((it) => it.id === state.turnBegan) + 1;
+            const from = turnStart(state);
             const read = state.items.findIndex((it, i) => i >= from && it.kind === "message" && it.role === "user" && it.runId == null);
             set({ queued: false, inserted: true, pending: false,        // no `stream_start` of its own will say so
-              ...(from && read >= 0 && state.activeRunId != null
+              ...(from >= 0 && read >= 0 && state.activeRunId != null
                 ? { items: state.items.map((it, i) => (i === read ? { ...it, runId: state.activeRunId } : it)) } : {}) });
             break;
           }
