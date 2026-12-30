@@ -162,6 +162,22 @@ def test_a_pinned_budget_keeps_todays(monkeypatch):
     assert context_window.current() == Limits()
 
 
+@pytest.mark.parametrize("prompt", [14_000, 20_000])
+@pytest.mark.parametrize("window", [32_768, 45_561])                    # stated in a refusal; what the half of a refused turn showed
+@pytest.mark.parametrize("count", [1, 4])
+def test_one_result_as_long_as_it_may_be_is_never_left_out(monkeypatch, prompt, window, count):
+    """In Chinese 8,000 characters are about 8,850 tokens with their frame, more than a learned window's bound may leave."""
+    adapter = Cloud(monkeypatch, 1, **LARGE).adapter
+    context_window.refused(adapter, window)
+    batch, notes = _read(8_850, count=count, letter="\u6c49"), []
+    state = _state(adapter, convo=[*_talk(3_000), *batch], pending=len(batch))
+    state.system = "word" * prompt
+    tool_loop._fit_history(state, notes)
+    assert context_window.current().result_chars == 8_000
+    whole = [m["content"] for m in state.convo if m["role"] == "tool"] == ["\u6c49" * 8_850] * count
+    assert whole is (count == 1) and any(LEFT_OUT in note for note in notes) is not whole
+
+
 # ── the batch too large to deliver ─────────────────────────────────────────────────────────────────────────────────
 
 def _read(size, count=4, letter="x"):

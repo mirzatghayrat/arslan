@@ -338,8 +338,8 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
     remaining = _remaining_seconds()
     least = getattr(a, "least_effort", lambda: None)() if spoken else None
     call.change, state.next_change = {**({"effort": least} if least else {}), **state.next_change}, {}
-    if state.fits and (room := call.left("")) is not None and room < _output_cap(a):
-        call.change.setdefault("max_tokens", max(room, MIN_CONTINUED))        # refused for its length earlier in this turn
+    if state.short_answer:
+        call.change.setdefault("max_tokens", output_fallback.REFUSED_CAP_FALLBACK)
     sent = output_fallback.track()
     relaxed = False
     try:
@@ -694,8 +694,10 @@ def _may_be_too_long(call: _Call, exc) -> bool:
 async def _shortened(call: _Call, exc, *, again: bool = False) -> bool:
     """The provider refused the request for its length: the turn's oldest steps go until it fits the window the refusal
     states, or half of them where it states none, or refused that too (`again`). The rest of the turn keeps to that size
-    (`fits`), and the endpoint to the window it showed (`context_window.refused`). What the window it states leaves for the
-    answer is all that is asked for. False: nothing is left to take out, and no shorter answer fits, so the refusal stands."""
+    (`fits`), and the endpoint to the window it showed (`context_window.refused`). Where the newest message alone is too
+    long for that, it may still fit beside a short answer (REFUSED_CAP_FALLBACK), so that is asked for (`short_answer`). It
+    is tried rather than worked out: our estimate of Chinese is far above a provider's count, and the count in a refusal
+    may or may not include the answer. False: nothing in the request would change, so the refusal stands."""
     from arslan.llm import model_windows
     from server.orchestrator import context_window, llm_errors, memory
     a, convo, state, opened = call.a, call.convo, call.state, _output_cap(call.a)
@@ -706,7 +708,7 @@ async def _shortened(call: _Call, exc, *, again: bool = False) -> bool:
     window, source, trims = memory._window_of(a)
     # A server of the user's own is believed to have the small window whatever it says, so its number would cut too much.
     limit, asked = (model_windows.stated_limit(llm_errors.refusal(exc)) if source != "local" else None) or (0, 0)
-    holds, limit = limit, min(limit, window)               # `window` may be an earlier guess
+    limit = min(limit, window)
     sent = overhead + tokens
     asked = asked if asked < 8 * sent else 0               # not a count of this request
     if limit and _output_cap(a) * 2 > limit:
@@ -723,15 +725,12 @@ async def _shortened(call: _Call, exc, *, again: bool = False) -> bool:
         return False
     convo[:] = kept
     call.messages = call.build_messages()
-    if limit and not trims:
-        # By the provider's count, of the input alone or with the answer's limit, whichever is nearer our estimate; without
-        # one, by our estimate and a tenth of the window more.
-        counted = min(asked, asked - opened, key=lambda count: abs(count - sent)) if asked else sent + holds // 10
-        room = holds * 99 // 100 - counted * (overhead + _rendered_tokens(call.messages)) // sent
-        if room < MIN_CONTINUED or (not shorter and 0 < opened <= room):     # or it would be the same request again
+    if limit and not trims and overhead + _rendered_tokens(call.messages) > fits:
+        if opened > output_fallback.REFUSED_CAP_FALLBACK:
+            state.short_answer = True
+            call.change = {**call.change, "max_tokens": output_fallback.REFUSED_CAP_FALLBACK}
+        elif opened and not shorter:
             return False
-        if room < _output_cap(a):
-            call.change = {**call.change, "max_tokens": room}
     state.context_retry_used, state.fits = True, min(state.fits or fits, fits)
     call.shortened, call.halved = True, again
     if limit or (shorter and exc.status != 500):
@@ -893,11 +892,13 @@ async def _recover_truncation(a, resp, request, state, remaining, step=None, *, 
     if streamed:
         current_max = getattr(provider, "streamed_max_tokens", current_max)
     raise_to = ceiling if isinstance(ceiling, int) and isinstance(current_max, int) and ceiling > current_max else None
-    if (raise_to and state.output_raises < 2 and not state.exhausted and not (step is not None and step.released)
-            and ((room := left("")) is None or room >= raise_to)):
+    room = left("") if raise_to else None
+    raised = raise_to if room is None else min(raise_to, room)          # no more than the window still holds
+    if (raised and raised > current_max and state.output_raises < 2 and not state.exhausted
+            and not (step is not None and step.released)):
         state.output_raises += 1
-        state.note(f"raised output limit to {raise_to}")
-        resp = await _ask(lambda: request(max_tokens=raise_to), state, remaining, step)
+        state.note(f"raised output limit to {raised}")
+        resp = await _ask(lambda: request(max_tokens=raised), state, remaining, step)
         if note is not None:
             await note(resp)
         if getattr(resp, "finish_reason", None) != "length" or _output_clamped():

@@ -1480,6 +1480,12 @@ def _trimmed_to(bound: int, window: int) -> int:
     return max(bound // 2, bound - model_windows.clear_at_least(window))
 
 
+#: What one result at its smallest limit (context_window.RESULT_FLOOR, 8,000 characters) may take: about 8,850 tokens in
+#: Chinese with its frame, and a little more. A learned window's bound can be under that; the result is sent all the same,
+#: for otherwise every read would be left out. If it really doesn't fit, the provider refuses it, and then it goes.
+ONE_RESULT_TOKENS = 9_500
+
+
 def _limit_results(state: TurnState) -> None:
     """The turn's next tool results, where it is trimmed here: by what a trim leaves (context_window.limits_for), also when
     the provider refused to clear old ones in the middle of the turn."""
@@ -1546,7 +1552,7 @@ def _fit_history(state: TurnState, notes: list[str]) -> None:
         by_window = _in_turn_tokens(state, floor=in_turn)
         newest = convo[-pending_feedback:] if pending_feedback else []
         oversized_feedback = (_rendered_size(newest) > _IN_TURN_CHARS_RESEARCH if by_window is None
-                              else _rendered_tokens(newest) > by_window[0])
+                              else _rendered_tokens(newest) > max(by_window[0], ONE_RESULT_TOKENS))
         tail = 0 if oversized_feedback else pending_feedback
         if by_window is None:
             convo, compacted = bounded_history(convo, max_chars=in_turn, trim_to=in_turn // 2, preserve_tail=tail,

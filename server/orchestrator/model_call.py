@@ -54,6 +54,7 @@ class TurnRecovery:
     reason: str = ""
     context_retry_used: bool = False   # the turn was trimmed after a refusal for its length
     fits: int | None = None            # then: estimated tokens a later request of the turn keeps to
+    short_answer: bool = False         # and: its newest message is what is long, so a later request asks for a short answer
     output_raises: int = 0
     continuations: int = 0
     truncated_calls: int = 0
