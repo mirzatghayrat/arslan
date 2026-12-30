@@ -145,8 +145,11 @@ DOWNLOAD_HOSTS = frozenset({
     "binaries.prisma.sh", "npm.jsr.io"})
 #: The same, by exact name, for a command Arslan reads alone; one it can't read asks. jsr.io serves modules and takes
 #: packages too; the hosts of Google's fonts share their servers with other services, and deno.land shares its servers
-#: with Deno's hosting (public DNS listings).
-READ_HOSTS = frozenset({"jsr.io", "fonts.googleapis.com", "fonts.gstatic.com", "deno.land"})
+#: with Deno's hosting (public DNS listings). Playwright's browsers, uv's own releases and the rustup script take no
+#: package, but each is on a shared delivery network (Azure Front Door, Cloudflare, CloudFront: public DNS listings,
+#: 2026-12-30). Not here: static.rust-lang.org, which the rustup script fetches from next.
+READ_HOSTS = frozenset({"jsr.io", "fonts.googleapis.com", "fonts.gstatic.com", "deno.land",
+                        "cdn.playwright.dev", "releases.astral.sh", "sh.rustup.rs"})
 _RUNNER_DOC = "D: https://docs.github.com/en/actions/reference/runners/self-hosted-runners"
 #: Where each built-in host comes from. "R: a tool": that tool's own request for it was recorded. "D: a page": the
 #: tool's or the host's documentation names it. A name without one doesn't go on a list.
@@ -168,6 +171,10 @@ HOST_SOURCES = {
     "repo.yarnpkg.com": "D: https://raw.githubusercontent.com/nodejs/corepack/main/config.json",
     "binaries.prisma.sh": "D: https://www.prisma.io/docs/orm/v6/reference/environment-variables-reference",
     "jsr.io": "R: deno add", "npm.jsr.io": "D: https://jsr.io/docs/npm-compatibility", "deno.land": "R: deno run",
+    "cdn.playwright.dev": ("D: https://raw.githubusercontent.com/microsoft/playwright/main/packages/"
+                           "playwright-core/src/server/registry/index.ts"),
+    "releases.astral.sh": "D: https://docs.astral.sh/uv/reference/environment/",
+    "sh.rustup.rs": "D: https://rust-lang.github.io/rustup/installation/other.html",
 }
 
 #: v0.1.69: hosts that fetch from a server the request names. Never built in; the user's yes to one holds as to any
