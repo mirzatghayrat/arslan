@@ -12,7 +12,7 @@ import asyncio
 import json
 import logging
 import unicodedata
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import dataclass, field
 
 from arslan.aio import within
@@ -157,9 +157,8 @@ class Call:
                                  ("too_long", self.too_long + self.gate.met), (self.gone, 1),
                                  (self.retried_as, self.retried), ("voice_changed", int(self.changed))) if k and v}
         if kept:                                                     # with the conversation, and gone with it; numbers only
-            kept = asyncio.create_task(recap_service.log_event(self.conversation_id, "call", kept, ""))
-            _keeping.add(kept)
-            kept.add_done_callback(_keeping.discard)
+            _keep(recap_service.log_event(self.conversation_id, "call", kept, ""))
+        _keep(google.note_change({"google_limit": "limit", "google_failed": "failed"}.get(self.notice) if self.changed else None))
 
     # ── what the conversation shows ──────────────────────────────────────────
 
@@ -404,7 +403,7 @@ class Call:
             logger.warning("voice: %s did not speak a sentence: %s", name, exc if isinstance(exc, asked.Failed) else type(exc).__name__)
             if not self.failed and self.asked is not None:           # else he switched it off, and it is no fault
                 how = "slow" if isinstance(exc, TimeoutError) else getattr(exc, "how", "")       # none: a fault of our own
-                self.failed, self.notice, self.gone = True, f"{name}_failed", how and f"{name}_{how}"
+                self.failed, self.notice, self.gone = True, f"{name}_{'limit' if how == 'limit' else 'failed'}", how and f"{name}_{how}"
             said.sound.put_nowait(False)
 
     async def _speak(self) -> None:
@@ -439,7 +438,7 @@ class Call:
                 if self.failed and self.change is None:
                     self.changed = True
                     self._never_back()
-                    line = runtime_messages.render("voice_changed", self.lang[:2])
+                    line = runtime_messages.render("voice_limit" if self.notice == "google_limit" else "voice_changed", self.lang[:2])
                     self.change = self.numbered[said.n, s] = _Said(said.n, said.i, line)
                     self.out.put_nowait({"c": "say", "n": said.n, "s": s, "text": line, "lang": self.lang, "screen": ""})
                     s += 1
@@ -614,7 +613,13 @@ def _reads(text: str, lang: str) -> bool:
 
 
 _call: Call | None = None                # there is one microphone, so there is one call
-_keeping: set[asyncio.Task] = set()       # an ended call's numbers on their way into the database
+_keeping: set[asyncio.Task] = set()       # what an ended call leaves, on its way into the database
+
+
+def _keep(work: Coroutine) -> None:
+    task = asyncio.create_task(work)
+    _keeping.add(task)
+    task.add_done_callback(_keeping.discard)
 
 
 async def begin(conversation_id: str, call_id: str, lang: str = "") -> Call:
