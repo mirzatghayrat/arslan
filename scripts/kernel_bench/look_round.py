@@ -53,12 +53,18 @@ def spent(status: dict[str, dict]) -> float:
                sum(s.get("total_peak_usd") or 0 for s in status.values()))
 
 
-def dearest(model: str) -> float:
+def missing(done: list[dict]) -> list[tuple[str, str, int]]:
+    """(model, text, n) of every run without a measured answer."""
+    return [(m, text, n) for m in MODELS for text in pc.TEXTS for n in range(1, RUNS + 1)
+            if not (mine := pc.place([r for r in done if r["model"] == m], text, TASK, n)) or mine[-1]["verdict"] == "not_measured"]
+
+
+def dearest(model: str, first: float = 0) -> float:
     per_run: dict[str, float] = {}
     for r in runner._usage_rows():
         if r.get("model") == model:
             per_run[r["cand"]] = per_run.get(r["cand"], 0.0) + (r.get("usd_peak") or 0)
-    return max(per_run.values(), default=0.0) or pc.FIRST_RUN * FIGURE[model]
+    return max(per_run.values(), default=0.0) or first or pc.FIRST_RUN * FIGURE[model]
 
 
 def no_money(model: str, count: int, status: dict, limit: float) -> str | None:
@@ -169,7 +175,7 @@ def shown(done: list[dict], total: float, limit: float, stopped: str | None = No
                             f"after it in {sum(k['changed'] for k in mine)}, looked again in {sum(k['again'] for k in mine)}")
     wide = [max(len(line[i]) for line in table) for i in range(len(heads))]
     out = [" | ".join(cell.ljust(w) for cell, w in zip(line, wide)) for line in table]
-    return "\n".join([*out, "", *sums, f"Not measured: {len(done) - len(measured)}", f"${total:.2f} of ${limit:.2f}",
+    return "\n".join([*out, "", *sums, *(f"Not measured: {m}, {text} text, run {n}" for m, text, n in missing(done)), f"${total:.2f} of ${limit:.2f}",
                       "second: 'the same' is the old page from the browser's cache, or a change outside the picture.",
                       *([f"Stopped: {stopped}"] if stopped else [])])
 
@@ -198,17 +204,22 @@ def main(argv: list[str] | None = None) -> int:
     pc.settings()
     if args.what == "dry":
         from scripts.kernel_bench import look_dry
-        return look_dry.dry(args.limit)
+        with rb.ends_cleanly():
+            return look_dry.dry(args.limit)
     if args.what == "table":
         print(shown(rows(), spent({}), LIMIT))
         return 0
     rb.require_plain_root()
     with rb.alone(), rb.ends_cleanly():
         texts, status = pc.checkouts(args.old, args.new), statuses(MODELS)
+        os.environ["BENCH_REPO"] = texts["old"]["path"]
         require_providers(status, texts)
         require_meters(status, args.limit)
         rb.own_port()
-        stopped = go_on(start(texts, "look", list(MODELS)), args.limit)
+        setup = start(texts, "look", list(MODELS))
+        left = sum(dearest(m, FIGURE[m]) for m, _, _ in missing(rows()))
+        print(f"Expected in all: about ${spent({}) + left:.2f} of ${args.limit:.2f}.\n{rb.cost_of_a_loop(list(MODELS))}", flush=True)
+        stopped = go_on(setup, args.limit)
     print(shown(rows(), spent({}), args.limit, stopped))
     return 1 if stopped else 0
 

@@ -53,8 +53,9 @@ _CLAUDE_OLD = re.compile(r"claude-(\d+)(?:-(\d{1,2}))?-(?:opus|sonnet|haiku)")
 
 # Claude 5 and later think when `thinking` is omitted. The switch that turns it
 # off, per model (claude-api model-migration guide, 2026-10): Sonnet 5.5 answers
-# "disabled" with a 400 and takes "between_tools"; Opus 5.5 and Fable refuse
-# every off switch, so they are absent on purpose. Only the default effort is
+# "disabled" with a 400 and takes "between_tools"; Opus 5.5, Opus 5.6, Sonnet 5.6
+# (it refuses "between_tools" too; its migration guide, read 2026-12-22) and Fable
+# refuse every off switch, so they are absent on purpose. Only the default effort is
 # ever sent with these, which is "high" or below on all four — the ceiling for
 # both switches.
 _THINKING_OFF = {
@@ -241,7 +242,7 @@ class AnthropicProvider(BaseLLMProvider):
     def _thinking_off(self) -> dict[str, str] | None:
         """The `thinking` value that provably keeps reasoning off: {} when nothing
         has to be sent (Claude 4.x and earlier think only when asked), the model's
-        switch, or None when no switch exists (Opus 5.5, Fable) or the model
+        switch, or None when no switch exists (see _THINKING_OFF) or the model
         cannot be placed."""
         if not self._is_claude():
             return None

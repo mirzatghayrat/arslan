@@ -29,6 +29,7 @@ import CallLanguage from './settings/CallLanguage';
 import CallVoice from './settings/CallVoice';
 import CallModelRow from './settings/CallModelRow';
 import EnglishVoices from './settings/EnglishVoices';
+import { callLocale } from '../lib/speech';
 import DesktopSection from './settings/DesktopSection';
 import DesktopCat from './settings/DesktopCat';
 import HandsSection from './settings/HandsSection';
@@ -230,7 +231,8 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
       <SectionGuard><CallLanguage value={localSettings.callLanguage ?? ''} appLanguage={localSettings.language}
         onChange={(callLanguage) => saveField({ callLanguage })} /></SectionGuard>
       <SectionGuard><CallVoice configs={providerConfigs} configId={localSettings.voiceGoogleConfigId ?? ''}
-        voice={localSettings.voiceGoogleVoice ?? ''} onChange={saveField} /></SectionGuard>
+        voice={localSettings.voiceGoogleVoice ?? ''} onChange={saveField}
+        locale={callLocale(localSettings.callLanguage, localSettings.language)} english={localSettings.voiceEnglish ?? ''} /></SectionGuard>
       <SectionGuard><CallModelRow kind="mouth">
         <EnglishVoices value={localSettings.voiceEnglish ?? ''} onChange={(voiceEnglish) => saveField({ voiceEnglish })} />
       </CallModelRow></SectionGuard>

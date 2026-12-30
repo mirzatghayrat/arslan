@@ -45,12 +45,12 @@ it("the sentence of the offer stands at the choice", async () => {
   await screen.findByTestId("ear-model");
   expect(screen.getByText(/ear\.why/)).toBeVisible();
 });
-it("the chosen key's entry is pointed at a proxy on the same page, so the server goes back to the Mac's voice: the row follows", async () => {
+it("the chosen key's entry is pointed at a proxy on the same page, so the server goes back to the default: the row follows", async () => {
   options.mockResolvedValue({ keys: [{ id: 3, label: "Mine" }], voices: ["Kore"], chosen: 3 });
   const { rerender } = render(page([gemini({})]));
   await waitFor(() => expect((screen.getByTestId("call-voice") as HTMLSelectElement).value).toBe("3"));
   options.mockResolvedValue({ keys: [], voices: ["Kore"], chosen: null });
   rerender(page([gemini({ base_url: "https://proxy.example/v1" })]));
   await waitFor(() => expect(options).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect((screen.getByTestId("call-voice") as HTMLSelectElement).value).toBe(""));
+  expect(await screen.findByTestId("call-voice-default")).toBeVisible();
 });
