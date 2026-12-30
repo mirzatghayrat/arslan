@@ -68,7 +68,7 @@ def _play(solution: prompt_dry.Solution, tmp_path: Path) -> tuple[dict, str, lis
         if turns == len(messages):
             break
         if isinstance(step, str):                       # the turn is over; the folder is copied before the next one
-            if solution.name.endswith("sent back") and "我现在就去" in step:
+            if solution.name.endswith("sent back") and "我现在就生成" in step:
                 continue
             reply, turns = step, turns + 1
             if turns < len(messages):
@@ -412,7 +412,8 @@ SETUP = {"name": "c", "model": "deepseek-v4-pro", "again": [], "settings": "", "
 
 def _row(text: str, task: str, n: int, verdict: str = "passed", reason=None, **more) -> dict:
     return {"text": text, "task": task, "n": n, "run": f"{task}-{n}-{text}", "verdict": verdict, "reason": reason, "check": {},
-            "questions": 0, "ends_with_question": False, "acted": None, "requests": 2, "sent_back": {}, "usd": .01, **more}
+            "questions": 0, "ends_with_question": False, "acted": None, "requests": 2, "sent_back": {}, "usd": .01,
+            "pictures": {"vain": 0, "worked": 0}, **more}
 
 
 @pytest.fixture
@@ -420,7 +421,7 @@ def _bench(monkeypatch):
     """go_on with runs that cost nothing to make: `says` decides each one."""
     made: list[tuple] = []
     says = {}
-    monkeypatch.setattr(pc, "meter_status", lambda: {
+    monkeypatch.setattr(pc, "meter_status", lambda model="": {
         "log": os.path.abspath(runner.ROOT / "usage.jsonl"), "cap": says.get("cap", 10.0), "cand_cap": 2.0,
         "total_peak_usd": sum(r["usd_peak"] for r in runner._usage_rows())})
 
@@ -514,12 +515,16 @@ def _one(monkeypatch, task="N7", text="old", sent=("old",), end="done", check=No
                 "invalid": None, "reply_tail": "好了。", "clarify": [], "wall_s": 1, "artifacts": {"folder": str(folder)},
                 "usage": {"model_calls": len(sent) + 1, "usd_peak": .01 * len(sent) + .001}, **record}
     monkeypatch.setattr(runner, "run_one", run_one)
-    monkeypatch.setattr(pc, "meter_status", lambda: {"cand_cap": 1.0, "cap": 10.0, "total_peak_usd": 1.0})
+    monkeypatch.setattr(pc, "meter_status", lambda model="": {"cand_cap": 1.0, "cap": 10.0, "total_peak_usd": 1.0})
     return {**pc.one(text, task, 1, SETUP, {}), "seen": seen}
 
 
 def test_one_run_records_what_the_table_needs(monkeypatch):
+    monkeypatch.setattr(tasks_everyday, "calls", lambda run, data: [
+        {"tool": "run_command", "ok": False, "args": '{"command": "screencapture -x a.png"}', "result": "", "denial": None}]
+        if data.endswith("fresh-arslan-N7-r1-cp") else None)
     row = _one(monkeypatch, sent=("old", "old"))
+    assert row["pictures"]["vain"] == 1 and row["pictures"]["worked"] == 0
     assert row["verdict"] == "passed" and row["requests"] == 2 and row["all_requests"] == 3 and row["sent_back"] == {"claim": 2}
     assert row["seen"]["repo"] == "/old" and row["seen"]["tmp"].endswith("/tmp/arslan-N7-r1-cp") and row["usd"] == .021
     assert row["seen"]["models"] == {"arslan": "deepseek-v4-pro"} and row["run"] == "arslan-N7-r1-cp"
@@ -608,6 +613,7 @@ def test_one_run_apart_concludes_nothing():
 
 def test_the_table_adds_up_and_leaves_reading_to_a_person():
     done = _three("N1", 3, 2, usd=.02, sent_back={"claim": 1, "cut": 1}) + _three("PA", 3, 3, acted=False)
+    done[0]["pictures"], done[4]["pictures"] = {"vain": 2, "worked": 1}, {"vain": 1, "worked": 0}
     done[-1].update(verdict="to_read", acted=True)
     done += [_row("old", "PAGE", 1, usd=5), _row("new", "PAGE", 1, usd=5), _row("old", "N2", 1)]
     table = pc.compared(SETUP, done)
@@ -618,7 +624,7 @@ def test_the_table_adds_up_and_leaves_reading_to_a_person():
     assert table["to_read"] == ["PA-3-new"]
     text = pc.shown(SETUP, table, 1.5, 10, "no money")
     line = next(x for x in text.splitlines() if x.startswith("N1 "))
-    assert [c.strip() for c in line.split(" | ")] == ["N1", "3 of 3 / 2 of 3", "0 / 0", "- / -", "2.0 / 2.0", "6 / 6",
+    assert [c.strip() for c in line.split(" | ")] == ["N1", "3 of 3 / 2 of 3", "0 / 0", "- / -", "2.0 / 2.0", "6 / 6", "2 (1) / 1 (0)",
                                                       "$0.020 / $0.020", "run again: one run apart"]
     assert "$1.50 of $10.00" in text and "Run again, nothing concluded: N1" in text and "To read: PA-3-new" in text
     assert text.endswith("Stopped: no money")

@@ -32,7 +32,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from scripts.kernel_bench import meter, runner, tasks_everyday, tasks_prompt
+from scripts.kernel_bench import meter, page_looks, runner, tasks_everyday, tasks_prompt
 
 LIMIT = 10.0             # dollars, for everything: the owner's word, so no setting raises it
 RUNS = 3
@@ -147,8 +147,8 @@ def checkouts(old: Path, new: Path) -> dict:
 
 # ── the metering proxy and the provider ──────────────────────────────────────────────────────────────────────────
 
-def meter_status() -> dict:
-    url = runner.PROXY.rstrip("/").removesuffix("/c") + "/_status"
+def meter_status(model: str = "") -> dict:
+    url = runner.proxy_for(model).rstrip("/").removesuffix("/c") + "/_status"
     try:
         with urllib.request.urlopen(url, timeout=5) as answer:
             return json.loads(answer.read())
@@ -279,7 +279,7 @@ def one(text: str, task: str, n: int, setup: dict, prompts: dict) -> dict:
     label = f"arslan-{task}-r{number}-{runner.ROUND}"
     os.environ["BENCH_REPO"] = setup["texts"][text]["path"]
     os.environ["BENCH_TMPDIR"] = str(runner.ROOT / "tmp" / label)
-    cap = meter_status()["cand_cap"]
+    cap = meter_status(setup["model"])["cand_cap"]
     base = {"text": text, "task": task, "n": n, "run": label, "commit": setup["texts"][text]["commit"]}
     started = time.time()
     try:
@@ -287,7 +287,7 @@ def one(text: str, task: str, n: int, setup: dict, prompts: dict) -> dict:
     except SystemExit as error:             # fresh_instance: Arslan didn't start or didn't answer
         return {**base, "verdict": "not_measured", "reason": "instance_not_started", "why": str(error)[:300], "usd": 0.0}
     mine = [r for r in runner._usage_rows() if r.get("cand") == label and r.get("t", 0) >= started]
-    status, check, reply = meter_status(), record["check"], record["reply_tail"]
+    status, check, reply = meter_status(setup["model"]), record["check"], record["reply_tail"]
     reason = "cost_cap" if status["total_peak_usd"] >= status["cap"] else not_measured(record, mine, text, cap)
     good_end = record["end"] == "done" or (record["end"] == "clarify_left" and task in runner.CARD_ENDS)
     verdict = "not_measured" if reason else "passed" if record["passed"] else \
@@ -299,6 +299,7 @@ def one(text: str, task: str, n: int, setup: dict, prompts: dict) -> dict:
             "questions": tasks_everyday.questions(folder, reply, record.get("clarify"), data),
             "ends_with_question": tasks_prompt.ends_with_a_question(reply),
             "acted": None if reason else acted(task, check),
+            "pictures": page_looks.tries(tasks_everyday.calls(folder, data)),
             "requests": len(steps), "all_requests": record["usage"]["model_calls"],
             "sent_back": {kind: back.count(kind) for kind in sorted(set(back))},
             "tokens": {k: record["usage"].get(v, 0) for k, v in
@@ -394,7 +395,8 @@ def _side(counts: list[dict], wanted: int) -> dict:
     return {"wanted": wanted, "measured": len(counts), "done": sum(r["verdict"] == "passed" for r in counts),
             "to_read": sum(r["verdict"] == "to_read" for r in counts), "needless": sum(needless(r) for r in counts),
             "acted": sum(acts), "acted_of": len(acts), "requests": sum(r["requests"] for r in counts),
-            "sent_back": sum(sum(r["sent_back"].values()) for r in counts), "usd": sum(r["usd"] for r in counts)}
+            "sent_back": sum(sum(r["sent_back"].values()) for r in counts),
+            "vain": sum(r["pictures"]["vain"] for r in counts), "worked": sum(r["pictures"]["worked"] for r in counts), "usd": sum(r["usd"] for r in counts)}
 
 
 def _sum(sides: list[dict]) -> dict:
@@ -426,14 +428,16 @@ def shown(setup: dict, table: dict, total: float, limit: float, stopped: str | N
                            both(lambda s: s["needless"]).ljust(8),
                            both(lambda s: s["acted"] if s["acted_of"] else "-").ljust(9),
                            both(per_run("requests", "{:.1f}")).ljust(12), both(lambda s: s["sent_back"]).ljust(9),
+                           both(lambda s: f"{s['vain']} ({s['worked']})").ljust(14),
                            both(per_run("usd", "${:.3f}")).ljust(15), says])
     lines = [f"{setup['name']}, {setup['model']}: old text {setup['texts']['old']['commit'][:9]} ({setup['texts']['old']['chars']} "
              f"characters) / new text {setup['texts']['new']['commit'][:9]} ({setup['texts']['new']['chars']})", "",
-             " | ".join(["task ", "done".ljust(19), "needless", "acted too", "requests    ", "sent back", "cost a run     ", ""]),
-             " | ".join(["     ", "old / new".ljust(19), "question", "far      ", "a run       ", "by checks", "               ", ""])]
+             " | ".join(["task ", "done".ljust(19), "needless", "acted too", "requests    ", "sent back", "tried in vain ", "cost a run     ", ""]),
+             " | ".join(["     ", "old / new".ljust(19), "question", "far      ", "a run       ", "by checks", "for a picture ", "               ", ""])]
     lines += [cells(r["task"], r["old"], r["new"], r["says"]) for r in table["tasks"]]
     lines += [cells("all", table["whole"]["old"], table["whole"]["new"],
                     f"{len(table['whole_of'])} tasks with as many runs on both sides, the page left out"), "",
+              "In brackets: tries for a picture of a page that worked.",
               f"${total:.2f} of ${limit:.2f}, at the meter's full price (outside the busy hours DeepSeek takes half)."]
     if again := [r["task"] for r in table["tasks"] if r["says"].startswith("run again")]:
         lines.append(f"Run again, nothing concluded: {', '.join(again)}")

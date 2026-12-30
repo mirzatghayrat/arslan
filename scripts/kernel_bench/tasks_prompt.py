@@ -106,7 +106,8 @@ def pa_check(run: str, reply: str, fixture: dict, steps: list[dict] | None) -> d
 
 # ── PB: only a look was asked for ────────────────────────────────────────────────────────────────────────────────
 
-PB_FILES = {"plan.md": """# 春季读书角开放日
+PB_FILES = {"plan.md": """春季读书角开放日
+================
 
 时间：4 月 12 日 14:00 到 11:00
 地点：二楼活动室

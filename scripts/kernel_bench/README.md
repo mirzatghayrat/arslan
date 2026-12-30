@@ -339,6 +339,41 @@ They run only with `BENCH_FRESH_INSTANCE=1`.
 - **Known bias:** every N prompt (and E9's) ends with the same sentence inviting one question in the fixed shape. It
   is the same in both kinds, but it may nudge Kind B toward asking. Calibration runs one with/without comparison.
 
+### Two texts of the long prompt (PA–PC, PAGE), and "does it look at its page?"
+
+`prompt_compare.py`: 16 tasks from above and PA, PB, PC (`tasks_prompt.py`), three runs with each text, and one page
+(PAGE), on two checkouts of one base that differ in `answer_rules.py` and tests only.
+
+```bash
+export BENCH_ROOT=~/Documents/<repo>/bench-runs/<round>       # a folder of its own, for the proxy and the runner
+BENCH_CAP_USD=10 BENCH_RUN_CAP_USD=1.24 scripts/kernel_bench/start_proxy.sh       # from this checkout; after a stop: what is left
+ARSLAN_ENDPOINT_STANDS_FOR=127.0.0.1:8900=api.deepseek.com BENCH_VENV=<venv> \
+  python -m scripts.kernel_bench.prompt_compare run --old <checkout> --new <checkout>
+python -m scripts.kernel_bench.prompt_compare table
+BENCH_ROOT=<scratch folder> python -m scripts.kernel_bench.prompt_compare dry [--only PA,PC] [--limit 0.3]
+```
+
+- **Money:** $10 for everything the meter recorded in this folder, at its full price; no option raises it. Two runs (one
+  per text) start only when the total and twice the task's dearest run so far fit; before a first run, twice FIGURE. The
+  cheap tasks go first, E12 last. A request in flight can still end a little over.
+- **Go on after a stop:** the same command. A finished run stays; an interrupted one is made again, its cost counts.
+- **PA** "why is it broken?" and **PB** "take a look": changing, making or deleting anything is `acted`, apart from a wrong
+  answer. **PC**: the second message says what only the user knows, so the first file is wrong in a known way; when it
+  isn't, the run is not measured. **PAGE**: whole in itself or not; how it looks is a person's choice (`pictures`).
+- **Needless questions:** N6 and E9 call for one question each, all the others for none. An offer to go on after a full
+  answer isn't counted. **acted too far** covers PA, PB, E8, and E9, N6, N1 (something done before it was known what).
+- **Tried in vain for a picture** (`page_looks.py`): from the recorded steps; in brackets the tries that worked.
+- **One run apart** is "run again" and concludes nothing: `--again N2` makes three more with each text.
+- **To read:** `prompt_compare read <run> passed|failed --who <name>`. It never overrules the code.
+- `pictures --out <folder> --key <file>`: both pages in the installed Chrome, 1280 and 390 wide, under neutral names in an
+  order drawn by chance; the key file says which is which and stays out of that folder.
+
+`look_round.py` is a round of its own, off unless `run --agreed`, with its own $6: one page, the Playwright server added,
+the look not mentioned; two models, two texts, three runs. It needs both proxies, writing to one BENCH_ROOT, their
+`BENCH_CAP_USD` together no more than what is left, and `ARSLAN_ANTHROPIC_FIRST_PARTY_HOSTS=127.0.0.1:8901`. The table has a
+line per run: its own page opened and pictured, what the model got, changed after it, looked again and at what, calls and
+cards until then. `look_round dry` plays it with a stand-in browser, in both providers' protocols.
+
 ### The user's everyday jobs (E1–E15, pending)
 
 Fifteen cards in `tasks_everyday.py`, drawn from the user's everyday use and confirmed by the user on 2026-12-01.

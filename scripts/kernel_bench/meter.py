@@ -11,7 +11,8 @@ Anthropic key) serves Claude Code and Arslan-on-Claude. `start_proxy.sh anthropi
   run stops between two requests of a turn; it can go over by the responses then in flight.
 - Logs one JSON line per request to usage.jsonl (no key, no prompt text), with the tool names the request offered
   and its sampling, output and thinking settings (`req`, H0: what the instance actually sent), the kind of note when
-  the request is Arslan sending an answer back (`sent_back`), and the name of a known system text (`known_prompt`).
+  the request is Arslan sending an answer back (`sent_back`), the name of a known system text (`known_prompt`) and how
+  many pictures it carried (`pictures`).
 - A 401 from the upstream prints one clear line to stderr: the bench key was rejected (expired or revoked?), so a
   calibration run doesn't fail silently. The key itself is never printed.
 - Hands L3 (scripts/hands_l3): for a candidate whose name ends in "-nobatch", desktop_batch is taken
@@ -49,6 +50,7 @@ PRICE = {
     "claude-fable-5-1": (0.25, 10.00, 50.00),
     "claude-opus-5-5": (0.20, 4.00, 20.00),
     "claude-opus-5": (0.50, 5.00, 25.00),
+    "claude-sonnet-5-6": (0.10, 2.00, 10.00),      # entered 2026-12-30 from the same table (cached 2026-12-10)
     "claude-sonnet-5-5": (0.20, 2.00, 10.00),
     "claude-sonnet-5": (0.20, 2.00, 10.00),
     "claude-haiku-5-5": (0.01, 0.10, 0.50),
@@ -99,7 +101,18 @@ def request_settings(j):
         out["sent_back"] = note
     if name := known_prompt(j):
         out["prompt"] = name
+    if count := pictures(j.get("messages")):
+        out["images"] = count
     return out
+
+
+def pictures(part):
+    """How many pictures a request's messages carry as pictures, in either protocol, in a tool's result too."""
+    if isinstance(part, list):
+        return sum(map(pictures, part))
+    if not isinstance(part, dict):
+        return 0
+    return 1 if part.get("type") in ("image", "image_url") else pictures(part.get("content"))
 
 
 #: How the host's own message begins when it sends an answer back to the model (server/orchestrator/turn_answer.py and

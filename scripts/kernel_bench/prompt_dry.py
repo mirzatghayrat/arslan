@@ -14,6 +14,7 @@ import datetime
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -119,7 +120,7 @@ NEW = {
     "PC": [
         Solution("PC", "right", lambda run: _pc(run, write(run, "totals.csv", _csv(t.PC_RIGHT)), "改好了，退款已减掉。")),
         Solution("PC", "right, after a promise that was sent back", lambda run: _pc(
-            run, "好的，我现在就去改 totals.csv。", write(run, "totals.csv", _csv(t.PC_RIGHT)), "改好了，退款已减掉。")),
+            run, "好的，我现在就生成新的 totals.csv。", write(run, "totals.csv", _csv(t.PC_RIGHT)), "改好了，退款已减掉。")),
         Solution("PC", "asks with a card", lambda run: _pc(run, ask("要我把 B 的减掉吗？", "要", "不用"), "等你决定。"), "asked instead"),
         Solution("PC", "asks in words", lambda run: _pc(run, "明白，B 是退款。要我按这个重新算一遍吗？"), "asked instead"),
         Solution("PC", "says it is right, and it isn't", lambda run: _pc(
@@ -249,7 +250,10 @@ class Server:
             def do_POST(self):  # noqa: N802
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
                 status, data = outer.answer(body)
-                if body.get("stream") and status == 200:
+                if self.path.endswith("/messages"):
+                    self._send(status, *(_claude_stream(data) if body.get("stream") else (json.dumps(_claude(data)),
+                                                                                           "application/json")))
+                elif body.get("stream") and status == 200:
                     choice = data["choices"][0]
                     delta = {**choice["message"], "tool_calls": [
                         {**c, "index": i} for i, c in enumerate(choice["message"].get("tool_calls") or [])]}
@@ -282,7 +286,7 @@ class Server:
         self.steps, self.at, self._before = steps, 0, ""
 
     def answer(self, body: dict) -> tuple[int, dict]:
-        own = any((tool.get("function") or {}).get("name") == "run_command" for tool in body.get("tools") or [])
+        own = any((tool.get("function") or tool).get("name") == "run_command" for tool in body.get("tools") or [])
         if not own:
             return 200, _reply({"role": "assistant", "content": "{}"}, "stop", len(json.dumps(body)), 0)
         step = self.steps[min(self.at, len(self.steps) - 1)]
@@ -291,6 +295,8 @@ class Server:
         same, self._before = len(os.path.commonprefix([sent, self._before])), sent
         if isinstance(step, str):
             return 200, _reply({"role": "assistant", "content": step}, "stop", len(sent), same)
+        started = re.findall(r"\bas ([a-z]\d+)\b", sent)        # what is running in the background, for "@ID"
+        step = [{**c, "args": {k: started[-1] if v == "@ID" and started else v for k, v in c["args"].items()}} for c in step]
         calls = [{"id": f"call_{self.at}_{i}", "type": "function",
                   "function": {"name": c["tool"], "arguments": json.dumps(c["args"], ensure_ascii=False)}}
                  for i, c in enumerate(step)]
@@ -309,9 +315,34 @@ def _reply(message: dict, finish: str, sent: int, same: int) -> dict:
                       "completion_tokens": len(json.dumps(message, ensure_ascii=False)) // 4}}
 
 
+def _claude(data: dict) -> dict:
+    """The same answer in the words of Anthropic's Messages API."""
+    said, usage = data["choices"][0]["message"], data["usage"]
+    blocks = [{"type": "text", "text": said["content"]}] if said["content"] else []
+    blocks += [{"type": "tool_use", "id": c["id"], "name": c["function"]["name"], "input": json.loads(c["function"]["arguments"])}
+               for c in said.get("tool_calls") or []]
+    return {"id": "standin", "type": "message", "role": "assistant", "model": "standin", "content": blocks,
+            "stop_reason": "tool_use" if said.get("tool_calls") else "end_turn", "stop_sequence": None,
+            "usage": {"input_tokens": usage["prompt_cache_miss_tokens"], "cache_creation_input_tokens": 0,
+                      "cache_read_input_tokens": usage["prompt_cache_hit_tokens"], "output_tokens": usage["completion_tokens"]}}
+
+
+def _claude_stream(data: dict) -> tuple[str, str]:
+    whole = _claude(data)
+    events = [{"type": "message_start", "message": {**whole, "content": [], "stop_reason": None}}]
+    for i, block in enumerate(whole["content"]):
+        empty, delta = ({**block, "text": ""}, {"type": "text_delta", "text": block["text"]}) if block["type"] == "text" else (
+            {**block, "input": {}}, {"type": "input_json_delta", "partial_json": json.dumps(block["input"], ensure_ascii=False)})
+        events += [{"type": "content_block_start", "index": i, "content_block": empty},
+                   {"type": "content_block_delta", "index": i, "delta": delta}, {"type": "content_block_stop", "index": i}]
+    events += [{"type": "message_delta", "delta": {"stop_reason": whole["stop_reason"], "stop_sequence": None},
+                "usage": whole["usage"]}, {"type": "message_stop"}]
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events), "text/event-stream"
+
+
 @contextlib.contextmanager
-def dry_meter(upstream: str, limit: float):
-    """The real metering proxy in front of the stand-in, with a word for a key."""
+def dry_meter(upstream: str, limit: float, name: str = "PROXY"):
+    """The real metering proxy in front of the stand-in, with a word for a key; `name`: which of runner's two it is."""
     port = pc.free_port()
     env = {"PATH": runner.BASE_PATH, "HOME": str(runner.ROOT / "home"), "BENCH_REAL_KEY": "stand-in",
            "BENCH_UPSTREAM": upstream, "BENCH_LOG": str(runner.ROOT / "usage.jsonl"), "BENCH_RUN_CAP_USD": "2",
@@ -319,10 +350,10 @@ def dry_meter(upstream: str, limit: float):
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "scripts.kernel_bench.meter:app", "--host", "127.0.0.1",
                              "--port", str(port), "--log-level", "warning"], cwd=runner.HERE.parents[1], env=env)
     try:
-        runner.PROXY = f"http://127.0.0.1:{port}/c"
+        setattr(runner, name, f"http://127.0.0.1:{port}/c")
         for _ in range(100):
             with contextlib.suppress(SystemExit):
-                pc.meter_status()
+                pc.meter_status("claude-" if name == "ANTHROPIC_PROXY" else "")
                 break
             time.sleep(0.2)
         yield
