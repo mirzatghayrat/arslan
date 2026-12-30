@@ -366,6 +366,27 @@ async def test_a_failed_certificate_check_offers_its_card_only_while_the_switch_
     assert [f["kind"] for f in await trusted_devices.offer("c1", "run_command", result, [])] == cards
 
 
+#: rustup's own words, in the sandbox with the switch off (a real run, v0.1.71).
+RUSTUP = ("error: could not download file from 'https://static.rust-lang.org/dist/channel-rust-stable.toml.sha256' to '/h/.rustup/tmp/x_file': "
+          "error downloading file: error sending request for url (https://static.rust-lang.org/dist/channel-rust-stable.toml.sha256): "
+          "client error (Connect): invalid peer certificate: ")
+
+
+@pytest.mark.parametrize("cause,ours", [
+    ('Other(OtherError("OSStatus -26276: -26276"))', True),
+    ("UnknownIssuer", False), ("Expired", False), ("NotValidForName", False), ("Revoked", False),          # the site's fault
+    ('certificate not valid for name "a.example"; certificate is only valid for DnsName("b.example")', False),
+    ("UnknownIssuer\nerror: keychain: OSStatus -50", False)])                                              # another line's
+async def test_rusts_verifier_offers_the_card_only_where_macos_couldnt_answer(monkeypatch, tmp_path, cause, ours):
+    async def off():
+        return False
+    monkeypatch.setattr(terminal_exec, "trust_service_allowed", off)
+    result = {"ok": False, "exit_code": 1, "stdout": "", "stderr": RUSTUP + cause + "\n", "sandbox": "workspace"}
+    terminal_exec.explain(result, cwd=tmp_path, closed=[], mode="workspace", timed_out=False, command="rustup update")
+    assert ("Allow system certificate checks in the sandbox" in result.get("note", "")) is ours
+    assert [f["kind"] for f in await trusted_devices.offer("c1", "run_command", result, [])] == ["certificates"] * ours
+
+
 async def test_the_tool_loop_shows_the_card_and_the_model_never_sees_it(execution_db, monkeypatch):
     from server.orchestrator import tool_loop
     from server.orchestrator.turn_state import ToolTurn

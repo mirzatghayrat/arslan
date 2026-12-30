@@ -1985,10 +1985,12 @@ def proxy_refused(result: dict) -> bool:
 
 
 #: SBX-6a: the certificate errors a tool prints when Security.framework can't reach the trust service (URLSession
-#: and Swift, Xcode's tools, Go on macOS), which only the user's setting opens (`_TRUST_SERVICE`).
+#: and Swift, Xcode's tools, Go on macOS, v0.1.71: rustup and other Rust programs), which only the user's setting opens
+#: (`_TRUST_SERVICE`). Rust's own words for a site's fault (`invalid peer certificate: Expired`) carry no OSStatus.
 _TRUST_SERVICE_FAILED = re.compile(r"NSURLErrorDomain[^\n]*-120[0-6]|NSURLErrorServerCertificate|"
                                    r"kCFStreamErrorDomainSSL|errSSL[A-Za-z]+|SecTrust[A-Za-z]*(?:Evaluate|failed)|"
-                                   r"x509: OSStatus -?\d+|The certificate for this server is invalid", re.I)
+                                   r"x509: OSStatus -?\d+|invalid peer certificate: [^\n]*OSStatus -\d+|"
+                                   r"The certificate for this server is invalid", re.I)
 #: v0.1.66-beta.4: and the ones Apple's /usr/bin/curl (exit 60) and the Command Line Tools' or Xcode's python3 print.
 #: SBX-6a assumed their own CA bundles; measured on beta.3, both check certificates through macOS's
 #: `com.apple.TrustEvaluationAgent`, closed then, so every HTTPS fetch of theirs failed here with no note.
