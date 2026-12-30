@@ -47,6 +47,8 @@ const STATES: Record<string, () => void> = {
   unclear: () => { for (let i = 0; i < 3; i++) line({ t: 'error', code: 'recognition-failed', msg: '' }); },
   deaf: () => line({ t: 'state', hearing: false }),
   google: () => line({ t: 'notice', code: 'google_failed' }),
+  limit: () => line({ t: 'notice', code: 'google_limit' }),
+  server: () => line({ t: 'notice', code: 'server_failed' }),
   window: () => line({ t: 'hangup', why: 'window' }),
   denied: () => line({ t: 'error', code: 'mic-denied', msg: '' }),
 };

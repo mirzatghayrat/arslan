@@ -95,7 +95,7 @@ NATIVE: dict[str, dict[str, str]] = {
         "label": "Anthropic Claude",
         "provider": "anthropic",
         "base_url": "",
-        "default_model": "claude-sonnet-5-5",   # ⓪Plan 2026-11-03: new configs only; existing ones keep theirs
+        "default_model": "claude-sonnet-5-6",   # new configs only; existing ones keep theirs. Same price as 5.5
     },
     "gemini": {
         "label": "Google Gemini",

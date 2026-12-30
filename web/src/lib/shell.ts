@@ -91,6 +91,16 @@ export async function tellCall(command: string, args?: Record<string, unknown>):
   await shell.invoke(command, args);
 }
 
+/** A speech server of his own (desktop/src-tauri/src/speech_server.rs). `name`: what the one there calls itself, else the one he
+ * answered for; `said`: what he answered for that name; `too_long`: his account's name is, so there can be none. */
+export interface SpeechServer { name: string | null; up: boolean; said: boolean | null; too_long: boolean }
+
+/** "look" only looks. "call", as one begins, and "use" have macOS ask him, where there is something to ask; "off" takes it back.
+ * No yes can be given from here. Null outside the Mac's window. */
+export async function speechServer(act: "look" | "call" | "use" | "off"): Promise<SpeechServer | null> {
+  return ((await tauri()?.invoke("voice_speech_server", { act })) ?? null) as SpeechServer | null;
+}
+
 /** The lines of the call's helper, one JSON object each. */
 export function subscribeCall(cb: (line: string) => void): Promise<() => void> {
   return listenShell("voice://conv", (payload) => { if (typeof payload === "string") cb(payload); });

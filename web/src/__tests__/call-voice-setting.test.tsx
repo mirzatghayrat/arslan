@@ -21,7 +21,7 @@ async function show(configId: string, offered: unknown = KEYS) {
 describe("the voice of a call", () => {
   afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-  it("is this Mac's own until he picks a key, and says before that what Google would get", async () => {
+  it("is the default until he picks a key, and says before that what Google would get", async () => {
     const onChange = await show("");
     await screen.findByText("settings.callVoiceGoogle:Mine");
     expect((screen.getByTestId("call-voice") as HTMLSelectElement).value).toBe("");
@@ -44,10 +44,29 @@ describe("the voice of a call", () => {
     expect(onChange).toHaveBeenLastCalledWith({ voiceGoogleConfigId: "" });
   });
 
-  it("shows the Mac's own voice when the key is gone or none is there", async () => {
+  it.each([["limit", "settings.callVoiceLimit"], ["failed", "settings.callVoiceFailed"]])("says why the last call changed its voice, while Google's is picked: %s", async (changed, text) => {
+    await show("3", { ...KEYS, chosen: 3, changed });
+    expect(await screen.findByTestId("call-voice-changed")).toHaveTextContent(text);
+    cleanup();
+    await show("", { ...KEYS, changed });
+    await screen.findByText("settings.callVoiceGoogle:Mine");
+    expect(screen.queryByTestId("call-voice-changed")).toBeNull();
+  });
+
+  it("says nothing of it when the last call kept its voice", async () => {
+    await show("3", { ...KEYS, chosen: 3, changed: null });
+    await screen.findByTestId("call-voice-name");
+    expect(screen.queryByTestId("call-voice-changed")).toBeNull();
+  });
+
+  it("has nothing to pick without a key, and says behind Details what one is for", async () => {
     await show("9", { keys: [], voices: ["Kore"], chosen: null });
-    await screen.findByText("settings.callVoiceNoKey");
-    expect((screen.getByTestId("call-voice") as HTMLSelectElement).value).toBe("");
+    expect(await screen.findByTestId("call-voice-default")).toHaveTextContent("settings.callVoiceDefault");
+    expect(screen.queryByTestId("call-voice")).toBeNull();
+    expect(screen.getByText("settings.callVoiceNoKey")).not.toBeVisible();
+    fireEvent.click(screen.getByText("settingsPage.explain"));
+    expect(screen.getByText("settings.callVoiceNoKey")).toBeVisible();
+    expect(screen.getByText("settings.callVoiceDesc")).toBeVisible();
   });
 
   it("shows the choice that holds, not the number of a key that is gone and that a new one got", async () => {
@@ -59,7 +78,7 @@ describe("the voice of a call", () => {
     expect((screen.getByTestId("call-voice") as HTMLSelectElement).value).toBe("3");
   });
 
-  it("asks again when a key is deleted while Settings is open, and shows the Mac's own voice then", async () => {
+  it("asks again when a key is deleted while Settings is open, and shows the default then", async () => {
     apiMock.getVoiceOptions.mockResolvedValue({ ...KEYS, chosen: null });
     const at = (configs: string, configId: string) => <CallVoice configs={configs} configId={configId} voice="" onChange={vi.fn()} />;
     const { rerender } = render(at("3,5", ""));
@@ -96,7 +115,7 @@ describe("the voice of a call", () => {
   it.each([
     ["doesn't answer", () => Promise.reject(new Error("x"))],
     ["answers something else", () => Promise.resolve({})],
-  ])("says that it isn't known when the server %s, and leaves the way back to the Mac's voice", async (_case, answer) => {
+  ])("says that it isn't known when the server %s, and leaves the way back to the default", async (_case, answer) => {
     apiMock.getVoiceOptions.mockImplementation(answer);
     const onChange = vi.fn();
     render(<CallVoice configId="3" voice="" onChange={onChange} />);
@@ -108,7 +127,7 @@ describe("the voice of a call", () => {
     expect(onChange).toHaveBeenCalledWith({ voiceGoogleConfigId: "" });
   });
 
-  it("is stored as the key's id, empty for the Mac's own voice", () => {
+  it("is stored as the key's id, empty for the default", () => {
     expect(toUiSettings({} as never).voiceGoogleConfigId).toBe("");
     expect(toBackendSettingsPatch({ voiceGoogleConfigId: "", voiceGoogleVoice: "Puck" }))
       .toEqual({ voice_google_config_id: "", voice_google_voice: "Puck" });

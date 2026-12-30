@@ -39,6 +39,7 @@ MESSAGES = {
         "stream_unverified_note": "Note: part of the answer above couldn’t be checked, so it may not be right.",  # K8a (#694 review)
         "voice_on_screen": "That part is on the screen.",  # said in a call
         "voice_changed": "My voice stopped working. This is the Mac's own voice from here on.",
+        "voice_limit": "Google's usage limit is reached. This is the Mac's own voice from here on.",
         "voice_hello": "I'm here, go ahead.",
         "voice_still_there": "Are you still there?",
         "voice_hanging_up": "I'll hang up now. Call me when you need me.",
@@ -181,6 +182,7 @@ MESSAGES = {
         "stream_unverified_note": "注：上面的回答有一部分没能核实，可能不对。",  # K8a (#694 review)
         "voice_on_screen": "这部分在屏幕上。",
         "voice_changed": "我原来的声音出了问题，后面先用系统的声音说。",
+        "voice_limit": "Google 的用量到上限了，后面先用系统的声音说。",
         "voice_hello": "在呢，说吧。",
         "voice_still_there": "还在吗？",
         "voice_hanging_up": "那我先挂了，要我就再打。",
@@ -316,6 +318,7 @@ MESSAGES = {
         "stream_unverified_note": "注：上の回答の一部は確認できなかったため、正しくない可能性があります。",  # K8a (#694 review)
         "voice_on_screen": "その部分は画面にあります。",
         "voice_changed": "これまでの声が出なくなりました。ここからは Mac の声で話します。",
+        "voice_limit": "Google の利用上限に達しました。ここからは Mac の声で話します。",
         "voice_hello": "はい、どうぞ。",
         "voice_still_there": "まだそこにいますか？",
         "voice_hanging_up": "では、いったん切りますね。必要になったらまた呼んでください。",
@@ -451,6 +454,7 @@ MESSAGES = {
         "stream_unverified_note": "Nota: una parte de la respuesta anterior no se pudo comprobar, así que puede no ser correcta.",  # K8a (#694 review)
         "voice_on_screen": "Esa parte está en la pantalla.",
         "voice_changed": "Mi voz ha dejado de funcionar. A partir de ahora hablo con la voz del Mac.",
+        "voice_limit": "Se ha alcanzado el límite de uso de Google. A partir de ahora hablo con la voz del Mac.",
         "voice_hello": "Aquí estoy, dime.",
         "voice_still_there": "¿Sigues ahí?",
         "voice_hanging_up": "Cuelgo por ahora. Llámame cuando me necesites.",
@@ -586,6 +590,7 @@ MESSAGES = {
         "stream_unverified_note": "Hinweis: Ein Teil der Antwort oben ließ sich nicht prüfen und ist vielleicht nicht richtig.",  # K8a (#694 review)
         "voice_on_screen": "Dieser Teil steht auf dem Bildschirm.",
         "voice_changed": "Meine Stimme ist ausgefallen. Ab jetzt spreche ich mit der Stimme des Mac.",
+        "voice_limit": "Das Nutzungslimit bei Google ist erreicht. Ab jetzt spreche ich mit der Stimme des Mac.",
         "voice_hello": "Ich bin da, sprich ruhig.",
         "voice_still_there": "Bist du noch da?",
         "voice_hanging_up": "Dann lege ich jetzt auf. Ruf einfach wieder an.",
@@ -721,6 +726,7 @@ MESSAGES = {
         "stream_unverified_note": "Remarque : une partie de la réponse ci-dessus n’a pas pu être vérifiée ; elle n’est peut-être pas juste.",  # K8a (#694 review)
         "voice_on_screen": "Cette partie est à l’écran.",
         "voice_changed": "Ma voix ne marche plus. À partir de maintenant, je parle avec celle du Mac.",
+        "voice_limit": "La limite d’utilisation de Google est atteinte. À partir de maintenant, je parle avec la voix du Mac.",
         "voice_hello": "Je t’écoute.",
         "voice_still_there": "Tu es toujours là ?",
         "voice_hanging_up": "Je raccroche pour l’instant. Rappelle-moi quand tu veux.",
