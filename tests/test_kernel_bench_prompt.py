@@ -33,6 +33,7 @@ def _root(tmp_path, monkeypatch):
         monkeypatch.delenv(name)
     monkeypatch.setattr(rb, "product_limits", lambda: {"requests": 90, "tokens": 1_800_000})
     monkeypatch.setattr(rb, "product_waits", lambda: {"streamed": 90.0, "whole": 300.0})
+    monkeypatch.setattr(pc, "between", lambda texts: SETUP["between"])
     yield
     tasks_everyday.stop_all()
 
@@ -320,6 +321,23 @@ def test_the_checkouts_may_differ_in_the_text_and_in_tests_only(tmp_path, _pytho
     refused(new, "aren't committed")
 
 
+def test_the_record_holds_what_the_two_differ_in_and_the_table_says_it_from_there(tmp_path, _python, monkeypatch):
+    monkeypatch.setattr(pc, "between", BETWEEN)
+    old, new = _repo(tmp_path / "a", "One text"), _repo(tmp_path / "b", "Another text")
+    pc.start(pc.checkouts(old, new), "c", "deepseek-v4-pro", [])
+    kept = json.loads(pc.setup_file().read_text())
+    assert kept["between"] == {"files": [pc.RULES], "diff": "\n".join([
+        f"--- old/{pc.RULES}", f"+++ new/{pc.RULES}", "@@ -1 +1 @@", "-ANSWER_STABLE_PREFIX = 'One text'",
+        "+ANSWER_STABLE_PREFIX = 'Another text'"])}
+    assert (kept["texts"]["old"]["path"], kept["texts"]["new"]["path"]) == (str(old.resolve()), str(new.resolve()))
+    assert f"\nThe two differ in this one file: {pc.RULES}.\n" in pc.shown(kept, pc.compared(kept, []), 0, 10)
+    more = _repo(tmp_path / "c", "Another text", **{"tests/test_a.py": "x = 1\n"})
+    got = BETWEEN(pc.checkouts(old, more))
+    assert got["files"] == [pc.RULES, "tests/test_a.py"] and "+x = 1" in got["diff"]
+    assert pc.differ_in({"between": got}) == f"The two differ in this one file: {pc.RULES}, and in 1 under tests/."
+    assert "these files: a.py, b.py." in pc.differ_in({"between": {"files": ["a.py", "b.py"]}})
+
+
 def test_a_text_read_from_another_checkout_is_refused(tmp_path, _python, monkeypatch):
     repo = _repo(tmp_path / "a", "One text")
     shutil.rmtree(repo / "server")
@@ -429,7 +447,9 @@ def test_the_proxy_may_let_through_no_more_than_is_left():
 # ── the runs ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 SETUP = {"name": "c", "model": "deepseek-v4-pro", "again": [], "settings": "", "policy": "",
+         "between": {"files": [pc.RULES], "diff": "-a\n+b"},
          "texts": {k: {"path": f"/{k}", "commit": k * 14, "chars": 1, "sha256": k} for k in pc.TEXTS}}
+BETWEEN = pc.between
 
 
 def _row(text: str, task: str, n: int, verdict: str = "passed", reason=None, **more) -> dict:

@@ -388,6 +388,17 @@ python -m scripts.kernel_bench.prompt_compare table
 BENCH_ROOT=<scratch folder> python -m scripts.kernel_bench.prompt_compare dry [--only PA,PC] [--limit 0.3]
 ```
 
+Both checkouts are the new text's commit; the old one gets the old text's file back, as one local commit:
+
+```bash
+git worktree add --detach <new> <commit>; git worktree add --detach <old> <commit>
+git -C <old> checkout "$(git merge-base origin/main <commit>)" -- server/orchestrator/answer_rules.py
+git -C <old> commit -m "The old long prompt, for the comparison"
+```
+
+What the two differ in, names and diff, is in the round's record (`prompt-compare.json`) before the first run, and the table
+says it from there.
+
 What the paid rounds share (`round_base.py`):
 
 - **What fails a run** besides its checker: 120 answered requests of its own turn (for each message it is sent), the same
