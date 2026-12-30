@@ -22,10 +22,11 @@ from server.services import root_pin, run_later
 MOST = 5
 #: The longest path a card shows whole.
 _SHOWN = 1000
-#: The shared caches whose variable points into Arslan's own cache for the command (`command_sandbox.CACHE_ENV`), and the
-#: two with folders of their own in ~/Library/Caches: written from the sandbox, a program outside would install from them.
-#: Any other folder in ~/Library/Caches is one tool's own and can open.
-_REDIRECTED = (".cache", ".npm", "Library/Caches/pip", "Library/Caches/go-build")
+#: The folders that each of `command_sandbox.CACHE_ENV` stands for: a command has that tool's cache in Arslan's own, and
+#: what it wrote here a program outside would install from. A shared cache folder never opens whole; any other folder in
+#: one is one tool's own and can.
+_REDIRECTED = {"npm_config_cache": (".npm",), "XDG_CACHE_HOME": (), "UV_CACHE_DIR": (".cache/uv",),
+               "PIP_CACHE_DIR": (".cache/pip", "Library/Caches/pip"), "GOCACHE": (".cache/go-build", "Library/Caches/go-build")}
 
 
 @dataclass(frozen=True)
@@ -63,7 +64,7 @@ def _never(closed: Iterable[Path]) -> list[Path]:
         *cs._arslan_spellings(), *cs.arslan_protected(), *cs.restore_folders(), *cs.cap6b_spellings(),
         *private_roots().values(), *closed, *map(Path, (*cs._SYSTEM_PLACES, "/System", "/dev")),
         *_home((*cs._NEVER_OPENED, *run_later.HOME_STARTUP_FILES, *run_later.HOME_STARTUP_FOLDERS,
-                *run_later.HOME_TOOL_FOLDERS, *_REDIRECTED, *(name for _app, names in cs._APP_DATA for name in names)))])
+                *run_later.HOME_TOOL_FOLDERS, *sum(_REDIRECTED.values(), ()), *(name for _app, names in cs._APP_DATA for name in names)))])
 
 
 def refusal(folder: Path, workspace: Path, *, closed: Iterable[Path] = ()) -> str | None:
@@ -87,8 +88,9 @@ def refusal(folder: Path, workspace: Path, *, closed: Iterable[Path] = ()) -> st
         signins = _spelled(_home((*cs._SECRETS, *cs._UNREAD_SECRETS)))
         if any(inside(form, signins) for form in forms):
             return "it holds a sign-in, which stays closed to commands in the sandbox"
-        # where a restore works, /Volumes and what a link to Arslan's data leads to: not themselves, but a folder in them opens
-        if holds([*never, *cs.arslan_links(), *_spelled([*cs._beside_the_data(), VOLUMES])]):
+        # the shared caches, where a restore works (by a link to Arslan's data too) and /Volumes: not themselves, but a
+        # folder in them opens
+        if holds([*never, *_spelled([*cs.shared_caches(), *cs._beside_the_data(), VOLUMES])]):
             return "it holds a place that stays closed to commands in the sandbox"
         if holds(p for p in signins if not any(workspace_paths._within(form, p.parent) for form in forms)):
             return "it holds more than one tool's folder, sign-ins among them"

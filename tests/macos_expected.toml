@@ -423,8 +423,8 @@ xfail = 0
 # nine ways to Arslan's own places, none of them opens nor a folder above one (9 cases), and a folder opened beside them
 # opens nothing of them, nor of what a restore makes there meanwhile (9 cases). Counted locally.
 ["server/sbx/test_write_also_kernel.py"]
-markers = 14
-cases = 41
+markers = 15
+cases = 42
 xfail = 0
 
 # v0.1.69: the files that hold only sign-ins, closed to commands at any depth of the work folder. The macOS job confirms.

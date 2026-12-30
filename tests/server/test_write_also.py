@@ -83,7 +83,7 @@ def _refused_by_the_profile(folder: Path, work: Path) -> str:
 def test_no_place_that_never_opens_nor_a_folder_in_one_builds_a_profile(home):
     for place in _never(home):
         for folder in (place, place / "x"):
-            if place in map(Path, ("/", "/Users", "/private", "/Volumes")) and folder != place:
+            if place in map(Path, ("/", "/Users", "/private", "/Volumes", home / ".cache")) and folder != place:
                 continue
             assert write_also.refusal(folder, home / "project") is not None, folder
         if str(place).startswith(str(home)):                       # as a folder that is there, so this is what refuses it
@@ -101,10 +101,10 @@ def test_nor_does_a_folder_that_holds_one_home_included(home):
                 break
             if write_also.refusal(above, home / "project") is None:
                 opens.add(str(above.relative_to(home)))
-    assert opens == {".appstoreconnect", ".cargo", ".composer", ".config/composer", ".docker", ".gem", ".huggingface", ".local/share/gem", ".pub-cache",
+    assert opens == {".appstoreconnect", ".cache/huggingface", ".cargo", ".composer", ".config/composer", ".docker", ".gem", ".huggingface", ".local/share/gem", ".pub-cache",
                      ".terraform.d", "Library/Application Support/dart", "Library/Application Support/pypoetry",
                      "Library/Preferences/.wrangler/config"}
-    for folder in (home, home / "Library", home / "Library/Application Support", home / "Library/Caches", home / ".config",
+    for folder in (home, home / "Library", home / "Library/Application Support", home / "Library/Caches", home / ".cache", home / ".config",
                    home / ".local/share", home.parent, Path("/")):
         folder.mkdir(parents=True, exist_ok=True)
         assert "isn't there" not in _refused_by_the_profile(folder, home / "project"), folder
@@ -434,8 +434,54 @@ def test_the_note_names_write_also_first_and_leaving_the_sandbox_only_without_it
     can = _explained(home, f"mkdir: {home}/.tool: Operation not permitted")
     assert f'write_also: ["{home}/.tool"]' in can["note"] and "outside_sandbox" not in can["note"]
     assert recovery_hints.hint_for("run_command", can) is None
-    cant = _explained(home, f"bash: {home}/.zshrc: Operation not permitted")
+    cant = _explained(home, "touch: /usr/local/bin/x: Operation not permitted")
     assert "write_also:" not in cant["note"] and "outside_sandbox: true" in cant["note"]
+
+
+@pytest.mark.parametrize("line", [
+    "/bin/sh: line 3: {h}/.zshrc: Operation not permitted", "error: could not write rcfile file: '{h}/.zshenv': Operation not permitted (os error 1)",
+    "Error: EPERM: operation not permitted, open '{h}/.bash_profile'", "tee: ~/.profile: Operation not permitted",
+    "PermissionError: [Errno 1] Operation not permitted: 'a.tmp' -> '{h}/.zprofile'", "zsh: operation not permitted: {h}/.bashrc",
+    "touch: {h}/.config/fish/conf.d/a.fish: Operation not permitted"])
+def test_a_held_startup_file_has_its_own_way_and_an_installer_a_switch(home, line):
+    """Leaving the sandbox isn't named for it: the whole installer would run again outside for one line in a file."""
+    note = _explained(home, line.format(h=home))["note"]
+    assert command_sandbox.PLACE_NOTE + command_sandbox.SWITCH_NOTE in note and "outside_sandbox" not in note, note
+
+
+@pytest.mark.parametrize("line", [
+    "touch: /usr/local/bin/x: Operation not permitted\nThen add this line to {h}/.zshrc",
+    "Error: EPERM: operation not permitted, mkdir '/opt/x' (see {h}/.zshrc)", "Read {h}/.zshrc first\nmkdir: /opt/x: Operation not permitted",
+    "mkdir: /opt/x: Operation not permitted, then edit {h}/.zshrc", "touch: {h}/.zshrc.tmp: Operation not permitted",
+    "cat: {h}/.ssh/id: Operation not permitted", "touch: {h}/Library/LaunchAgents/a: Operation not permitted"])
+def test_an_output_that_only_mentions_one_doesnt_get_that_note(home, line):
+    note = _explained(home, line.format(h=home))["note"]
+    assert command_sandbox.SWITCH_NOTE not in note and "outside_sandbox: true" in note, note
+
+
+def test_both_when_a_folder_was_refused_too(home):
+    note = _explained(home, f"bash: {home}/.zshrc: Operation not permitted\nmkdir: {home}/.tool: Operation not permitted")["note"]
+    assert note.index(command_sandbox.SWITCH_NOTE) < note.index(f'write_also: ["{home}/.tool"]') and "outside_sandbox" not in note
+
+
+async def test_a_folder_of_the_users_documents_that_an_output_names_opens_only_by_a_card_that_shows_it_whole(home):
+    """`offer` takes its folder from what a command printed: that puts words in the note, for the model."""
+    (home / "Documents/Taxes").mkdir(parents=True)
+    line = f"touch: {home}/Documents/Taxes/x: Operation not permitted"
+    assert f'write_also: ["{home}/Documents/Taxes"]' in _explained(home, line)["note"] and terminal_exec.WRITE_ALSO.get() == ()
+    settled, [card] = await _asked({"approved": False, "by": "mac"}, folders=(f"{home}/Documents/Taxes",))
+    assert f"For this command only, it may also write in {home}/Documents/Taxes" in card["reason"], card
+    assert _offer(home, line, closed=[home / "Documents"]) is None                 # with the setting off it isn't named
+
+
+def test_a_shared_cache_folder_never_opens_whole_and_one_tools_own_in_it_does(home):
+    assert set(write_also._REDIRECTED) == set(command_sandbox.CACHE_ENV)          # each has its cache in Arslan's own
+    named = sum(write_also._REDIRECTED.values(), ())
+    assert all(any(f"{name}/".startswith(f"{cache}/") for cache in command_sandbox._SHARED_CACHES) for name in named)
+    for name in (*named, *command_sandbox._SHARED_CACHES, ".npm/_cacache", ".cache/uv/x", "Library/Caches/PIP", ".cache/huggingface/token"):
+        assert write_also.refusal(home / name, home / "project") is not None, name
+    for name in (".cache/huggingface", ".cache/pre-commit", ".cache/pip-tools", "Library/Caches/ms-playwright"):
+        assert write_also.refusal(home / name, home / "project") is None, name
 
 
 def test_a_printed_path_opens_nothing(home):

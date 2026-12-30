@@ -2202,7 +2202,8 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
     bash couldn't write (D3), or a credential folder from `_SECRETS` (and the tool whose sign-in it holds,
     `SECRET_TOOLS`). `temp`, the run's own temp folder, is named where the command may write.
     `opens`: the protected places the user's click opened for this command; it was refused all the same. `offered`
-    (`write_also.offer`): the folder it was refused in, which a card can open; leaving the sandbox isn't named then."""
+    (`write_also.offer`): the folder it was refused in, which a card can open; leaving the sandbox isn't named then, nor
+    where it was refused a file that has a way of its own (`held_file`)."""
     if read_only:
         return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder "
                 + (f"({temp}, $TMPDIR)" if temp else "($TMPDIR)") + ", not even /tmp, and "
@@ -2238,7 +2239,7 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
                if trust else "")
             + " Find a way that works inside it if there is one."
             # #1072 review: another terminal refused (`terminal`, TERMINAL_NOTE follows): no offer to leave the sandbox
-            + ("" if terminal else WRITE_ALSO_WAY.format(folder=offered) if offered else
+            + ("" if terminal else WRITE_ALSO_WAY.format(folder=offered) if offered else "" if held_file(refused, opens, _real(workspace)) else
                " If it really has to run outside, run it again with outside_sandbox: true and a "
                "short why, which the user reads before deciding. That starts it over from the beginning, and whatever "
                "it already did stays.")
@@ -2271,11 +2272,36 @@ OPENED_NOTE = (" The user opened {places} for this command, for writing only and
                "the name is a link to another file.")
 
 
+#: For a file with a way of its own, after `PLACE_NOTE`: what stopped is most often a whole installer.
+SWITCH_NOTE = (" An installer usually has a switch to leave such files alone (see its --help): run it again with that one, "
+               "then change the file on its own as said above.")
+
+
+def held_file(output: str, opens=(), work: Path | None = None) -> str | None:
+    """The place that opens on a click by its own name (`HOME_PROTECTED`; not a sign-in) that a line of `output` says was
+    refused: right before or after the refusal, not one the line only mentions. None for one in `opens`, and for a tool's
+    folder that holds the working folder `work`, which isn't held there."""
+    home, near = os.path.realpath(Path.home()), "|".join(map(re.escape, {str(Path.home()), os.path.realpath(Path.home()), "~"}))
+    for entry in HOME_PROTECTED:
+        place = f"{home}/{entry}"
+        if (entry in _SECRETS or not opens_on_click(place) or place in map(str, opens)
+                or work is not None and _within([place], str(work))):
+            continue
+        path = rf"(?:{near})/{re.escape(entry)}(?:/[^'\"`’”:]*)?"
+        if re.search(rf"(?:^|[\s'\"`‘“]){path}['\"`’”]?:?\s*(?:\[Errno 1\] |EPERM: )?operation not permitted"
+                     rf"|operation not permitted(?: \(os error 1\))?[:,]?\s+(?:open|copyfile|rename|unlink|chmod|access|@ \w+ -)?\s*"
+                     rf"(?:['\"`‘“][^'\"`]*['\"`’”] -> )?['\"`‘“]?{path}['\"`’”]?\s*(?:$|\()", str(output or ""), re.I | re.M):
+            return entry
+    return None
+
+
 def _what_was_refused(refused: str, temp: str | None, opens=(), work: Path | None = None) -> str:
     """What the click opened (`opens`) comes first where a refused line names it or nothing else can be told; then S1-R1 (run 766): what the sandbox refused, named from its EPERM lines, and what to do next; "" when it isn't one
     of these. Since D3 (v0.1.66-beta.4) /tmp is writable, so a write there is no longer named (it was S1-R1's first
     case); a here-document bash couldn't write is (`HEREDOC_NOTE`)."""
     lines = [line for line in str(refused or "").splitlines() if _DENIED.search(line)]
+    if held := held_file(refused, opens, work):
+        return f" ~/{held} is held from sandboxed commands: other programs load it later." + PLACE_NOTE + SWITCH_NOTE
     said = HEREDOC_NOTE if _HEREDOC_REFUSED.search(str(refused or "")) else ""
     home = str(Path.home())
     names = [n for p in map(str, opens) for n in (p, *(f"{at}/{p[len(os.path.realpath(home)) + 1:]}" for at in ("~", home)))]

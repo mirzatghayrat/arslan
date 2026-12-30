@@ -137,19 +137,33 @@ UNREAD_HOSTS = frozenset({
     "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
 
 #: v0.1.69: hosts that installs and builds read from, by exact name, for a command Arslan reads and for one it can't: a
-#: file of a repository, PyTorch's own index, Corepack's Yarn, Prisma's engines, and JSR's modules for npm.
-#: None takes a package under its own name, and for a command Arslan can't read the name inside the connection is
-#: checked. Another host that installs or builds read from goes to `READ_HOSTS`.
+#: file of a repository, PyTorch's own index, Corepack's Yarn, Prisma's engines, JSR's modules for npm, and the rustup
+#: script. For a command Arslan can't read the connection has to name the host itself. The test for a host here:
+#: (a) its name takes nothing from a caller;
+#: (b) its operator runs no hosting that anybody can publish to behind the same servers;
+#: (c) on a delivery network, that network says it refuses a request for another name than the connection's (`REFUSES`);
+#: and its documented use is a line Arslan can't read. Another host that installs or builds read from goes to `READ_HOSTS`.
 DOWNLOAD_HOSTS = frozenset({
     "raw.githubusercontent.com", "download.pytorch.org", "download-r2.pytorch.org", "repo.yarnpkg.com",
-    "binaries.prisma.sh", "npm.jsr.io"})
+    "binaries.prisma.sh", "npm.jsr.io", "sh.rustup.rs"})
+#: (c) for each of them: the network, what says the host is on it, and what the network's own documentation says (read
+#: 2026-12-30). None: no documentation found that says which network it is on.
+_CLOUDFRONT = ("https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/CNAMEs.html (Domain fronting): a request for "
+               "a name of another AWS account than the connection's gets 421; one that names no host at all is let in, which "
+               "Arslan's proxy refuses for a command it can't read")
+_CLOUDFLARE = ("https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-421/: a request "
+               "whose Host isn't the connection's name gets 421 from Cloudflare itself")
+REFUSES: dict[str, str | None] = {
+    "sh.rustup.rs": f"CloudFront (public DNS listing). {_CLOUDFRONT}",
+    "npm.jsr.io": f"Cloudflare (https://github.com/jsr-io/jsr, its README). {_CLOUDFLARE}",
+    "raw.githubusercontent.com": None, "download.pytorch.org": None, "download-r2.pytorch.org": None,
+    "repo.yarnpkg.com": None, "binaries.prisma.sh": None}
 #: The same, by exact name, for a command Arslan reads alone; one it can't read asks. jsr.io serves modules and takes
 #: packages too; the hosts of Google's fonts share their servers with other services, and deno.land shares its servers
-#: with Deno's hosting (public DNS listings). Playwright's browsers, uv's own releases and the rustup script take no
-#: package, but each is on a shared delivery network (Azure Front Door, Cloudflare, CloudFront: public DNS listings,
-#: 2026-12-30). Not here: static.rust-lang.org, which the rustup script fetches from next.
+#: with Deno's hosting (public DNS listings). Playwright's browsers and uv's own releases are fetched by lines Arslan
+#: reads. On no list: static.rust-lang.org, which the rustup script fetches from next.
 READ_HOSTS = frozenset({"jsr.io", "fonts.googleapis.com", "fonts.gstatic.com", "deno.land",
-                        "cdn.playwright.dev", "releases.astral.sh", "sh.rustup.rs"})
+                        "cdn.playwright.dev", "releases.astral.sh"})
 _RUNNER_DOC = "D: https://docs.github.com/en/actions/reference/runners/self-hosted-runners"
 #: Where each built-in host comes from. "R: a tool": that tool's own request for it was recorded. "D: a page": the
 #: tool's or the host's documentation names it. A name without one doesn't go on a list.

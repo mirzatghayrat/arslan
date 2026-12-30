@@ -28,7 +28,8 @@ SIGN_INS = (".cargo/credentials.toml", ".cargo/credentials", ".gem/credentials",
 def home(tmp_path, monkeypatch):
     run_temp._reset_for_tests()
     home = (tmp_path / "home").resolve()
-    for name in (*SIGN_INS, ".tool/there", ".beside/there", "Library/Caches/ms-playwright/there", "Library/Caches/other/there"):
+    for name in (*SIGN_INS, ".tool/there", ".beside/there", "Library/Caches/ms-playwright/there", "Library/Caches/other/there",
+                 ".cache/huggingface/token"):
         (home / name).parent.mkdir(parents=True, exist_ok=True)
         (home / name).write_text("token-1234\n")
     (home / "project").mkdir()
@@ -110,6 +111,15 @@ async def test_what_runs_later_is_held_in_an_opened_folder_as_in_the_work_folder
 
 @pytest.mark.macos
 @macos
+async def test_the_folders_made_on_the_way_are_not_opened(home):
+    for step, opens in (("echo x > {h}/.way/deep/own/x", True), ("echo x > {h}/.way/x", False), ("mkdir {h}/.way/deep/two", False),
+                        ("mv {h}/.way/deep {h}/.way/d", False), ("rmdir {h}/.way/deep/own", False)):
+        assert (await _run(step.format(h=home), home, ".way/deep/own"))["ok"] is opens, step
+    assert sorted(p.name for p in (home / ".way").rglob("*")) == ["deep", "own", "x"]
+
+
+@pytest.mark.macos
+@macos
 async def test_the_folder_itself_stays_where_it_is_and_is_no_link(home):
     tool = home / ".tool"
     for step in (f"mv {tool} {home}/project/x", f"rmdir {tool}", f"mkdir x; {_SWAP} x {tool}", f"ln -s /tmp l; {_SWAP} l {tool}"):
@@ -133,7 +143,7 @@ async def test_what_appears_at_its_place_after_the_click_starts_nothing(home, pu
 @pytest.mark.macos
 @macos
 async def test_no_profile_is_built_for_a_place_that_never_opens(home):
-    for name in (".ssh", "Library", ".cache/pip"):
+    for name in (".ssh", "Library", ".cache", ".cache/pip"):
         (home / name).mkdir(parents=True, exist_ok=True)
         info = os.stat(home / name)
         result = await _run("echo ran", home, folders=[write_also.Folder(home / name, home / name, (info.st_dev, info.st_ino))])
@@ -169,10 +179,17 @@ async def test_a_plan_mode_command_runs_with_nothing_opened(home):
 @pytest.mark.macos
 @macos
 async def test_with_home_as_the_work_folder_one_cache_opens_and_no_other(home):
-    with _open(write_also.read([f"{home}/Library/Caches/ms-playwright"], home)), execution_context.bind_run(64):
-        for name, opens in (("ms-playwright", True), ("other", False), ("ms-playwright-2", False)):
-            line = f"mkdir -p '{home}/Library/Caches/{name}' && echo x > '{home}/Library/Caches/{name}/x'"
-            assert (await terminal_exec.run(line, cwd=home, sandbox=True, timeout_s=60))["ok"] is opens, name
+    """In both shared cache folders; and a link in the opened one that leads to a neighbour opens nothing there."""
+    for cache in ("Library/Caches", ".cache"):
+        for name in ("ms-playwright", "other"):
+            (home / cache / name).mkdir(parents=True, exist_ok=True)
+        (home / cache / "ms-playwright/out").symlink_to(home / cache / "other")
+        with _open(write_also.read([f"{home}/{cache}/ms-playwright"], home)), execution_context.bind_run(64):
+            for name, opens in (("ms-playwright", True), ("other", False), ("ms-playwright-2", False), ("ms-playwright/out", False)):
+                line = f"mkdir -p '{home}/{cache}/{name}' && echo x > '{home}/{cache}/{name}/x'"
+                assert (await terminal_exec.run(line, cwd=home, sandbox=True, timeout_s=60))["ok"] is opens, (cache, name)
+            made = f"ln -s ../other {home}/{cache}/ms-playwright/two && echo x > {home}/{cache}/ms-playwright/two/x"
+            assert not (await terminal_exec.run(made, cwd=home, sandbox=True, timeout_s=60))["ok"] and not (home / cache / "other/x").exists()
 
 
 @pytest.mark.macos
