@@ -153,9 +153,6 @@ _SANDBOX_ACCOUNT_LOOKUP = re.compile(r"\buv_os_get_passwd returned ENOENT\b|^\s*
 ACCOUNT_LOOKUP_HINT = (
     "run_python's sandbox closes macOS's account lookup, so asking it who the user is fails here (Python's "
     "`pwd.getpwuid()`, node's `os.userInfo()`); the code isn't at fault. A command run with run_command can ask it.")
-#: Said no more; here until the tests that pin it change (tests/server/test_everyday_install_hints_0169.py).
-ACCOUNT_LOOKUP_OUTSIDE = ("Only if the tool can't do without the lookup itself, run it again with outside_sandbox: true "
-                          "and a short why, which the user reads before deciding.")
 
 
 # An MCP result whose text says an image file was saved and that returned no picture (server/mcp/pictures.py), from a
