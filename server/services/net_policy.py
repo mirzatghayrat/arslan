@@ -1680,16 +1680,21 @@ def held(run: Run, host: str, port: int = 443) -> bool:
     return run.unread or (run.judged and port in WEB_PORTS and normalize(host) in HOST_SOURCES)
 
 
-def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False, pasted=()) -> str:
+def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False, pasted=(),
+                 succeeded: bool = False) -> str:
     """What a refused run's result says, one sentence a host. `asks`: someone can answer the card (None: this turn
     says, `permissions.current_asker`). With nobody to ask (a scheduled run) the card was refused by policy, and a
     scheduled run's Inbox entry offers no grant (S1), so the model is pointed to Settings' list instead. `unread`
     (#1104 review): a command Arslan couldn't read, refused a site nobody approved, outside content or not. `pasted`:
-    those of them that stand in a text the user pasted, and in nothing this conversation read."""
+    those of them that stand in a text the user pasted, and in nothing this conversation read. `succeeded`:
+    the run ended with success, so nobody is asked (`tool_execute`)."""
     from server.services import permissions
     if asks is None:
         asks = permissions.current_asker() is not None
-    settings = (" The user can allow it for this conversation." if asks else
+    asks = asks or succeeded            # what to do is the same with nobody to ask
+    settings = (" The command ended with success, so the user isn't asked about it. If the site was needed, run the step "
+                "that fetches from it by itself, so that its failure shows." if succeeded else
+                " The user can allow it for this conversation." if asks else
                 " Nobody could be asked in this run; the user can add it in Settings › Permissions › Sites commands may always reach.")
 
     def then(host: str) -> str:
@@ -1702,7 +1707,7 @@ def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False, paste
                            "can move the sign-in to a place commands can't read, under the home folder or in the "
                            "keychain." for host, holds in signed),
                          *filter(None, [refusal_note([h for h in hosts if split_folder(h)[1] is None], asks=asks,
-                                                     unread=unread, pasted=pasted)])])
+                                                     unread=unread, pasted=pasted, succeeded=succeeded)])])
     if unread:
         return " ".join(f"{host} was refused: Arslan couldn't read this command, so it may reach only sites the user "
                         "approved, and this isn't one." + then(host) for host in hosts)

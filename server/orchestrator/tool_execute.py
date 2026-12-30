@@ -9,6 +9,7 @@ from arslan.execution_budget import BudgetExceeded, OverTime, own_work
 from server.orchestrator import command_gate, parallel_reads
 from server.orchestrator.turn_state import TOOL_TIMEOUT_S, ToolTurn
 from server.registry import tool_time
+from server.services import terminal_exec
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,7 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
         runtime = current_task()
 
         async def run_once(outside: bool) -> dict:
-            from server.services import command_sandbox, terminal_exec
+            from server.services import command_sandbox
             token = terminal_exec.OUTSIDE_SANDBOX.set(outside)
             clicked = command_sandbox.CLICKED.set(plan.clicked)
             bare = terminal_exec.UNWRAPPED.set(outside and unwrapped)
@@ -172,8 +173,9 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             # v0.1.69: a command that was handed back names the sites when `process` reads its end
             ended, unread = (result.pop("net_refused_by", ""), result.pop("net_unread", False)) \
                 if tool_key == "process" and isinstance(result, dict) else ("", plan.unread_online)
+            # and a site refused in a run that ended with success brings no card: the result keeps it, and its note says so
             if (tool_key in ("run_command", "verify") or ended) and isinstance(result, dict) \
-                    and result.get("net_refused"):
+                    and result.get("net_refused") and not terminal_exec.succeeded(result):
                 # NET-a: the proxy refused sites this run reached (a command's, or verify's smoke test: Codex round 1,
                 # F8, named by its own command); the user is asked once whether commands in this conversation may
                 # reach them (net_policy.offer), and the model reads the answer.

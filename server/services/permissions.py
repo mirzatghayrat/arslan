@@ -278,6 +278,8 @@ GATE_MODE: ContextVar[tuple[str | None, str] | None] = ContextVar("permissions_g
 _GRANTED_TASKS: set[str] = set()
 #: The last decision in this context: tool results read it to tell "expired" from "no".
 LAST_DECISION: ContextVar[Decision | None] = ContextVar("permissions_last_decision", default=None)
+#: Each question of the tool call being handled that wasn't answered yes (`tool_loop._run_tool`).
+NOES: ContextVar[list | None] = ContextVar("permissions_noes", default=None)
 
 
 @contextlib.contextmanager
@@ -766,6 +768,8 @@ def _forget_last() -> None:
 
 def _done(decision: Decision) -> Decision:
     LAST_DECISION.set(decision)
+    if not decision.allowed and (noes := NOES.get()) is not None:
+        noes.append(decision)
     if not decision.allowed and decision.by == "user" and decision.note:
         from server.services import background_jobs     # L7-5f: the job's goal judge reads what the user said
         background_jobs.note_user_said(decision.note)

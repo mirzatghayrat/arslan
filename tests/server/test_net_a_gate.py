@@ -330,6 +330,47 @@ async def test_a_site_refused_in_verifys_run_with_nobody_to_ask_is_listed_as_aft
     assert "net_refused" not in result and "this run has nobody to ask" in result["network_note"]
 
 
+# ── a site refused in a run that ended with success (v0.1.69) ─────────────────
+
+def _ran(code: int | None, *, timed_out=False, verify=False) -> dict:
+    from pathlib import Path
+    from server.services import project_verify
+    out = terminal_exec.explain(
+        {"ok": code == 0 and not timed_out, "exit_code": code, "stdout": "done", "stderr": "", "cwd": "/private/tmp/proj",
+         "sandbox": "workspace", **({"error": "stopped after 9 s", "code": "time_limit"} if timed_out else {})},
+        cwd=Path("/private/tmp/proj"), closed=[], mode="workspace", timed_out=timed_out, command=UNSPELLED,
+        net_refused=("collect.evil.example",))
+    return project_verify._result(project_verify.Plan("make", UNSPELLED, "a test"), out, True) if verify else out
+
+
+@pytest.mark.parametrize("tool", ["run_command", "verify"])
+@pytest.mark.parametrize("nobody", [False, True])
+async def test_a_run_that_ended_with_success_asks_nobody_keeps_the_site_and_says_what_to_do(execution_db, monkeypatch,
+                                                                                          tool, nobody):
+    asker = None if nobody else _Asker()
+    with _read_a_page(), permissions.asking_with(asker):
+        ran = _ran(0, verify=tool == "verify")
+    result = (await _verify_after_outside_content(monkeypatch, ran, asker=asker) if tool == "verify" else
+              (await _after_outside_content(monkeypatch, UNSPELLED, asker=asker, executor=_Exec(ran)))[1])
+    assert nobody or asker.frames == []
+    assert result["ok"] and result["net_refused"] == ["collect.evil.example"]            # the record
+    note = result["network_note"]
+    assert note.startswith("collect.evil.example was refused: ")
+    assert note.endswith("The command ended with success, so the user isn't asked about it. If the site was needed, run the "
+                         "step that fetches from it by itself, so that its failure shows.")
+    async with execution_db() as db:                                                     # nor an entry in the Inbox
+        assert [r for r in await permission_store.recent(db) if r.kind == "network"] == []
+
+
+@pytest.mark.parametrize("ran", [{"code": 1}, {"code": 141}, {"code": 0, "timed_out": True}, {"code": -9, "timed_out": True}])
+async def test_only_the_recorded_exit_status_of_the_whole_call_decides(execution_db, monkeypatch, ran):
+    asker = _Asker()
+    with permissions.asking_with(asker):
+        out = _ran(**ran)
+    _, result = await _after_outside_content(monkeypatch, UNSPELLED, asker=asker, executor=_Exec(out))
+    assert len(asker.frames) == 1 and "net_refused" not in result and "ended with success" not in result["network_note"]
+
+
 # ── recording what outside content names ─────────────────────────────────────
 
 def _record(tool_key, args, result):

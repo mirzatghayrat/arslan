@@ -115,10 +115,14 @@ SANDBOX_OSA_COMPILE_HINT = (
 # option, so it gets no note. The result carries no command text, so the hint is not gated on the program being
 # `swift`; the two-line shapes stand in for that. A read-only (plan-mode) run gets no note: there the command can
 # neither leave the sandbox nor reach the network, so `--disable-sandbox` can't help.
+# Between the two lines of the manifest's failure Swift 6.4 prints its warnings about the manifest (41 lines measured, for
+# deprecated platforms), the last of them, a link to the warning's page, right before `sandbox-exec` on its line: so up
+# to 80 lines, none of them another `error: `.
 # LOOK AGAIN when SwiftPM removes `--build-system native`, which it calls deprecated (Swift 6.4): this note, and the
 # choice behind it (the profile opens nothing in the per-user temp folder for swift-build).
 _SANDBOX_SWIFT_PACKAGE = re.compile(
-    r"^error: '[^'\n]*': Invalid manifest \([^\n]*\nsandbox-exec: sandbox_apply: Operation not permitted$"
+    r"^error: '[^'\n]*': Invalid manifest \([^\n]*\n(?:(?!error: )[^\n]*\n){0,80}?"
+    r"(?:\[#\w+\]: <[^>\n]*>)?sandbox-exec: sandbox_apply: Operation not permitted$"
     r"|^error: permissionDenied\nerror: Ld "
     r"|^error: mkdtemp\([^\n]*/swbuild\.tmp\.\w+\): Operation not permitted \(1\)$", re.M)
 SANDBOX_SWIFT_PACKAGE_HINT = (

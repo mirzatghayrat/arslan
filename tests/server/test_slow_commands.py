@@ -479,6 +479,18 @@ async def test_the_sites_a_handed_back_command_was_refused_get_their_card(quick,
     assert first["network_note"] == "The user allowed it." and "net_refused" not in {*first, *second}
 
 
+async def test_and_no_card_where_it_ended_with_success(quick, monkeypatch):
+    async def offer(*_a, **_kw):
+        raise AssertionError("asked")
+    monkeypatch.setattr(net_policy, "offer", offer)
+    out = await _run({"command": "sleep 2; true"})
+    task = background_tasks.get(out["background_task"])
+    await _ended(task.id)
+    task.outcome |= {"net_refused": ["zz.example"], "network_note": "zz.example was refused"}
+    [read] = results(await turn(Model([("process", {"action": "read", "id": task.id})])), "process")
+    assert read["net_refused"] == ["zz.example"] and read["network_note"] == "zz.example was refused"
+
+
 def test_a_check_reads_the_end_of_a_command_that_was_handed_back():
     from server.services.task_validation import _ended as ended
     result = {"ok": True, "exit_code": None, "background_task": "b1", "stdout": "a"}

@@ -90,6 +90,7 @@ class TurnState:
     research_source_feedback: list = field(default_factory=list)
     mcp_fail_counts: dict[str, int] = field(default_factory=dict)
     mcp_hint_logged: set[str] = field(default_factory=set)
+    folder_yes: dict = field(default_factory=dict)       # `ToolTurn.folder_yes`
     call_ids: set[str] = field(default_factory=set)
     recovery: Any = None                             # model_call.TurnRecovery
     plan: Any = None                                 # turn_plan.Plan
@@ -176,6 +177,9 @@ class ToolTurn:
     confirm_schedule: Any = None
     mcp_fail_counts: dict | None = None
     mcp_hint_logged: set | None = None
+    #: The user's yes to a command's `write_also` card (`command_gate.CommandPlan.yes`), kept while its runs fail: True, or
+    #: the background task whose end tells. In memory, for this turn; any no ends it (`tool_loop._run_tool`).
+    folder_yes: dict = field(default_factory=dict)
     conversation_id: str | None = None
     log_events: bool = True
     caller: ToolCaller | None = None

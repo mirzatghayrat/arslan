@@ -680,9 +680,16 @@ async def _admit(tool_key, args, assistant_content, budget, turn: ToolTurn) -> d
 
 
 async def _run_tool(tool_key, args, assistant_content, turn: ToolTurn) -> dict:
-    from server.services import command_sandbox
-    with command_sandbox.one_answer():
-        return await _run_one(tool_key, args, assistant_content, turn)
+    from server.services import command_sandbox, permissions
+    noes: list = []
+    heard = permissions.NOES.set(noes)
+    try:
+        with command_sandbox.one_answer():
+            return await _run_one(tool_key, args, assistant_content, turn)
+    finally:
+        permissions.NOES.reset(heard)
+        if noes:
+            turn.folder_yes.clear()
 
 
 async def _run_one(tool_key, args, assistant_content, turn: ToolTurn) -> dict:
@@ -729,6 +736,8 @@ async def _run_one(tool_key, args, assistant_content, turn: ToolTurn) -> dict:
         from server.services import sandbox_proxy, trusted_devices
         watch = sandbox_proxy.watch() if tool_key == "run_command" else None
         result = await tool_execute.run_executor(tool_key, args, executor, plan, budget, turn)
+        if plan.yes and (left := command_gate.yes_left(result)):
+            turn.folder_yes[plan.yes] = left
         for frame in await trusted_devices.offer(conversation_id, tool_key, result, sandbox_proxy.unwatch(watch)):
             emit(frame)
     return await _after(tool_key, args, result, assistant_content, turn)
@@ -1285,8 +1294,9 @@ def _tool_turn(request: TurnRequest, state: TurnState) -> ToolTurn:
                     tool_trace=state.tool_trace, convo=state.convo, confirm_command=request.confirm_command,
                     confirm_workspace_write=request.confirm_workspace_write, confirm_schedule=request.confirm_schedule,
                     mcp_fail_counts=state.mcp_fail_counts, mcp_hint_logged=state.mcp_hint_logged,
-                    conversation_id=request.conversation_id, log_events=request.log_events, caller=request.caller,
-                    turn_adapter=state.adapter, resolve_callable=state.resolve_callable)
+                    folder_yes=state.folder_yes, conversation_id=request.conversation_id,
+                    log_events=request.log_events, caller=request.caller, turn_adapter=state.adapter,
+                    resolve_callable=state.resolve_callable)
 
 
 def _step_mode(request: TurnRequest, state: TurnState, step: int) -> StepMode:

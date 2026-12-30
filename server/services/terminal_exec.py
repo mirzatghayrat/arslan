@@ -974,6 +974,11 @@ def _network_off_showed(result: dict) -> bool:
             or command_sandbox.refused_outside(result) and bool(_SOCKET_CALL.search(text)))
 
 
+def succeeded(result: dict) -> bool:
+    """Whether the whole call ended with success, by its recorded exit status alone."""
+    return result.get("exit_code") == 0 and result.get("code") != "time_limit"
+
+
 def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out: bool, command: str,
             hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = (),
             net_pasted: frozenset[str] = frozenset(), no_launchctl: bool = False, read_only: bool = False,
@@ -983,8 +988,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     that make something run later (HR-1). `git_config`: it ran under the git_config grant (HR-1b), so a refusal on the
     repository's config doesn't offer the grant again. `net_refused` (NET-a): the sites the proxy refused this run,
     named in its note (no `outside_sandbox` hint: leaving the sandbox is no way to reach them) and kept on the result
-    for the tool loop's card (`net_refused`, which it takes off); `net_pasted`: those that stand in a text the user
-    pasted (`Run.pasted`). `no_launchctl` (v0.1.66): the outside floor never
+    for the tool loop's card (`net_refused`, which it takes off), or as the record of a run that succeeded (no card); `net_pasted`: those
+    that stand in a text the user pasted (`Run.pasted`). `no_launchctl` (v0.1.66): the outside floor never
     started launchctl, because no click on its own card let this run out; an EPERM line that names it says so.
     `read_only` (B5): a plan-mode command. When its output shows the sandbox refused something, or a network call
     with no network, the note adds that plan mode may be why. Any other failure (`grep` with no match) gets no such
@@ -993,7 +998,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     (v0.1.66-beta.4): the destinations the proxy refused outright (a local or non-public one, plain http behind fake-IP
     DNS), by case; named first, with no card, whether or not the command printed the refusal."""
     from server.services import command_sandbox, net_policy, settings_service, write_also
-    net = " ".join(filter(None, (net_policy.refusal_note(net_refused, unread=UNREAD.get(), pasted=net_pasted) if net_refused else "",
+    net = " ".join(filter(None, (net_policy.refusal_note(net_refused, unread=UNREAD.get(), pasted=net_pasted,
+                                                           succeeded=succeeded(result)) if net_refused else "",
                                  net_policy.closed_note(net_closed, unread=UNREAD.get()))))
     denied = net_policy.denied_note(net_denied)
     # HR-1 (#813 reviews 4 and 5): git's refusal lines name a held file (in the sandbox, or under a floor that holds

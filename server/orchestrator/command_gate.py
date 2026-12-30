@@ -594,6 +594,9 @@ class CommandPlan:
     #: The folders (`write_also.Folder`) the yes to this command's own card opened for it, in the sandbox: the ones that
     #: card named. Never stored.
     write_also: tuple = ()
+    #: What that yes was given for, byte for byte (`ToolTurn.folder_yes`): (); or the command, the folders as named and as
+    #: read, the working folder and the sandbox's mode.
+    yes: tuple = ()
     #: v0.1.69: the sites this command's own card was about, which the user's click on it opens to it
     #: (`_opened_by_the_click`)
     sends: frozenset[str] = frozenset()
@@ -722,6 +725,10 @@ async def _stages(args: dict, turn: ToolTurn, mode: str) -> dict | CommandPlan:
     refused = await _write_also(draft, args)
     if refused is not None:
         return refused
+    if draft.write_also:        # taken out here: it is there again when this run has failed
+        draft.yes = (command, *map(str, args["write_also"]), "", *(str(f.path) for f in draft.write_also), str(cwd),
+                     draft.sandbox_on, mode)
+        draft.said_yes = _still_yes(turn.folder_yes.pop(draft.yes, None))
     refused = await _card(draft, args, turn.confirm_command, turn.conversation_id)
     if refused is not None:
         return refused
@@ -772,6 +779,8 @@ class _Draft:
     clicked: bool = False              # HR-1: the user clicked this command's own card
     opens: tuple = ()                  # the protected places its card names, which that click opens in the sandbox
     write_also: tuple = ()             # the folders its card names (`write_also.Folder`), which that yes opens in the sandbox
+    yes: tuple = ()                    # `CommandPlan.yes`
+    said_yes: bool = False             # that yes was given in this turn and holds: the folders ask nothing more
     by_mode: bool = False              # Full access answered its card, which showed nothing
     sends: frozenset[str] = frozenset()        # v0.1.69: `CommandPlan.sends`
     unwrapped: bool = False            # S2a-1 piece 4 (U11): an approved AE/Shortcut call runs bare
@@ -793,7 +802,9 @@ class _Draft:
                            network=self.network, deletes_outside=self.deletes_outside, confined=self.confined,
                            offline_reason=self.offline_reason, unread_online=self.unread_online,
                            opens=self.opens if self.clicked else (),
-                           write_also=self.write_also if (self.clicked or self.by_mode) and not self.run_outside else (),
+                           write_also=self.write_also if not self.run_outside and (
+                               self.clicked or self.by_mode or self.said_yes) else (),
+                           yes=self.yes if self.clicked or self.said_yes else (),
                            holds_run_later=self.run_outside and self.by_grant and not self.clicked,
                            holds_launchctl=(self.run_outside or not self.sandbox_on) and not self.clicked,
                            clicked=self.clicked, sends=self.sends)
@@ -973,6 +984,22 @@ def _stays_in_the_sandbox(d: _Draft, command: str) -> bool:
             and not task_service.unwrapped_once(command))
 
 
+def yes_left(result: dict):
+    """What keeps the yes to a command's folders after a run of it (`ToolTurn.folder_yes`): True where the run failed, or
+    the task it was handed to. A run that succeeded ends it, and one that never started, or whose end isn't known."""
+    from server.services import terminal_exec
+    return result.get("background_task") or (result.get("exit_code") is not None and not terminal_exec.succeeded(result))
+
+
+def _still_yes(left) -> bool:
+    if isinstance(left, str):
+        from server.services import background_tasks
+        task = background_tasks.get(left)
+        return task is not None and task.state in ("exited", "time_limit") and bool(
+            yes_left({**task.outcome, "exit_code": task.exit_code}))
+    return bool(left)
+
+
 async def _write_also(d: _Draft, args: dict) -> dict | None:
     """`write_also`, folders this command asks to write in the sandbox besides its own places (`write_also.read`): what
     its card will name, or the refusal, before any card. Left out where the command doesn't run in the sandbox whatever
@@ -1029,7 +1056,7 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
     if await _runs_offline_unread(rules, args, d.verdict, confined=d.confined, outside_grant=d.outside_grant,
                                   online=online, can_ask=confirm_command is not None):
         # with folders to open it asks, and that yes changes nothing of how a line Arslan can't read runs
-        asks = _command_card(d, args, confirm_command, conversation_id) if d.write_also else None
+        asks = _command_card(d, args, confirm_command, conversation_id) if d.write_also and not d.said_yes else None
         if online:
             # v0.1.66 (loosening 2): no card, in the sandbox, online through the proxy, reaching only approved sites
             d.unread_online = True
@@ -1039,6 +1066,7 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
         d.offline_reason = terminal_policy.UNREADABLE
         d.network = {"offline": True, "note": OFFLINE_UNREAD_NOTE.format(why=d.verdict.reason[:200])}
         return await asks if asks else None
+    folders = d.write_also and not d.said_yes       # they still have to be asked about
     if inside:
         if routed:
             # S1-R1: the kernel holds these inside, so the command can't work there: straight to the card that leaves
@@ -1046,10 +1074,10 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
             # carries every rule the command matched and no reason of the model's. v0.1.66: this replaces #1052's
             # refusal of a launchctl verb that acts; only that click still starts launchctl.
             return await _outside_card(d, args, confirm_command, conversation_id, routed=routed)
-        if _is_go(d.command, rules, d.cwd) and not d.lift and not d.write_also and not await _asks_for_everything():
+        if _is_go(d.command, rules, d.cwd) and not d.lift and not folders and not await _asks_for_everything():
             # S1-R1: the kernel holds what these rules guard inside the sandbox (the S1 table's "go"), so no card.
             return None
-    if (d.verdict.level == "run" and not d.lift and not d.write_also and not await _asks_for_everything()
+    if (d.verdict.level == "run" and not d.lift and not folders and not await _asks_for_everything()
             and (d.outside_grant is not None or (d.sandbox_on and command_sandbox.available()))):
         # S2a-2 layer ③: no card, and decided here only. In the sandbox only when it can start (R4: with
         # seatbelt unavailable the command would run unwrapped). Outside it under this conversation's
