@@ -62,7 +62,7 @@ def _never(closed: Iterable[Path]) -> list[Path]:
     from server.services.sandbox_profile import private_roots
     return _spelled([
         *cs._arslan_spellings(), *cs.arslan_protected(), *cs.restore_folders(), *cs.cap6b_spellings(),
-        *private_roots().values(), cs.SANDBOX_BIN, *closed, *map(Path, (*cs._SYSTEM_PLACES, "/System", "/dev")),
+        *private_roots().values(), cs.SANDBOX_BIN, cs.SANDBOX_PYTHON, *closed, *map(Path, (*cs._SYSTEM_PLACES, "/System", "/dev")),
         *_home((*cs._NEVER_OPENED, *run_later.HOME_STARTUP_FILES, *run_later.HOME_STARTUP_FOLDERS,
                 *run_later.HOME_TOOL_FOLDERS, *sum(_REDIRECTED.values(), ()), *(name for _app, names in cs._APP_DATA for name in names)))])
 

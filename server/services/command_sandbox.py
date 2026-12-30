@@ -1093,6 +1093,8 @@ def per_user_temp() -> Path | None:
 
 #: First on the PATH of a command in the sandbox (`terminal_exec._run`): our `mktemp` alone, which says why.
 SANDBOX_BIN = Path(__file__).resolve().parent.parent / "resources" / "sandbox_bin"
+#: The same folder as `terminal_exec.SANDBOX_PYTHON`, first on its PYTHONPATH.
+SANDBOX_PYTHON = SANDBOX_BIN.with_name("sandbox_python")
 
 
 def _temporary_items() -> Path | None:
@@ -1333,7 +1335,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     # stay held above and which the lift's check doesn't look in, is held in place too: renamed, it would leave both.
     # The folders inside it aren't (a repository moved out of it is lifted unchecked: SECURITY.md, review 7).
     private_kept = run_later.inside_private([workspace], closed) if git_config_ok else []
-    held = held_ancestors(writable, [*protected, *shut, *shared_caches(), _verify_root(), SANDBOX_BIN],
+    held = held_ancestors(writable, [*protected, *shut, *shared_caches(), _verify_root(), SANDBOX_BIN, SANDBOX_PYTHON],
                           planted=cap6b_spellings(plugin_folder),
                           kept=[*hold.kept, *private_kept, *_beside_the_data()], links=arslan_links())
     if held:
@@ -1348,8 +1350,9 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
     after.deny("process-exec", *map(literal, map(Path, SILENT_TOOLS)))      # v0.1.69: their services are closed here
     after.allow_paths("file-read*", given_copies(copies), literal)
-    after.allow("file-read*", subpath(SANDBOX_BIN))     # also with Arslan in a closed folder, and written from nowhere
-    after.deny("file-write*", subpath(SANDBOX_BIN))
+    # also with Arslan in a closed folder, and written from nowhere
+    after.allow("file-read*", subpath(SANDBOX_BIN), subpath(SANDBOX_PYTHON))
+    after.deny("file-write*", subpath(SANDBOX_BIN), subpath(SANDBOX_PYTHON))
     # v0.1.69: files that hold nothing but a sign-in, by name at any depth of the work folder: not read, nor given another
     # name (a move, a hard link) under which they could be. Written as before, so that a clone that brings one works.
     for folder in _resolved([workspace, *walk, *allowed, *also]):

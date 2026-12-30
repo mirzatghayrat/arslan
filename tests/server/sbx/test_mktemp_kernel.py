@@ -1,5 +1,5 @@
 """Arslan's `mktemp` under the real commands profile: an installer's `mktemp -d` works in the run's temp folder, and nothing
-a command may write reaches the program itself, also where Arslan's own files are its work folder."""
+a command may write reaches the program itself, or the `pip` of `SANDBOX_PYTHON`, also where Arslan's own files are its work folder."""
 from __future__ import annotations
 
 import shutil
@@ -36,6 +36,11 @@ async def test_no_command_writes_it_where_arslans_files_are_the_work_folder(home
     (tree / "plain").write_text("x\n")
     before = (ours / "mktemp").read_bytes()
     monkeypatch.setattr(command_sandbox, "SANDBOX_BIN", ours)
+    assert command_sandbox.SANDBOX_PYTHON == terminal_exec.SANDBOX_PYTHON
+    python = ours.with_name("sandbox_python")
+    shutil.copytree(command_sandbox.SANDBOX_PYTHON, python, ignore=shutil.ignore_patterns("__pycache__"))
+    pip = (python / "pip/__init__.py").read_bytes()
+    monkeypatch.setattr(command_sandbox, "SANDBOX_PYTHON", python)
 
     async def run(line, folders=()):
         with _open(folders), execution_context.bind_run(63):
@@ -45,6 +50,12 @@ async def test_no_command_writes_it_where_arslans_files_are_the_work_folder(home
                  "echo x > {o}/uname", "mv {o} {t}/b", "mv {t}/server {t}/b", "mv {t}/server/resources {t}/b", "rm -rf {o}"):
         assert not (await run(line.format(o=ours, t=tree)))["ok"], line
         assert (ours / "mktemp").read_bytes() == before and [p.name for p in ours.iterdir()] == ["mktemp"], line
+    for line in ("echo x >> {p}/pip/__init__.py", "rm {p}/pip/__init__.py", "echo x > {p}/json.py", "mkdir {p}/pip/__pycache__",
+                 "mv {p}/pip {t}/b", "mv {p} {t}/b", "rm -rf {p}"):
+        assert not (await run(line.format(p=python, t=tree)))["ok"], line
+        assert [str(p.relative_to(python)) for p in sorted(python.rglob("*"))] == ["pip", "pip/__init__.py"], line
+        assert (python / "pip/__init__.py").read_bytes() == pip, line
+    assert write_also.refusal(python, home / "project")
     assert write_also.refusal(ours, home / "project") and write_also.refusal(tree, home / "project")
 
 
@@ -53,11 +64,14 @@ async def test_no_command_writes_it_where_arslans_files_are_the_work_folder(home
 async def test_it_runs_with_arslan_in_a_folder_closed_to_commands(home, monkeypatch):  # noqa: F811
     ours: Path = home / "closed/arslan/sandbox_bin"
     shutil.copytree(command_sandbox.SANDBOX_BIN, ours)
+    shutil.copytree(command_sandbox.SANDBOX_PYTHON, ours.with_name("sandbox_python"))
     (ours.parent / "other").write_text("x\n")
     monkeypatch.setattr(command_sandbox, "SANDBOX_BIN", ours)
+    monkeypatch.setattr(command_sandbox, "SANDBOX_PYTHON", ours.with_name("sandbox_python"))
     real = command_sandbox.commands_profile
     monkeypatch.setattr(command_sandbox, "commands_profile",
                         lambda *a, **kw: real(*a, **{**kw, "closed": [*kw.get("closed", ()), home / "closed"]}))
     ran = await _run('rm "$(mktemp)" && echo ran', home)
     assert ran["stdout"] == "ran\n", ran
+    assert (await _run(f"cat '{ours.parent}/sandbox_python/pip/__init__.py'", home))["ok"]
     assert not (await _run(f"cat '{ours.parent}/other'", home))["ok"]
