@@ -213,7 +213,8 @@ def pin(folder: Folder, made: dict[Path, tuple[int, int]]) -> root_pin.Pin:
 #: Where a refusal line names a path: quoted, or between two colons, or to the line's end.
 _QUOTED = re.compile(r"""['"‘“`]((?:~)?/[^'"’”`]+)['"’”`]""")
 _BARE = re.compile(r"(?:^|\s)((?:~)?/\S.*?)[\s.]*$")
-_A_FOLDER = re.compile(r"\bmkdir\b|\bdirector(?:y|ies)\b|\bfolder\b|\bcreate_dir", re.I)
+#: `unable to create ~/.rustup` is rustup's; `cannot create ~/.x` is a shell's, of a file.
+_A_FOLDER = re.compile(r"""\bmkdir\b|\bdirector(?:y|ies)\b|\bfolder\b|\bcreate_dir|\bunable to create ['"]?[~/]""", re.I)
 
 
 def _named(line: str) -> list[str]:
@@ -226,7 +227,7 @@ def offer(output: str, workspace: Path, *, opened: Iterable[Path] = (), closed: 
     open, and would help. Only words for the model: what a command prints opens nothing, the user's click on the next
     command's card does."""
     from server.services import command_sandbox as cs, workspace_paths
-    closed = list(closed)
+    closed, output = list(closed), cs.with_tilde(output)
     for line in output.splitlines():
         if not cs._DENIED.search(line) or cs._not_started(line, output) is not None:
             continue

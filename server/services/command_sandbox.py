@@ -2216,6 +2216,7 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
     `opens`: the protected places the user's click opened for this command; it was refused all the same. `offered`
     (`write_also.offer`): the folder it was refused in, which a card can open; leaving the sandbox isn't named then, nor
     where it was refused a file that has a way of its own (`held_file`)."""
+    refused = with_tilde(refused)
     if read_only:
         return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder "
                 + (f"({temp}, $TMPDIR)" if temp else "($TMPDIR)") + ", not even /tmp, and "
@@ -2295,6 +2296,11 @@ _MKTEMP_REFUSED = re.compile(r"^mktemp: mk\w+ failed on ((?:/private)?/var/folde
 MKTEMP_NOTE = (" {folder}, macOS's temp folder for this user, is closed to sandboxed commands, and /usr/bin/mktemp called "
                "by its path without a template writes there whatever TMPDIR says. Call plain `mktemp`, or give it a template "
                "(`/usr/bin/mktemp \"$TMPDIR/name.XXXXXX\"`); in a script that isn't yours, change a copy of it.")
+
+
+def with_tilde(output: str) -> str:
+    """`output` with a home written `$HOME/…` as `~/…`, the way the notes read it."""
+    return re.sub(r"\$(?:HOME|\{HOME\})(?=/)", "~", output)
 
 
 def held_file(output: str, opens=(), work: Path | None = None) -> str | None:

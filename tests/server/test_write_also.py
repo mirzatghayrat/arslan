@@ -408,6 +408,17 @@ def _offer(home, output, **kw):
     ("touch: {h}/.tool/bin/x: Operation not permitted", ".tool/bin"),
     ("cp: {h}/.tool/a b/c.txt: Operation not permitted", ".tool/a b"),
     ("error: could not create directory: '{h}/.rustup': Operation not permitted (os error 1)", ".rustup"),
+    ("error: unable to create ~/.rustup: Operation not permitted (os error 1)", ".rustup"),           # rustup's own line
+    ("error: unable to create {h}/.rustup: Operation not permitted (os error 1)", ".rustup"),
+    ("error: unable to create '$HOME/.rustup': Operation not permitted (os error 1)", ".rustup"),
+    ("mkdir: ~/.tool: Operation not permitted", ".tool"), ("touch: $HOME/.tool/bin/x: Operation not permitted", ".tool/bin"),
+    ("Error: EPERM: operation not permitted, mkdir '${{HOME}}/.tool/a'", ".tool"), ("zsh: operation not permitted: ~/.tool/x", ".tool"),
+    ("dash: 1: cannot create ~/.toolrc: Operation not permitted", None),           # a file at the home's top
+    ("error: unable to create ~/.zshrc: Operation not permitted (os error 1)", None),
+    ("error: unable to create $HOME/.ssh: Operation not permitted (os error 1)", None),
+    ("error: unable to create ~/Library/LaunchAgents: Operation not permitted (os error 1)", None),
+    ("mkdir: $HOME/project/x: Operation not permitted", None), ("mkdir: $HOMEBREW/x: Operation not permitted", None),
+    ("error: unable to create ~other/.tool: Operation not permitted", None), ("mkdir: $HOME.old/.tool: Operation not permitted", None),
     ("cp: {h}/.cargo/credentials.toml: Operation not permitted", None),            # opening ~/.cargo wouldn't help it
     ("bash: {h}/.zshrc: Operation not permitted", None), ("cat: {h}/.ssh/id: Operation not permitted", None),
     ("touch: {h}/new.txt: Operation not permitted", None), ("touch: {h}/Library/x: Operation not permitted", None),
@@ -442,7 +453,8 @@ def test_the_note_names_write_also_first_and_leaving_the_sandbox_only_without_it
     "/bin/sh: line 3: {h}/.zshrc: Operation not permitted", "error: could not write rcfile file: '{h}/.zshenv': Operation not permitted (os error 1)",
     "Error: EPERM: operation not permitted, open '{h}/.bash_profile'", "tee: ~/.profile: Operation not permitted",
     "PermissionError: [Errno 1] Operation not permitted: 'a.tmp' -> '{h}/.zprofile'", "zsh: operation not permitted: {h}/.bashrc",
-    "touch: {h}/.config/fish/conf.d/a.fish: Operation not permitted"])
+    "touch: {h}/.config/fish/conf.d/a.fish: Operation not permitted", "tee: $HOME/.zshrc: Operation not permitted",
+    "error: unable to create ~/.zshrc: Operation not permitted (os error 1)", "zsh: operation not permitted: ${{HOME}}/.bashrc"])
 def test_a_held_startup_file_has_its_own_way_and_an_installer_a_switch(home, line):
     """Leaving the sandbox isn't named for it: the whole installer would run again outside for one line in a file."""
     note = _explained(home, line.format(h=home))["note"]
@@ -454,10 +466,18 @@ def test_a_held_startup_file_has_its_own_way_and_an_installer_a_switch(home, lin
     "touch: /usr/local/bin/x: Operation not permitted\nThen add this line to {h}/.zshrc",
     "Error: EPERM: operation not permitted, mkdir '/opt/x' (see {h}/.zshrc)", "Read {h}/.zshrc first\nmkdir: /opt/x: Operation not permitted",
     "mkdir: /opt/x: Operation not permitted, then edit {h}/.zshrc", "touch: {h}/.zshrc.tmp: Operation not permitted",
+    "mkdir: /opt/x: Operation not permitted, then edit $HOME/.zshrc", "cat: $HOME/.ssh/id: Operation not permitted",
     "cat: {h}/.ssh/id: Operation not permitted", "touch: {h}/Library/LaunchAgents/a: Operation not permitted"])
 def test_an_output_that_only_mentions_one_doesnt_get_that_note(home, line):
     note = _explained(home, line.format(h=home))["note"]
     assert command_sandbox.SWITCH_NOTE not in note and "outside_sandbox: true" in note, note
+
+
+def test_a_sign_in_or_a_held_file_named_from_home_is_said_as_by_its_whole_path(home):
+    for name in (".ssh/id", ".gitconfig", ".zshrc", ".rustup"):
+        whole, *others = (_explained(home, f"error: unable to create {at}/{name}: Operation not permitted")["note"]
+                          for at in (home, "~", "$HOME", "${HOME}"))
+        assert others == [whole] * 3, name
 
 
 def test_both_when_a_folder_was_refused_too(home):
