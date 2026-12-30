@@ -22,12 +22,12 @@ _LABELLED_KIND = "a value after a label such as password, API key or token"
 _LABELS = (r"(?:password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|session[_ -]?cookie)",
            r"(?:密码|密钥|验证码|令牌|Cookie)")
 _LABELLED = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    _LABELS[0] + r"[\"']?\s*(?:is|=|:)\s*[^\s]{4,}",
+    _LABELS[0] + r"[\"']?\s*(?:is|=|:|是|为)\s*[^\s]{4,}",
     _LABELS[1] + r"\s*(?:是|为|=|:|：)\s*[^\s，。]{4,}",
 ))
 _SECRET_PATTERNS = _SECRET_SHAPES + _LABELLED
 _LABELLED_VALUE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    _LABELS[0] + r"[\"']?\s*(?:is|=|:)\s*[\"'`]?([^\s\"'`]{4,})",
+    _LABELS[0] + r"[\"']?\s*(?:is|=|:|是|为)\s*[\"'`]?([^\s\"'`]{4,})",
     _LABELS[1] + r"\s*(?:是|为|=|:|：)\s*[\"'`]?([^\s，。\"'`]{4,})",
 ))
 
@@ -54,8 +54,27 @@ _VARIABLE_NAME = r"(?:[a-z_]+|[A-Z][A-Z0-9_]*)"
 _INSIDE = r"[A-Za-z_.]*"
 _NOT_A_VALUE = re.compile(
     rf"\$(?:{_VARIABLE_NAME}|\{{{_VARIABLE_NAME}\}}?|\({_VARIABLE_NAME}\)?)|%{_VARIABLE_NAME}%"
-    r"|<(?:[^\W\d]|[- ])*>?|[*xX•.\-_#]+"
+    r"|<(?:[^\W\d]|[- ])*>?|[*xX•●.\-_#]+"
     rf"|[A-Za-z_][A-Za-z_.]*(?:\({_INSIDE}\)|\[{_INSIDE}\]|[(\[]{_INSIDE})|(?i:(?:sk-(?:proj-)?)?{_PLACEHOLDER})")
+#: What a tool call may hold after a label because it is code, not a value (#1310). A screen for slips, not a wall: each
+#: of these lets a password through that is written just like it.
+#: The names that take a number by itself: `String(128)`, `VARCHAR(255)`, `z.string().min(8)`, `hashlib.sha256(`.
+_SIZED = (r"(?<![A-Za-z])(?i:n?(?:var)?char|string|text|(?:var)?binary|(?:min|max)(?:_?length)?|length|size"
+          r"|token_(?:hex|urlsafe))\(\d{1,4}(?=[,)])|(?<=\.)sha\d{3}(?=\()")
+#: A name with a bracket (or `::`) after it, and in it only names, `name=number` and `_SIZED`.
+_CODE = re.compile(r"(?!.*(?:[)\]}>][A-Za-z_]|[(\[],|\([A-Za-z_]+$))"
+                   r"(?=[A-Za-z_]+(?:\??\.(?:sha\d{3}|[A-Za-z_]+))*(?:[(\[]|<\S*>|::[A-Za-z_]|(?<=String)\?))"
+                   rf"(?>{_SIZED}|=\d+|(?:(?<=String)|(?<=\)))\?|\?\.|(?<=[(,])(?:\*\*?|&)(?=[a-z])|[A-Za-z_.,;:=()\[\]<>{{}}])++")
+#: A name for the secret itself, in what code puts around a name: `{password}`, `:password,`, `user->password`.
+_NAMED = re.compile(r"[%${:@&*(]*(?:[A-Za-z_]+(?:\.|::|->|\?\.))*"
+                    r"(?i:[a-z_]*(?:password|passwd|secret|token|api_?key))[A-Za-z_]*(?:\)s|:-|!(?=[;,)]))?[)},;]*")
+#: A value that says it is made up: two such words or more, three digits at most (`test-password-1`).
+_MADE_UP = re.compile(r"(?i:(?=.*(?:test|example|dummy|fake|sample|placeholder))(?:(?:test|example|dummy|fake|sample|placeholder"
+                      r"|not|real|a|my|password|pass|secret|token|key)[-_]?){2,}\d{0,3})")
+#: A string that is a default, on the label's line: `password: str = "…"`, `getenv("DB_PASSWORD", "…")`.
+_DEFAULT = re.compile(rf"(?:(?:getenv|environ\.get)\([\"']\w{{0,40}}?(?:{_LABELS[0]})\w{{0,20}}[\"'],|(?:{_LABELS[0]}|{_LABELS[1]})[\"']?\]?(?: ?[:=]{{1,2}})?"
+                      r"(?=[^\n\"']{0,120}[\"'])[\w.:|\[\]()? ]{0,60}?(?:=|\|\||\?\?|\bor|\bdefault\(|\([^()\n]{0,60},))"
+                      r"\s?[\"']([^\s\"']{4,})[\"']", re.IGNORECASE)
 _WORD_JOINERS = "_-.'"
 _SENTENCE = ",;:!?()"
 _CLOSERS = {")": "(", "]": "[", "}": "{", ">": "<"}
@@ -83,7 +102,8 @@ def _secret_value(value: str) -> bool:
         return True
     # NFKC turns a sentence's full-width `，！？（）` into ASCII: in text in the user's language they are punctuation.
     joiners = _WORD_JOINERS + (_SENTENCE if any(not c.isascii() and c.isalpha() for c in value) else "")
-    if any(c.isascii() and not c.isalnum() and c not in joiners for c in value):
+    if any(c.isascii() and not c.isalnum() and c not in joiners for c in value) or any(
+            c in "§¶†‡" or not c.isascii() and unicodedata.category(c)[0] == "S" for c in value[1:]):   # `sunshine€`, not `✅ set`
         return True
     # One long ASCII run (20 or more, `synthetic-private-value`) reads as a key; a dotted name or a snake_case
     # identifier of that length is code.
@@ -109,9 +129,11 @@ def _kind_in(content: str) -> str | None:
     for kind, pattern in zip(_SHAPE_KINDS, _SECRET_SHAPES, strict=True):
         if pattern.search(normalized):
             return kind
-    if any(_secret_value(found.group(1)) for pattern in _LABELLED_VALUE for found in pattern.finditer(normalized)):
-        return _LABELLED_KIND
-    return None
+    found = {(f.group(1), f.string[f.start(1) - 1] in "\"'`") for p in _LABELLED_VALUE for f in p.finditer(normalized)}
+    values = {value for value, quoted in found
+              if not (_NAMED.fullmatch(value) or not quoted and _CODE.fullmatch(value))}
+    values.update(f.group(1) for f in _DEFAULT.finditer(normalized))
+    return _LABELLED_KIND if any(_secret_value(value) and not _MADE_UP.fullmatch(value) for value in values) else None
 
 
 #: A paragraph whose last line announces a value: a label before a colon at its end, or a label as its last word.
@@ -149,7 +171,7 @@ def without_credentials(content: str) -> str:
 #: What `masked` puts in a value's place. It names nothing: the rules below go by shape and can be wrong about one.
 _GONE = "[removed]"
 #: A label and its value as a service says them, with a word between them or not ("Incorrect API key provided: …").
-_SAID_VALUE = (re.compile(_LABELS[0] + r"[\"']?(?:\s+\w+)?\s*(?:is|=|:)\s*[\"'`]?([^\s\"'`]{4,})", re.IGNORECASE),
+_SAID_VALUE = (re.compile(_LABELS[0] + r"[\"']?(?:\s+\w+)?\s*(?:is|=|:|是|为)\s*[\"'`]?([^\s\"'`]{4,})", re.IGNORECASE),
                _LABELLED_VALUE[1])
 #: What is a secret by its place, whatever it looks like: `?key=…` in an address, the credentials of a header.
 _BY_PLACE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
