@@ -69,6 +69,18 @@ def test_the_address_says_whose_list_counts(monkeypatch):
     assert window("m", provider=None, base_url="") is None                         # nothing says where it goes
 
 
+def test_every_provider_is_known_by_its_own_address(monkeypatch):
+    from arslan.llm.providers.anthropic_provider import AnthropicProvider
+    from arslan.llm.providers.gemini_provider import GeminiProvider
+    monkeypatch.setattr(model_windows, "PUBLISHED", {
+        "openrouter": {"m": 100_000}, "anthropic": {"m": 200_000}, "gemini": {"m": 300_000}, "openai": {"m": 400_000}})
+    window = model_windows.published
+    assert window("m", provider="custom", base_url=AnthropicProvider.DEFAULT_BASE_URL) == 200_000
+    assert window("m", provider="custom", base_url=GeminiProvider.DEFAULT_BASE_URL) == 300_000
+    assert window("m", provider="custom", base_url="https://api.openai.com/v1") == 400_000
+    assert window("m", provider="custom", base_url="not an address") == 100_000
+
+
 def test_a_dated_id_and_a_routed_one_are_the_model_itself_and_a_free_one_is_not(monkeypatch):
     monkeypatch.setattr(model_windows, "PUBLISHED", {
         "openrouter": {"a/m": 1_000_000, "a/m:free": 65_536}, "openai": {"gpt-9": 900_000, "gpt-9-2026-01-02": 500_000}})

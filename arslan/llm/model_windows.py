@@ -18,7 +18,7 @@ import hashlib
 import re
 from urllib.parse import urlsplit
 
-from arslan.llm.presets import NATIVE, PRESETS
+from arslan.llm.presets import PRESETS
 from arslan.llm.published_windows import PUBLISHED
 
 # For a model that `published` doesn't have: one from after the file, or one its provider no longer lists. Substrings of
@@ -79,7 +79,12 @@ def family_window(model: str | None) -> int | None:
     return FAMILIES[max(matches, key=len)] if matches else None
 
 
-_VENDORS = {urlsplit(preset["base_url"]).hostname: name for name, preset in {**PRESETS, **NATIVE}.items()}
+#: Each provider of Settings and its own address. The two with a client of their own have none in presets.py: theirs is the
+#: client's DEFAULT_BASE_URL.
+_ADDRESSES = {**{name: preset["base_url"] for name, preset in PRESETS.items()},
+              "anthropic": "https://api.anthropic.com/v1",
+              "gemini": "https://generativelanguage.googleapis.com/v1beta"}
+_VENDORS = {urlsplit(address).hostname: name for name, address in _ADDRESSES.items()}
 #: What OpenRouter adds to an id to route it, on the same model ("Model variants" in its docs). Not `:free`, `:batch` and
 #: the like: those are entries of their own, and a free one can have a smaller window.
 _ROUTED = re.compile(r":(?:nitro|floor|exacto|online)$")
