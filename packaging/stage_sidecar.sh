@@ -42,5 +42,5 @@ if [ -n "$(find "$DEST" -type d -name '*.framework' | head -1)" ]; then
   exit 1
 fi
 
-chmod +x "$DEST/arslan-server"
+chmod +x "$DEST/arslan-server" "$DEST/_internal/server/resources/sandbox_bin/mktemp"
 echo "staged $(find "$DEST" -type f | wc -l | tr -d ' ') files into $DEST"

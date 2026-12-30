@@ -1,0 +1,20 @@
+#!/bin/sh
+# First on the PATH of a command in Arslan's sandbox (command_sandbox.SANDBOX_BIN), for nothing else. macOS's mktemp puts
+# a file it gets no template for, and one made with -t, in the per-user temp folder whatever TMPDIR says, and that folder
+# is closed to commands. This gives it the template it would have made, in $TMPDIR; every other call goes through as it is.
+# It makes no name and no file itself.
+# DELETE-WHEN commands may write in that folder, or mktemp without a template follows TMPDIR.
+case ${TMPDIR-} in /*) ;; *) exec /usr/bin/mktemp "$@" ;; esac
+flags='' prefix=tmp
+while getopts :dqut:-: option; do
+  case $option$OPTARG in
+    d | q | u) flags=$flags$option ;;
+    -directory) flags=${flags}d ;;
+    -quiet) flags=${flags}q ;;
+    -dry-run) flags=${flags}u ;;
+    t*) prefix=$OPTARG ;;
+    *) exec /usr/bin/mktemp "$@" ;;
+  esac
+done
+[ "$OPTIND" -gt $# ] || exec /usr/bin/mktemp "$@"
+exec /usr/bin/mktemp ${flags:+"-$flags"} -- "${TMPDIR%/}/$prefix.XXXXXXXXXX"

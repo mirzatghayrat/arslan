@@ -543,6 +543,8 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
         except root_pin.Swapped as exc:                 # SBX-9: a root swapped while it was pinned
             return _swapped(cwd, "workspace", exc)
         mode = "workspace" if prefix else "unavailable"
+        if prefix:
+            env["PATH"] = f"{command_sandbox.SANDBOX_BIN}:{env['PATH']}"
         if not prefix and SANDBOX_ONLY.get():      # ASK1-b G2: a fire's command never runs unwrapped; refused, listed
             from server.orchestrator import command_gate
             return {"ok": False, "executed": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd),

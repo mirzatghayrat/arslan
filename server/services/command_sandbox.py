@@ -1082,6 +1082,19 @@ SILENT_TOOLS = ("/usr/bin/mdfind", "/usr/bin/mdls", "/usr/bin/mdimport", "/usr/b
 _USER_TEMP_CONFSTR = 65537
 
 
+def per_user_temp() -> Path | None:
+    """The folder `confstr` names, never TMPDIR's; None where there is no such name (not a Mac)."""
+    try:
+        folder = os.confstr(_USER_TEMP_CONFSTR)
+    except (OSError, ValueError):
+        return None
+    return _real(Path(folder)) if folder else None
+
+
+#: First on the PATH of a command in the sandbox (`terminal_exec._run`): our `mktemp` alone, which says why.
+SANDBOX_BIN = Path(__file__).resolve().parent.parent / "resources" / "sandbox_bin"
+
+
 def _temporary_items() -> Path | None:
     """v0.1.68: `TemporaryItems` in the per-user temp folder. Apple's Foundation makes the new version of a file there
     when it saves atomically (`textutil`, `swift build`, most Mac programs), then moves it over the old one. A command
@@ -1097,11 +1110,8 @@ def _temporary_items() -> Path | None:
 
     It is the folder `confstr` names, as Foundation finds it, never TMPDIR's, which Arslan moves (`run_temp`,
     `server_temp`). None where there is no such name (not a Mac): no rule."""
-    try:
-        folder = os.confstr(_USER_TEMP_CONFSTR)
-    except (OSError, ValueError):
-        return None
-    return _real(folder) / "TemporaryItems" if folder else None
+    folder = per_user_temp()
+    return folder / "TemporaryItems" if folder else None
 
 
 def _verify_root() -> Path:
@@ -1323,7 +1333,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     # stay held above and which the lift's check doesn't look in, is held in place too: renamed, it would leave both.
     # The folders inside it aren't (a repository moved out of it is lifted unchecked: SECURITY.md, review 7).
     private_kept = run_later.inside_private([workspace], closed) if git_config_ok else []
-    held = held_ancestors(writable, [*protected, *shut, *shared_caches(), _verify_root()],
+    held = held_ancestors(writable, [*protected, *shut, *shared_caches(), _verify_root(), SANDBOX_BIN],
                           planted=cap6b_spellings(plugin_folder),
                           kept=[*hold.kept, *private_kept, *_beside_the_data()], links=arslan_links())
     if held:
@@ -1338,6 +1348,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
     after.deny("process-exec", *map(literal, map(Path, SILENT_TOOLS)))      # v0.1.69: their services are closed here
     after.allow_paths("file-read*", given_copies(copies), literal)
+    after.allow("file-read*", subpath(SANDBOX_BIN))     # also with Arslan in a closed folder, and written from nowhere
+    after.deny("file-write*", subpath(SANDBOX_BIN))
     # v0.1.69: files that hold nothing but a sign-in, by name at any depth of the work folder: not read, nor given another
     # name (a move, a hard link) under which they could be. Written as before, so that a clone that brings one works.
     for folder in _resolved([workspace, *walk, *allowed, *also]):
@@ -2277,6 +2289,14 @@ SWITCH_NOTE = (" An installer usually has a switch to leave such files alone (se
                "then change the file on its own as said above.")
 
 
+#: macOS's own mktemp, called by its path (`SANDBOX_BIN` has the one a command finds by name).
+_MKTEMP_REFUSED = re.compile(r"^mktemp: mk\w+ failed on ((?:/private)?/var/folders/[^/\s]+/[^/\s]+/T)/[^\n]*: Operation "
+                             "not permitted$", re.M)
+MKTEMP_NOTE = (" {folder}, macOS's temp folder for this user, is closed to sandboxed commands, and /usr/bin/mktemp called "
+               "by its path without a template writes there whatever TMPDIR says. Call plain `mktemp`, or give it a template "
+               "(`/usr/bin/mktemp \"$TMPDIR/name.XXXXXX\"`); in a script that isn't yours, change a copy of it.")
+
+
 def held_file(output: str, opens=(), work: Path | None = None) -> str | None:
     """The place that opens on a click by its own name (`HOME_PROTECTED`; not a sign-in) that a line of `output` says was
     refused: right before or after the refusal, not one the line only mentions. None for one in `opens`, and for a tool's
@@ -2326,6 +2346,8 @@ def _what_was_refused(refused: str, temp: str | None, opens=(), work: Path | Non
                 said += (f" ~/{entry} is held from sandboxed commands: other programs load it later."
                          + (PLACE_NOTE if opens_on_click(f"{os.path.realpath(home)}/{entry}") else ""))
                 break
+    if folder := _MKTEMP_REFUSED.search(str(refused or "")):
+        said += MKTEMP_NOTE.format(folder=folder[1])
     if held:
         said += f" ~/{held} is held from sandboxed commands: other programs load it later." + PLACE_NOTE + SWITCH_NOTE
     return said or opened

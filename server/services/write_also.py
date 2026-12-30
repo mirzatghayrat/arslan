@@ -62,7 +62,7 @@ def _never(closed: Iterable[Path]) -> list[Path]:
     from server.services.sandbox_profile import private_roots
     return _spelled([
         *cs._arslan_spellings(), *cs.arslan_protected(), *cs.restore_folders(), *cs.cap6b_spellings(),
-        *private_roots().values(), *closed, *map(Path, (*cs._SYSTEM_PLACES, "/System", "/dev")),
+        *private_roots().values(), cs.SANDBOX_BIN, *closed, *map(Path, (*cs._SYSTEM_PLACES, "/System", "/dev")),
         *_home((*cs._NEVER_OPENED, *run_later.HOME_STARTUP_FILES, *run_later.HOME_STARTUP_FOLDERS,
                 *run_later.HOME_TOOL_FOLDERS, *sum(_REDIRECTED.values(), ()), *(name for _app, names in cs._APP_DATA for name in names)))])
 
@@ -88,8 +88,9 @@ def refusal(folder: Path, workspace: Path, *, closed: Iterable[Path] = ()) -> st
         signins = _spelled(_home((*cs._SECRETS, *cs._UNREAD_SECRETS)))
         if any(inside(form, signins) for form in forms):
             return "it holds a sign-in, which stays closed to commands in the sandbox"
-        # where a restore works (by a link to Arslan's data too) and /Volumes: not themselves, but a folder in them opens
-        if holds([*never, *_spelled([*cs._beside_the_data(), VOLUMES])]):
+        # where a restore works (by a link to Arslan's data too), /Volumes and macOS's temp folder: not themselves, but a
+        # folder in them opens
+        if holds([*never, *_spelled([*cs._beside_the_data(), VOLUMES, *filter(None, [cs.per_user_temp()])])]):
             return "it holds a place that stays closed to commands in the sandbox"
         if holds(p for p in signins if not any(workspace_paths._within(form, p.parent) for form in forms)):
             return "it holds more than one tool's folder, sign-ins among them"
