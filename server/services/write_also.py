@@ -88,9 +88,8 @@ def refusal(folder: Path, workspace: Path, *, closed: Iterable[Path] = ()) -> st
         signins = _spelled(_home((*cs._SECRETS, *cs._UNREAD_SECRETS)))
         if any(inside(form, signins) for form in forms):
             return "it holds a sign-in, which stays closed to commands in the sandbox"
-        # the shared caches, where a restore works (by a link to Arslan's data too) and /Volumes: not themselves, but a
-        # folder in them opens
-        if holds([*never, *_spelled([*cs.shared_caches(), *cs._beside_the_data(), VOLUMES])]):
+        # where a restore works (by a link to Arslan's data too) and /Volumes: not themselves, but a folder in them opens
+        if holds([*never, *_spelled([*cs._beside_the_data(), VOLUMES])]):
             return "it holds a place that stays closed to commands in the sandbox"
         if holds(p for p in signins if not any(workspace_paths._within(form, p.parent) for form in forms)):
             return "it holds more than one tool's folder, sign-ins among them"

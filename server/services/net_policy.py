@@ -154,7 +154,8 @@ _CLOUDFRONT = ("https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGui
 _CLOUDFLARE = ("https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-421/: a request "
                "whose Host isn't the connection's name gets 421 from Cloudflare itself")
 REFUSES: dict[str, str | None] = {
-    "sh.rustup.rs": f"CloudFront (public DNS listing). {_CLOUDFRONT}",
+    "sh.rustup.rs": ("CloudFront (https://github.com/rust-lang/rustup/blob/master/ci/sync-dist.py clears its cache there). "
+                     + _CLOUDFRONT),
     "npm.jsr.io": f"Cloudflare (https://github.com/jsr-io/jsr, its README). {_CLOUDFLARE}",
     "raw.githubusercontent.com": None, "download.pytorch.org": None, "download-r2.pytorch.org": None,
     "repo.yarnpkg.com": None, "binaries.prisma.sh": None}
