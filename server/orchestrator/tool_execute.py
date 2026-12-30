@@ -15,9 +15,11 @@ logger = logging.getLogger(__name__)
 # 0.1.62 F1: run_command's backstop stops this much before the turn's own timeout, so the order
 # is fixed: the command's limit first (with its output), this backstop next, the turn last.
 _RUN_COMMAND_BACKSTOP_RESERVE_S = 10.0
-#: What to do instead, for a step refused over what looks like a secret: here, and before its line (`tool_loop`).
-NO_SECRETS = ("Don't put secrets in files or commands: read them from an environment variable or a file the user "
-              "names.")
+#: What to do instead, for a step refused over what looks like a secret: here, and before its line (`tool_loop`). Any
+#: tool's call can get it, so the way on is a command's alone. Not an environment variable: a command gets none the user
+#: set in their terminal (`terminal_exec`).
+NO_SECRETS = ("Don't put a secret in a file, a command or any other tool call. If a command needs it, have the command "
+              "read it from a file the user names.")
 # Task-record refusals that end one call, never the turn or the job (`run_executor`): what the model is told.
 _REFUSED_STEP = {
     "task_reconciliation_required": "This exact action already ran and its outcome is unknown. Do not repeat it; "
