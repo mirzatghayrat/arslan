@@ -433,8 +433,8 @@ xfail = 0
 
 # A rule names a place as the kernel does, on macOS's own disk layout. Counted locally.
 ["server/test_arslan_places_as_spelled.py"]
-markers = 2
-cases = 2
+markers = 3
+cases = 3
 xfail = 0
 
 ["server/test_artifact_store.py"]

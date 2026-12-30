@@ -370,6 +370,9 @@ def test_a_line_of_deletes_looks_arslans_places_up_once(home, monkeypatch, line)
 
 # ── a folder that can be entered and not listed ──────────────────────────────────────────────────────────────────
 
+# Only macOS opens a path whole; elsewhere `root_pin.open_folder` opens each folder on the way, which this one refuses.
+@pytest.mark.macos
+@macos
 @pytest.mark.skipif(os.geteuid() == 0, reason="root lists every folder")
 def test_what_a_restore_keeps_is_known_where_its_folder_cant_be_listed(home):
     """The project check, the rules reader, a checkpoint, a verify run and the tool that moves to the Trash."""
