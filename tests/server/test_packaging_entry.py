@@ -633,6 +633,56 @@ def test_exact_parent_shutdown_request_does_not_trigger_abrupt_eof(entry):
         assert events == ["abrupt"]
 
 
+def test_the_shell_says_the_name_of_a_speech_server_over_the_lifeline(entry, capfd):
+    import io
+    said, events = [], []
+
+    def takes(name):
+        said.append(name)
+        if name == "bad":
+            raise ValueError(name)
+    entry._watch_stdin(io.StringIO("ARSLAN_SPEECH_SERVER Made Up\nARSLAN_SPEECH_SERVER bad\n"
+                                   "x ARSLAN_SPEECH_SERVER 1\nARSLAN_SPEECH_SERVER \nARSLAN_SHUTDOWN\n"),
+                       on_eof=lambda: events.append("abrupt"), on_shutdown=lambda: events.append("graceful"), on_speech_server=takes)
+    assert said == ["Made Up", "bad", ""] and events == ["graceful"]          # a fault there does not end the watch
+    assert capfd.readouterr().err == "the speech server was not set: ValueError\n"    # and its words, which hold it, are not shown
+
+
+UP = "up Made Up {}\n"
+
+
+@pytest.mark.parametrize(("lines", "closed", "out"), [
+    ("", False, "up None 0\n"), ("SOMETHING NEW 1\n\n\u00e9\nARSLAN_SPEECH_SERVE\n", False, UP.format(0)),
+    ("\udcff\udcfe\n", False, UP.format(0)), ("ARSLAN_SPEECH_SERVER evil\u202e\n", False, UP.format(1)),
+    ("ARSLAN_SPEECH_SERVER Another\nSOMETHING NEW\n", False, UP.format(0)), ("", True, "")],
+    ids=["silent, as an older shell", "what it does not know", "no text at all", "no name", "a name", "closed at once: the shell is gone"])
+def test_whatever_the_shells_pipe_says_the_server_goes_on_while_it_is_open(tmp_path, lines, closed, out):
+    """A name behind the lines shows that all of them were read. A pipe that closed ends the process, however long it takes."""
+    import subprocess
+    lines += "ARSLAN_SPEECH_SERVER Made Up\n" if lines else ""
+    wait = "time.sleep(90)" if closed else "time.sleep(1)" if not lines else (
+        "exec('while own_server.name() != \"Made Up\": time.sleep(.01)')")
+    code = ("import importlib.util, sys, time\n"
+            "from server.services.voice import own_server\n"
+            f"spec = importlib.util.spec_from_file_location('entry', {str(_ENTRY)!r}); entry = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(entry); sys.frozen = True\n"
+            f"entry._die_when_the_shell_does(); {wait}; print('up', own_server.name(), own_server.ignored, flush=True)\n")
+    shell = subprocess.Popen([sys.executable, "-c", code], cwd=_ENTRY.parents[1], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, env={**os.environ, "ARSLAN_DATA_DIR": str(tmp_path), "PYTHONPATH": str(_ENTRY.parents[1]),
+                                                          "PYTHONIOENCODING": "utf-8:strict"})   # as from a terminal; from the Finder it is lenient
+    try:
+        shell.stdin.write(lines.encode(errors="surrogateescape"))
+        shell.stdin.flush()
+        if closed:
+            shell.stdin.close()
+        assert shell.stdout.read().decode() == out
+        err = shell.stderr.read().decode()
+        assert "Made Up" not in err and "evil" not in err and ("shell closed our stdin" in err) is closed
+    finally:
+        shell.kill()
+        shell.wait()
+
+
 @pytest.mark.parametrize("early,failed,complete,expected", [
     (False, False, True, 0), (True, False, True, 1), (False, True, True, 1), (False, False, False, 1),
 ])
