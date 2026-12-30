@@ -26,7 +26,7 @@ export interface Call {
   said: { n: number; text: string[] };               // the sentences of the speech he hears or last heard
   onScreen: 'code' | 'held' | null;                  // one of them says that something is only on the screen: code, or a line held back
   words: Record<string, { text: string; screen: Call['onScreen'] }>;
-  note: 'google' | 'server' | 'voice' | 'unspoken' | null;
+  note: 'google' | 'limit' | 'server' | 'voice' | 'unspoken' | null;
   wrong: 'over' | 'failed' | null;                   // his last "Misheard, stop": the work was over, or it did not go through
   failures: number;                                  // of the recogniser, in a row
   quietAt: number;                                   // since when nobody spoke
@@ -38,6 +38,9 @@ export const begun = (conversationId: string, now: number, id = now): Call => ({
   id, conversationId, on: false, since: now, muted: false, deaf: false, partial: '', his: [], last: id, speaking: false,
   said: { n: 0, text: [] }, onScreen: null, words: {}, note: null, wrong: null, failures: 0, quietAt: now, asked: false, bye: null,
 });
+
+/** Why the Mac's voice speaks from here on. */
+const NOTES: Record<string, Call['note']> = { voice_gone: 'voice', server_failed: 'server', google_limit: 'limit' };
 
 const FATAL: Record<string, Why> = {
   'no-server': 'gone', 'mic-denied': 'denied', 'speech-denied': 'deniedSpeech', 'mic-auth-timeout': 'noAnswer',
@@ -91,7 +94,7 @@ export function onLine(call: Call, line: Line, now: number): Step {
         // Without the device what he was saying goes no further.
         ...(line.hearing === undefined ? {} : { deaf: !line.hearing, failures: 0, ...(line.hearing ? {} : { partial: '' }) }) } };
     case 'notice':
-      return { call: { ...call, note: line.code === 'voice_gone' ? 'voice' : line.code === 'server_failed' ? 'server' : 'google' } };
+      return { call: { ...call, note: NOTES[line.code] ?? 'google' } };
     case 'hangup':
       if (line.why === 'him') return { end: null };                // from the strip over other apps
       return { end: line.why === 'window' || line.why === 'locked' || line.why === 'page' ? line.why : 'dropped' };
