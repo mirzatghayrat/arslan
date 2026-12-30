@@ -185,7 +185,7 @@ markers = 8
 cases = 13
 xfail = 0
 
-# v0.1.69: Arslan's mktemp for sandboxed commands: it runs, and no command writes it.
+# v0.1.71: Arslan's mktemp for sandboxed commands: it runs, and no command writes it.
 ["server/sbx/test_mktemp_kernel.py"]
 markers = 3
 cases = 3

@@ -35,7 +35,7 @@ datas += [(os.path.join(ROOT, "server", "resources", "browser_reader.cjs"), "ser
 datas += [(os.path.join(ROOT, "server", "resources", "browser_reader_policy.cjs"), "server/resources")]
 # v0.1.68: read by the Pythons a sandboxed command runs, not by this program (terminal_exec.SANDBOX_PYTHON).
 datas += [(os.path.join(ROOT, "server", "resources", "sandbox_python", "pip", "__init__.py"), "server/resources/sandbox_python/pip")]
-# v0.1.69: run by a sandboxed command (command_sandbox.SANDBOX_BIN); stage_sidecar.sh makes it executable.
+# v0.1.71: run by a sandboxed command (command_sandbox.SANDBOX_BIN); stage_sidecar.sh makes it executable.
 datas += [(os.path.join(ROOT, "server", "resources", "sandbox_bin", "mktemp"), "server/resources/sandbox_bin")]
 datas += [(os.path.join(ROOT, "web", "src", "lib", "input_formats.json"), "server/resources")]
 # v0.1.64 SMART-8: a command card's plain purpose in six languages, the card's title (server/services/card_purpose.py).

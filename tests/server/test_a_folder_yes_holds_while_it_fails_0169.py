@@ -1,4 +1,4 @@
-"""v0.1.69: the user's yes to a command's `write_also` card holds for the same whole call in the same turn until a run of it
+"""v0.1.71: the user's yes to a command's `write_also` card holds for the same whole call in the same turn until a run of it
 succeeds: only the asking is skipped. What ends it, what isn't the same call, and what is judged again each time."""
 from __future__ import annotations
 

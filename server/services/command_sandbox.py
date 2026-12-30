@@ -73,7 +73,7 @@ _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's
 #: only, where the need is measured; run_python, the artifact checks and MCP servers keep the base list. Anthropic's
 #: sandbox-runtime (Claude Code's sandbox) grants it in its base list.
 _MEMBERSHIP_SERVICE = '(global-name "com.apple.system.opendirectoryd.membership")'
-#: v0.1.69: who an account is (its names, home, shell and groups). Without it getpwuid, node's os.userInfo(), a signed
+#: v0.1.71: who an account is (its names, home, shell and groups). Without it getpwuid, node's os.userInfo(), a signed
 #: `git commit` and ssh-keygen fail, and the tools that ask as they start. For run_command's commands in the sandbox
 #: (`commands_profile(account_lookup=...)`) and the outside floor with the network off; run_python, the artifact checks,
 #: MCP servers and verify's runs keep it closed. With it no host name gets an address and no question goes out (measured on

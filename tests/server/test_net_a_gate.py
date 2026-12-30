@@ -330,7 +330,7 @@ async def test_a_site_refused_in_verifys_run_with_nobody_to_ask_is_listed_as_aft
     assert "net_refused" not in result and "this run has nobody to ask" in result["network_note"]
 
 
-# ── a site refused in a run that ended with success (v0.1.69) ─────────────────
+# ── a site refused in a run that ended with success (v0.1.71) ─────────────────
 
 def _ran(code: int | None, *, timed_out=False, verify=False) -> dict:
     from pathlib import Path

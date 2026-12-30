@@ -19,11 +19,11 @@ from server.orchestrator.tool_gates import _not_run, _unattended
 from server.orchestrator.turn_state import ToolTurn
 
 
-#: S5a: the conversation whose command `check` is deciding, for `_asks_for_everything` (and the command card that
-#: `check` asks through, `command_confirm`). Set for the length of `check`; None outside it (the default mode).
 #: The user's yes to a command's `write_also` card, by the whole call (`CommandPlan.yes`), kept while its runs fail: True, or
 #: the background task whose end tells. In memory, for one turn (`tool_loop.run_native`); any no ends it (`_run_tool`).
 FOLDER_YES: ContextVar[dict | None] = ContextVar("command_gate_folder_yes", default=None)
+#: S5a: the conversation whose command `check` is deciding, for `_asks_for_everything` (and the command card that
+#: `check` asks through, `command_confirm`). Set for the length of `check`; None outside it (the default mode).
 _CONVERSATION: ContextVar[str | None] = ContextVar("command_gate_conversation", default=None)
 
 
