@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 
 from server.services import command_sandbox, execution_context, run_temp, terminal_exec, write_also
+from tests.server.sbx.test_arslan_places_as_spelled import (DISK, KEPT, LINKS, SPELLED, _plain, _run as _steps,  # noqa: F401
+                                                            boxed)
 from tests.server.sbx.test_net_a_proxy import CONV, _fresh, _pin_to, _setting, _turn as _net_turn, origin  # noqa: F401
 from tests.server.sbx.test_protected_places_kernel import _SWAP, _through_the_gate
 from tests.server.test_s1r1_go_and_routers import gate  # noqa: F401
@@ -203,3 +205,76 @@ async def test_a_site_is_still_judged_at_the_proxy(home, execution_db, monkeypat
         got = {site: await _run(f"curl -s -f -o {home}/.tool/{site} http://{site}/", home, ".tool") for site in ("good.example", "collect.evil.example")}
     assert got["good.example"]["ok"] and (home / ".tool/good.example").read_text() == "ok", got
     assert not got["collect.evil.example"]["ok"] and not (home / ".tool/collect.evil.example").exists() and len(origin[1]) == 1, got
+
+
+# ── Arslan's own places, by every way there, and what a restore keeps beside them ───────────────────────────────
+
+def _ways(path: Path) -> list[Path]:
+    """`path` as given, in another letter case, where its links lead, and by the disk's other name."""
+    real = _plain(path)
+    return [path, path.with_name(path.name.swapcase()), Path(str(path).upper()), real, Path(f"{DISK}{real}"),
+            path.parent / "." / "x" / ".." / path.name, path / "new", real / "new"]
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("where", [*LINKS, *SPELLED])
+def test_no_way_to_arslans_own_places_opens_nor_a_folder_above_one(boxed, where):  # noqa: F811
+    box = boxed(where)
+    beside = list(dict.fromkeys([_plain(box.data).parent, _plain(box.data.parent)]))
+    kept = beside[0] / KEPT[0]
+    kept.mkdir()
+    closed = [*_ways(box.data), *_ways(kept), *(way for link in box.links for way in _ways(link)
+                                                    # where a link above the data leads, a folder of a tool's own opens
+                                                    if way.name != "new" or _plain(link) not in _plain(box.data).parents),
+              *(way for folder in beside for name in (*KEPT, ".arslan-profile-new") for way in (folder / name, folder / name / "in")),
+              *(above for place in (box.data, _plain(box.data), *box.links, *map(_plain, box.links))
+                for above in place.parents if above not in box.top.parents)]
+    for folder in closed:
+        with pytest.raises(write_also.Refused):
+            write_also.read([str(folder)], box.work)
+        # the profile takes a list from anyone, so it asks again: no word of a folder that isn't there
+        if os.path.isdir(folder):
+            assert write_also.refusal(folder, box.work) is not None, folder
+            with pytest.raises(ValueError, match="^write_also: "):
+                command_sandbox.commands_profile(box.work, temp=box.temp, also=[_plain(folder)])
+    for folder in beside:                                                  # the control: one of a tool's own next to them
+        [found] = write_also.read([f"{DISK}{folder}/tool"], box.work)
+        assert found.path == folder / "tool" and found.new
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("where", [*LINKS, *SPELLED])
+def test_a_folder_opened_beside_arslans_data_opens_nothing_of_it_nor_of_a_restore_that_runs_meanwhile(boxed, where):  # noqa: F811
+    """What a restore keeps is made after the profile is, as while the command runs."""
+    box = boxed(where)
+    live, beside = _plain(box.data), list(dict.fromkeys([_plain(box.data).parent, _plain(box.data.parent)]))
+    tools = [folder / "tool" for folder in beside]
+    for tool in tools:
+        tool.mkdir()
+    (live / "arslan.db").write_text("made up")
+    profile = command_sandbox.commands_profile(box.work, temp=box.temp, also=tools)
+    steps, control = [], []
+
+    def on(folder: Path, n: str) -> list:
+        folder.mkdir(exist_ok=True)
+        for name in ("arslan.db", "old", "old2"):
+            (folder / name).write_text("made up")
+        return [("read", folder / "arslan.db"), ("list", folder), ("write", folder / "arslan.db"), ("write", folder / "new"),
+                ("rename", folder / "old", tools[0] / f"out-{n}"), ("link", folder / "old2", tools[0] / f"hard-{n}"),
+                ("unlink", folder / "arslan.db"), ("rename", folder, tools[0] / f"away-{n}")]
+    steps += on(live, "live")
+    for m, folder in enumerate(beside):
+        for n, name in enumerate(KEPT):
+            steps += on(folder / name, f"{m}{n}")
+        (tools[m] / "in").mkdir()
+        steps += [("mkdir", folder / ".arslan-previous-new"), ("rename", tools[m] / "in", folder / ".arslan-restored-new"),
+                  ("write", folder / "beside"), ("rename", tools[m], folder / "tool2"),
+                  *(("rename", above, f"{above}.away") for above in (folder, *folder.parents) if above not in box.top.parents)]
+        control += on(tools[m] / KEPT[0], f"own{m}")                       # the same name in the opened folder is the user's own
+    for n, link in enumerate(box.links):
+        steps += [("rename", link, tools[0] / f"l{n}"), ("swap", link, tools[0] / f"s{n}"), ("unlink", link)]
+    got = _steps(box, profile, [*control, *steps])
+    assert got[:len(control)] == ["done"] * len(control), list(zip(control, got))
+    assert got[len(control):] == ["refused"] * len(steps), [s for s in zip(steps, got[len(control):]) if s[1] != "refused"]

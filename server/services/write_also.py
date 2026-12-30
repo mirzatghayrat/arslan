@@ -50,9 +50,9 @@ def _home(names: Iterable[str]) -> list[Path]:
 
 
 def _spelled(places: Iterable[Path]) -> list[Path]:
-    """Each place as spelled, where its links lead, and as the kernel reports it."""
+    """Each place as spelled and where its links lead, both as the kernel reports them."""
     from server.services.sandbox_profile import real, reported
-    return list(dict.fromkeys(form for p in places for form in (p, real(p), reported(real(p)))))
+    return list(dict.fromkeys(reported(form) for p in places for form in (p, real(p))))
 
 
 def _never(closed: Iterable[Path]) -> list[Path]:
@@ -60,7 +60,7 @@ def _never(closed: Iterable[Path]) -> list[Path]:
     from server.services import command_sandbox as cs
     from server.services.sandbox_profile import private_roots
     return _spelled([
-        *cs._arslan_spellings(), *cs.arslan_protected(), *cs.arslan_links(), *cs.restore_folders(), *cs.cap6b_spellings(),
+        *cs._arslan_spellings(), *cs.arslan_protected(), *cs.restore_folders(), *cs.cap6b_spellings(),
         *private_roots().values(), *closed, *map(Path, (*cs._SYSTEM_PLACES, "/System", "/dev")),
         *_home((*cs._NEVER_OPENED, *run_later.HOME_STARTUP_FILES, *run_later.HOME_STARTUP_FOLDERS,
                 *run_later.HOME_TOOL_FOLDERS, *_REDIRECTED, *(name for _app, names in cs._APP_DATA for name in names)))])
@@ -87,8 +87,8 @@ def refusal(folder: Path, workspace: Path, *, closed: Iterable[Path] = ()) -> st
         signins = _spelled(_home((*cs._SECRETS, *cs._UNREAD_SECRETS)))
         if any(inside(form, signins) for form in forms):
             return "it holds a sign-in, which stays closed to commands in the sandbox"
-        # where a restore works and /Volumes: not themselves, but a folder in them opens
-        if holds([*never, *_spelled([*cs._beside_the_data(), VOLUMES])]):
+        # where a restore works, /Volumes and what a link to Arslan's data leads to: not themselves, but a folder in them opens
+        if holds([*never, *cs.arslan_links(), *_spelled([*cs._beside_the_data(), VOLUMES])]):
             return "it holds a place that stays closed to commands in the sandbox"
         if holds(p for p in signins if not any(workspace_paths._within(form, p.parent) for form in forms)):
             return "it holds more than one tool's folder, sign-ins among them"
