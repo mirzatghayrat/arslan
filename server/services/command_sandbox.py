@@ -2310,20 +2310,27 @@ def with_tilde(output: str) -> str:
     return re.sub(r"\$(?:HOME|\{HOME\})(?=/)", "~", output)
 
 
+#: What `held_file` reads of an output.
+_READ_LINE, _READ_LINES = 2000, 200
+
+
 def held_file(output: str, opens=(), work: Path | None = None) -> str | None:
     """The place that opens on a click by its own name (`HOME_PROTECTED`; not a sign-in) that a line of `output` says was
     refused: right before or after the refusal, not one the line only mentions. None for one in `opens`, and for a tool's
     folder that holds the working folder `work`, which isn't held there."""
     home, near = os.path.realpath(Path.home()), "|".join(map(re.escape, {str(Path.home()), os.path.realpath(Path.home()), "~"}))
-    for entry in HOME_PROTECTED:
+    # what a command prints is as long as it likes, and every conversation waits here: refused lines alone, none long
+    lines = [line for line in str(output or "").splitlines() if len(line) <= _READ_LINE and _DENIED.search(line)][:_READ_LINES]
+    for entry in HOME_PROTECTED if lines else ():
         place = f"{home}/{entry}"
         if (entry in _SECRETS or not opens_on_click(place) or place in map(str, opens)
                 or work is not None and _within([place], str(work))):
             continue
         path = rf"(?:{near})/{re.escape(entry)}(?:/[^'\"`’”:]*)?"
-        if re.search(rf"(?:^|[\s'\"`‘“]){path}['\"`’”]?:?\s*(?:\[Errno 1\] |EPERM: )?operation not permitted"
-                     rf"|operation not permitted(?: \(os error 1\))?[:,]?\s+(?:open|copyfile|rename|unlink|chmod|access|@ \w+ -)?\s*"
-                     rf"(?:['\"`‘“][^'\"`]*['\"`’”] -> )?['\"`‘“]?{path}['\"`’”]?\s*(?:$|\()", str(output or ""), re.I | re.M):
+        form = re.compile(rf"(?:^|[\s'\"`‘“]){path}['\"`’”]?:?\s{{0,4}}(?:\[Errno 1\] |EPERM: )?operation not permitted"
+                          rf"|operation not permitted(?: \(os error 1\))?[:,]?\s{{1,4}}(?:open|copyfile|rename|unlink|chmod|access|@ \w+ -)?\s{{0,4}}"
+                          rf"(?:['\"`‘“][^'\"`]{{0,1000}}['\"`’”] -> )?['\"`‘“]?{path}['\"`’”]?\s{{0,4}}(?:$|\()", re.I)
+        if any(map(form.search, lines)):
             return entry
     return None
 

@@ -3,6 +3,7 @@ yes opens, and what a stopped command's note names. The same under real seatbelt
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import time
@@ -18,6 +19,7 @@ from server.db.models import PermissionGrant
 from server.orchestrator import command_gate, recovery_hints
 from server.services import (approvals, command_confirm, command_sandbox, net_policy, permissions, root_pin, settings_service,
                              terminal_exec, workspace_paths, write_also)
+from tests.server.conftest import computing
 from tests.server.sbx.test_net_a_proxy import CONV, _fresh, _turn as _net_turn  # noqa: F401
 from tests.server.test_a_sign_in_in_the_folder_0169 import _Answers
 from tests.server.test_s1r1_go_and_routers import _turn, gate  # noqa: F401
@@ -174,9 +176,23 @@ def test_the_program_is_the_whole_app_a_server_in_an_inner_one_too():
     assert write_also._program(inner) == [Path("/made-up/Arslan.app")]
 
 
+async def test_nor_does_what_macos_keeps_for_its_window(home):
+    tauri = Path(write_also.__file__).parents[2] / "desktop/src-tauri/tauri.conf.json"
+    app = json.loads(tauri.read_text(encoding="utf-8"))["identifier"]
+    for name in ("Library/Caches", "Library/WebKit", "Library/HTTPStorages", "Library/Application Support", "Library/Containers"):
+        kept = home / name / app
+        (kept / "WebKit/NetworkCache").mkdir(parents=True)
+        for folder in (kept, kept / "WebKit/NetworkCache", kept / "new", home / name / app.upper(), home / name / f"{app}.hands", home / name):
+            settled, cards = await _check(write_also=[str(folder)])
+            assert cards == [] and settled["ok"] is False, folder
+        assert "stays closed" in _refused_by_the_profile(kept, home / "project")
+        assert _offer(home, f"touch: {kept}/x: Operation not permitted") is None
+    assert write_also.refusal(home / "Library/Caches" / f"{app}x", home / "project") is None
+
+
 async def test_nor_does_what_it_runs_from_in_a_checkout_but_that_may_be_the_working_folder(home, gate):  # noqa: F811
     here = Path(write_also.__file__).resolve().parents[2]
-    ran = [here / "server/services", here / "arslan", here / "web/dist", here / "desktop", here / ".venv/bin"]
+    ran = [here / "server/services", here / "arslan", here / "web/dist", here / "desktop", here / ".venv/bin", Path(sys.base_prefix)]
     for folder in (here, *ran):
         assert write_also.refusal(folder, home / "project") is not None, folder
     assert write_also.refusal(here / "build/x", home / "project") is None
@@ -545,15 +561,35 @@ def test_a_note_looks_at_a_dozen_names_and_at_no_long_line(home, monkeypatch):
     assert _offer(home, good, until=time.monotonic() - 1) is None and looked == []
 
 
+@pytest.mark.parametrize("after", [" " * 4000, "\n" * 4000, " \n\t\n" * 2000, " " * 1900, "\n" + "~/.zshrc/" * 3000,
+                                   "\nOperation not permitted “" * 1100, "\nx: Operation not permitted: open '" * 800],
+                         ids=["blanks", "empty lines", "short blank lines", "blanks in a line that is read", "a file's name over and over",
+                              "refused and a quote", "refused, open and a quote"])
+def test_what_a_command_prints_after_a_refusal_holds_nobody_up(home, after):
+    result = {"ok": False, "exit_code": 1, "stdout": "", "stderr": f"x: Operation not permitted{after}"[:30_000], "sandbox": "workspace"}
+    with computing() as took:
+        terminal_exec.explain(result, cwd=home / "project", closed=[], mode="workspace", timed_out=False, command="sh ./install.sh")
+    assert took.seconds < 0.5
+
+
+def test_a_file_with_a_way_of_its_own_is_read_from_refused_lines_alone(home):
+    held, no = command_sandbox.held_file, "Operation not permitted"
+    assert held(f"made x\ntouch: {home}/.zshrc: {no}\ndone") == ".zshrc" == held(f"{no}: open '{home}/.zshrc'")
+    assert held(f"x: {no}\nI read {home}/.zshrc") is None
+    assert held(f"x: {no}\n" * 199 + f"touch: ~/.zshrc: {no}") == ".zshrc"
+    assert held(f"x: {no}\n" * 200 + f"touch: ~/.zshrc: {no}") is None
+    assert held("a" * 1900 + f" ~/.zshrc: {no}") == ".zshrc" and held("a" * 2000 + f" ~/.zshrc: {no}") is None
+
+
 def test_a_hostile_line_costs_no_more_than_its_length():
     for line in (" /a" * 300 + "." * 1000 + "x", " /a" * 660, " /" + " ." * 990 + "x", "'/a" * 660, ":/ " * 660, " /a:" * 490):
-        began = time.perf_counter()
-        for _ in range(12):
-            write_also._named(line)
-        assert time.perf_counter() - began < 0.5, line[:9]
+        with computing() as took:
+            for _ in range(12):
+                write_also._named(line)
+        assert took.seconds < 0.5, line[:9]
 
 
-_PRIVATE = ("Documents", "Desktop", "Downloads", "Library/Mobile Documents", "Library/CloudStorage", "Library/Containers")
+_PRIVATE = ("Documents", "Desktop", "Downloads", "Pictures", "Movies", "Music", "Library/Mobile Documents", "Library/CloudStorage", "Library/Containers")
 
 
 @pytest.mark.parametrize("place", [*_PRIVATE, "documents", "link", "Other Disk"])
@@ -569,7 +605,7 @@ def test_nothing_is_looked_at_where_macos_would_ask_the_user_first(home, monkeyp
     def told(real):
         def look(path=".", *args, **kw):
             text = os.fsdecode(path).casefold() if isinstance(path, (str, bytes, os.PathLike)) else ""
-            if any(text.startswith(f"{one}/") for one in private):
+            if any(f"{one}/" in text for one in private):
                 looks.append(text)
             return real(path, *args, **kw)
         return look
@@ -585,7 +621,11 @@ def test_nothing_is_looked_at_where_macos_would_ask_the_user_first(home, monkeyp
     assert _offer(home, f"touch: {home}/{place}/tool/x: Operation not permitted",
                   closed=[home / name for name in (*_PRIVATE, "Other Disk")]) is None
     assert _offer(home, f"touch: {home}/{place}/x: Operation not permitted") in (
-        (None,) if place in ("Library/Containers", "Other Disk") else (place, "Documents"))        # it holds Mail's; a whole disk
+        (None,) if place in ("Library/Containers", "Pictures", "Other Disk") else (place, "Documents"))        # Mail's; Photos'; a whole disk
+    (home / "odd").symlink_to(Path("/.nofollow") / str(home).lstrip("/"))
+    (home / "up").symlink_to("../" * 30 + f".nofollow{home}")
+    for odd in (f"/.nofollow{home}", f"/.NoFollow{home}", f"/.resolve/0{home}", f"/.file/..{home}", f"/x/../.nofollow{home}", f"{home}/odd", f"{home}/up"):
+        assert _offer(home, f"touch: {odd}/{place}/tool/x: Operation not permitted") is None, odd
     assert set(looks) == fixed
 
 

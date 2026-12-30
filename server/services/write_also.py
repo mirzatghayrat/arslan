@@ -67,16 +67,23 @@ _CHECKOUT = ("server", "arslan", "web", "desktop", "packaging", "scripts", "spaw
 
 def _program(here: Path) -> list[Path]:
     """Arslan's own program, by a file of `server/services`: the app it is in (Arslan Hands and the other helpers are in
-    it too), or in a checkout the folders it runs from. What a command changed there runs outside every sandbox."""
+    it too), or in a checkout the folders it runs from and the Python its `.venv` was made with. What a command changed
+    there runs outside every sandbox."""
     found = []
     for form in dict.fromkeys((here, Path(os.path.realpath(here)))):
         apps = [p for p in form.parents if p.suffix.casefold() == ".app"]
-        found += apps[-1:] or [form.parents[2] / name for name in _CHECKOUT]
+        found += apps[-1:] or [*(form.parents[2] / name for name in _CHECKOUT), Path(sys.base_prefix)]
     return found
 
 
 #: Where this server runs from, read once.
 _PROGRAM = _program(Path(__file__))
+
+
+#: What macOS keeps for Arslan's window and helpers in ~/Library, by their bundle ids. WebKit's cache there holds the
+#: window's own scripts, and the window can say yes to any card.
+_KEPT_FOR_IT = tuple(f"Library/{place}/com.arslan.desktop{part}" for part in ("", ".hands", ".cat", ".bridge")
+                     for place in ("Caches", "WebKit", "HTTPStorages", "Application Support", "Containers"))
 
 
 def _by_name(path: Path, place: Path) -> bool:
@@ -95,7 +102,7 @@ def _never(closed: Iterable[Path], workspace: Path) -> list[Path]:
         *private_roots().values(), *closed,
         *(p for p in (*_PROGRAM, cs.SANDBOX_BIN, cs.SANDBOX_PYTHON) if not workspace_paths._within(p, workspace)),
         *map(Path, (*cs._SYSTEM_PLACES, "/System", "/dev", "/.vol")),
-        *_home((*cs._NEVER_OPENED, *run_later.HOME_STARTUP_FILES, *run_later.HOME_STARTUP_FOLDERS,
+        *_home((*_KEPT_FOR_IT, *cs._NEVER_OPENED, *run_later.HOME_STARTUP_FILES, *run_later.HOME_STARTUP_FOLDERS,
                 *run_later.HOME_TOOL_FOLDERS, *sum(_REDIRECTED.values(), ()), *(name for _app, names in cs._APP_DATA for name in names)))])
 
 
@@ -282,6 +289,8 @@ _NAME = re.compile(r"(?!(?:\S*\s){3}).{0,200}")
 #: Where macOS asks the user before Arslan may look (or a disk may not answer), in the home folder and outside it.
 _MACOS_ASKS = ("Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage", "Library/Containers",
                "Library/Group Containers")
+#: macOS's other ways to write a path, which none of the places above is told by.
+_ODD_ROOTS = (".nofollow", ".resolve", ".vol", ".file")
 _DISKS = ("/Volumes", "/System/Volumes", "/Network", "/.vol")
 
 
@@ -293,11 +302,12 @@ def _named(line: str) -> list[str]:
 def _unasked() -> tuple[set, set]:
     """Where nothing is looked at for a note, folded: the places of the home folder, and other disks (one that holds the
     home folder isn't another one)."""
+    from server.services.delete_to_trash import _PRIVATE
     from server.services.move_to_trash import _mounts
     from server.services.workspace_paths import _folded
     homes = {Path.home(), Path(os.path.realpath(Path.home()))}
     disks = [where for where, _own in _mounts() if not any(where in (home, *home.parents) for home in homes)]
-    return ({_folded((home / name).parts) for home in homes for name in _MACOS_ASKS},
+    return ({_folded((home / name).parts) for home in homes for name in (*_MACOS_ASKS, *_PRIVATE)},
             {_folded(Path(disk).parts) for disk in (*_DISKS, *disks)})
 
 
@@ -311,6 +321,8 @@ def _leads_to(path: Path, unasked: set) -> tuple[Path, Path | None]:
             here = here.parent
             continue
         here = here / name
+        if here.parts[1].casefold() in _ODD_ROOTS:          # also behind a link or a `..`
+            raise OSError(f"another way to write a path: {here}")
         if _folded(here.parts) in unasked:
             return Path(os.path.normpath(here.joinpath(*reversed(rest)))), here
         try:
