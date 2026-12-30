@@ -21,9 +21,11 @@ _LABELLED_KIND = "a value after a label such as password, API key or token"
 #: A credential's label and what follows it. The value group is what `_secret_value` judges for tool arguments.
 _LABELS = (r"(?:password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|session[_ -]?cookie)",
            r"(?:密码|密钥|验证码|令牌|Cookie)")
+#: After "is" a sentence goes on ("API key是放在哪里的？"), so only a word of its own with a digit or a symbol counts there.
+_IS_VALUE = r"(?:is|是|为)\s*(?=[!-~]{0,200}[\d!@#$%^&*])[!-~]{4,}"
 _LABELLED = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    _LABELS[0] + r"[\"']?\s*(?:is|=|:|是|为)\s*[^\s]{4,}",
-    _LABELS[1] + r"\s*(?:是|为|=|:|：)\s*[^\s，。]{4,}",
+    _LABELS[0] + rf"[\"']?\s*(?:[=:]\s*[^\s]{{4,}}|{_IS_VALUE})",
+    _LABELS[1] + rf"\s*(?:[=:：]\s*[^\s，。]{{4,}}|{_IS_VALUE})",
 ))
 _SECRET_PATTERNS = _SECRET_SHAPES + _LABELLED
 _LABELLED_VALUE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
@@ -64,15 +66,15 @@ _SIZED = (r"(?<![A-Za-z])(?i:n?(?:var)?char|string|text|(?:var)?binary|(?:min|ma
 #: A name with a bracket (or `::`) after it, and in it only names, `name=number` and `_SIZED`.
 _CODE = re.compile(r"(?!.*(?:[)\]}>][A-Za-z_]|[(\[],|\([A-Za-z_]+$))"
                    r"(?=[A-Za-z_]+(?:\??\.(?:sha\d{3}|[A-Za-z_]+))*(?:[(\[]|<\S*>|::[A-Za-z_]|(?<=String)\?))"
-                   rf"(?>{_SIZED}|=\d+|(?:(?<=String)|(?<=\)))\?|\?\.|(?<=[(,])(?:\*\*?|&)(?=[a-z])|[A-Za-z_.,;:=()\[\]<>{{}}])++")
+                   rf"(?>{_SIZED}|=\d{{1,5}}(?!\d)|(?:(?<=String)|(?<=\)))\?|\?\.|(?<=[(,])(?:\*\*?|&)(?=[a-z])|[A-Za-z_.,;:=()\[\]<>{{}}])++")
 #: A name for the secret itself, in what code puts around a name: `{password}`, `:password,`, `user->password`.
 _NAMED = re.compile(r"[%${:@&*(]*(?:[A-Za-z_]+(?:\.|::|->|\?\.))*"
-                    r"(?i:[a-z_]*(?:password|passwd|secret|token|api_?key))[A-Za-z_]*(?:\)s|:-|!(?=[;,)]))?[)},;]*")
+                    r"(?=[A-Za-z_]*?(?i:password|passwd|secret|token|api_?key))[A-Za-z_]++(?:\)s|:-|!(?=[;,)]))?[)},;]*")
 #: A value that says it is made up: two such words or more, three digits at most (`test-password-1`).
 _MADE_UP = re.compile(r"(?i:(?=.*(?:test|example|dummy|fake|sample|placeholder))(?:(?:test|example|dummy|fake|sample|placeholder"
                       r"|not|real|a|my|password|pass|secret|token|key)[-_]?){2,}\d{0,3})")
 #: A string that is a default, on the label's line: `password: str = "…"`, `getenv("DB_PASSWORD", "…")`.
-_DEFAULT = re.compile(rf"(?:(?:getenv|environ\.get)\([\"']\w{{0,40}}?(?:{_LABELS[0]})\w{{0,20}}[\"'],|(?:{_LABELS[0]}|{_LABELS[1]})[\"']?\]?(?: ?[:=]{{1,2}})?"
+_DEFAULT = re.compile(rf"(?:(?:getenv|environ\.get)\([\"']\w{{0,40}}?(?:{_LABELS[0]})\w{{0,20}}[\"'],|(?:{_LABELS[0]}|{_LABELS[1]})(?![\w.])[\"']?\]?(?: ?[:=]{{1,2}})?"
                       r"(?=[^\n\"']{0,120}[\"'])[\w.:|\[\]()? ]{0,60}?(?:=|\|\||\?\?|\bor|\bdefault\(|\([^()\n]{0,60},))"
                       r"\s?[\"']([^\s\"']{4,})[\"']", re.IGNORECASE)
 _WORD_JOINERS = "_-.'"
@@ -83,9 +85,7 @@ _CLOSERS = {")": "(", "]": "[", "}": "{", ">": "<"}
 def _trimmed(value: str) -> str:
     """The value without what closes the sentence around it: trailing `.,;:` and a closing bracket the value never
     opened (`(password: required)`). A final `!` stays: in `letmein!` it is part of the secret."""
-    while value and (value[-1] in ".,;:" or (value[-1] in _CLOSERS and _CLOSERS[value[-1]] not in value[:-1])):
-        value = value[:-1]
-    return value
+    return value.rstrip(".,;:" + "".join(closer for closer, opener in _CLOSERS.items() if opener not in value))
 
 
 def _secret_value(value: str) -> bool:
@@ -144,7 +144,7 @@ def ends_in_label(paragraph: str) -> bool:
     """Whether what follows this paragraph is likely the value it names ("Your password:", "密码如下：", a heading
     "Password"). The voice of a call uses it: it leaves out the next paragraph as well."""
     text = re.sub(r"[*_`#]+", "", unicodedata.normalize("NFKC", visible_only(paragraph))).rstrip()
-    return bool(text) and text[-1] not in ".。!?" and _ENDS_IN_LABEL.search(text) is not None
+    return bool(text) and text[-1] not in ".。!?" and _ENDS_IN_LABEL.search(text[-500:]) is not None
 
 
 REMOVED = "[secret removed]"
@@ -183,8 +183,8 @@ _USERINFO = re.compile(r"(://(?:[\w-]+(?:\.[\w-]+)+(?::\d+)?[,;)])?)[^/?#\s]*@")
 #: A piece of text that holds one long run of letters and digits, both: how an issued key or token reads, whoever issued
 #: it (`gsk_…`, `xai-…`, `hf_…`, a hex key). A class name has no digit, a model's name and a UUID have short runs; one
 #: right after "model" is a name whatever its runs.
-_WORD = re.compile(r"(\bmodels?[\s\"'`:=/]+(?:[\w.~-]+/)*)?([A-Za-z0-9_~+-]{16,})", re.IGNORECASE)
-_KEY_RUN = re.compile(r"(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{16,}")
+_WORD = re.compile(r"(\bmodels?[\s\"'`:=/]+(?:[\w.~-]+/){0,8})?([A-Za-z0-9_~+-]{16,})", re.IGNORECASE)
+_KEY_RUN = re.compile(r"(?<![A-Za-z0-9])(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{16,}")
 
 
 def masked(sentence: str) -> str:

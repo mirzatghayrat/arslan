@@ -4,8 +4,11 @@ not a wall. The values are made up, and none has the shape of a provider's key."
 import time
 
 import pytest
+from sqlalchemy import select
 
 from arslan.companion import content_policy
+from server.db.models import ArslanMessage
+from tests.server.test_memory_multiturn_runtime import runtime  # noqa: F401  (the fixture)
 
 CODE = {
     "Django": [
@@ -144,7 +147,7 @@ SECRETS = {
         "password: Summer(2024)", "password = hunter22()", "password: {Tp886612}", "password: ${Tp886612}",
         "password: user.name[2024]"],
     "near what is let through": [
-        'password: "length(1234)"', "password: Mytext(2024)", "password: my-password-12", "password: test-password-20240611"],
+        'password: "length(1234)"', "password: Mytext(2024)", "password: my-password-12", "password: test-password-20240611", "access_token=login(user=bob,password=20240612)"],
 }
 _VALUES = [(kind, line) for kind, lines in SECRETS.items() for line in lines]
 
@@ -164,7 +167,7 @@ LET_THROUGH = {
     "passed before #1310 as well": [
         "password: correct horse 9", "password: it is hunter22, keep it", "password: ['Tp886612'],",
         'password: { value: "Tp886612" }', "password:\n  value: Tp886612", "**Password:**\nhunter22",
-        "password = decrypt('Tp88!6612')"],
+        "password = decrypt('Tp88!6612')", 'password1 = "Tp886612"', 'DB_PASSWORD_PROD = "Tp886612"'],
 }
 
 
@@ -192,6 +195,54 @@ def test_what_is_not_told_apart_on_purpose():
             assert content_policy.contains_secret(line) is caught, line
 
 
+#: Asked every day, and no secret in one of them. A label and "is" is how a question about it begins.
+QUESTIONS = [
+    "API key是放在哪里的？", "API key 是什么意思？能解释一下吗", "我的 api key 是不是过期了？", "帮我看看 DeepSeek 的 API key是不是填错了",
+    "password为空时登录页会报错，帮我修一下", "登录接口的 password 是明文传的吗", "为什么 password 是必填的？", "把 password 为空的情况也处理一下",
+    "access token为什么半小时就过期？", "refresh token是做什么用的", "access token 是存在钥匙串里还是文件里？", "如果 api_key 为空就用本地模型",
+    "密码是放在哪里的？", "令牌为什么会过期？", "把 cookie 为空的情况也处理一下", "password为null时会怎样？",
+    "The API key is stored where?", "The password is required, show an error"]
+
+
+@pytest.mark.parametrize("words", QUESTIONS)
+def test_a_question_about_a_password_is_no_credential(words):
+    assert not content_policy.contains_credential(words) and not content_policy.contains_secret(words)
+    assert content_policy.masked(words) == content_policy.without_credentials(words) == words
+
+
+async def test_a_question_about_a_password_reaches_the_model_and_is_kept(runtime, execution_db):  # noqa: F811
+    for n, words in enumerate((QUESTIONS[0], QUESTIONS[4], QUESTIONS[12], QUESTIONS[13], QUESTIONS[16])):
+        asked = await runtime(f"question-{n}", words)
+        assert any(words in str(request["user"]) for request in asked), words
+        async with execution_db() as db:
+            kept = (await db.scalars(select(ArslanMessage).where(ArslanMessage.conversation_id == f"question-{n}"))).all()
+        assert words in [message.content for message in kept], words
+
+
+@pytest.mark.parametrize("words", [
+    "密码是hunter22", "密码：sunshine", "密码: sunshine", "令牌为 Tp886612", "cookie是letmein!", "password是hunter22", "API key 是 Tp886612",
+    "password为 letmein!", "my password is hunter22", "the api key is Tp886612", "password: sunshine", "api_key=sunshine"])
+def test_a_value_a_person_says_is_still_a_credential(words):
+    assert content_policy.contains_credential(words) and "[secret removed]" in content_policy.without_credentials(words)
+
+
+def test_what_a_message_does_not_tell_apart_on_purpose():
+    for words in ("密码是base64编码的吗", "access token 是 OAuth2 的吗", "密码：在哪里改？"):                       # still held back
+        assert content_policy.contains_credential(words), words
+    for words in ("my password is sunshine", "密码是小明123456", "password is synthetic-private-value"):      # no longer
+        assert not content_policy.contains_credential(words), words
+
+
+#: Longer names that only begin with a label, and what stands in them: a pattern, an address, a path, a name.
+@pytest.mark.parametrize("line", [
+    'const passwordRegex = "^(?=.*[A-Z])(?=.*[0-9]).{8,}$";', 'access_token_url="https://example.test/login/oauth/access_token",',
+    'PASSWORD_PATTERN = "^(?=.*[0-9])(?=.*[a-z]).{8,20}$"', 'PASSWORD_RESET_URL = "/reset-password/"', 'password_file = "/run/secrets/db_password"',
+    'PASSWORD_HASHER = "argon2id"', 'password_env = "DB_PASSWORD_2"', 'session_cookie_name = "session_id_v2"', 'passwordInput.className = "mt-2"',
+    'passwordInput.setAttribute("aria-describedby", "password-help-1")', 'api_key_url = "https://example.test/v1/keys"'])
+def test_a_longer_name_is_another_name(line):
+    assert content_policy.secret_kind({"content": line}) is None
+
+
 def test_memory_and_masks_keep_the_rule_they_had():
     """They hold a person's words, not files of code: only the Chinese word after an English name and a symbol outside ASCII are new."""
     for line in ("password: String(255)", "password: Text(2024)", "password: Moon(sun=rise,", "password: test-password-12", "password: {Password}"):
@@ -203,22 +254,26 @@ def test_memory_and_masks_keep_the_rule_they_had():
         assert value not in content_policy.masked(line), line
     for line in ("api_key: \u25cf\u25cf\u25cf\u25cf", "密码为 \u2705已设置"):          # a mask, and a mark before a word
         assert not content_policy.contains_secret(line) and content_policy.masked(line) == line, line
+    assert content_policy.masked("password: Summer(2024).") == "password: [removed]."       # only what closes the sentence stays
 
 
 #: Starts a pattern could try again and again, repeated to 1 MB, and as many labels as fit.
 _HOSTILE = ["password: ", "password:f(", "password: {", "password= x ", "password: f(a, b=1) ", "password: a.b.", "password: String(8)",
             "password: ::a", "password: " + "(a,b=1" * 60 + " ", "password: getenv(x" + "y" * 70 + ",", 'getenv("x_password', "password:" + "\n" * 300,
-            "password: " + "test-" * 58 + "\n", "password", "密码：天 ", "a", " "]
+            "password: " + "test-" * 58 + "\n", "password", "密码：天 ", "a", " ", "1", "passwordis", "api_key为", "密码是", "model/"]
 
 
 @pytest.mark.parametrize("text", [(start * (1_000_000 // len(start) + 1))[:1_000_000] for start in _HOSTILE]
-                         + ["password: " + piece * (1_000_000 // len(piece)) for piece in ("f(", "a.", "test-", "min(8)", "=1")]
+                         + ["password: " + piece * (1_000_000 // len(piece)) for piece in ("f(", "a.", "test-", "min(8)", "=1", ".", ")", "=")]
+                         + ["password: " + word * (1_000_000 // len(word)) + "9" for word in ("token", "secret", "password", "api_key")]
                          + ["".join(f"password: f{n}(a,b=1).min(8) = getenv(x, " for n in range(24_000))],
                          ids=lambda text: ascii(text[:16]))
 def test_one_megabyte_made_to_be_slow(text):
-    began = time.process_time()
-    content_policy.contains_secret(text)
-    assert time.process_time() - began < 3          # under half a second on a Mac; a pattern that doubles never ends
+    for screen in (content_policy.contains_secret, content_policy.contains_credential, content_policy.masked,
+                   content_policy.without_credentials, content_policy.ends_in_label):
+        began = time.process_time()
+        screen(text)
+        assert time.process_time() - began < 3, screen.__name__     # about half a second at most on a Mac
 
 
 def test_the_same_value_is_judged_once(monkeypatch):
