@@ -51,9 +51,14 @@ STOPS = {
     "bench_error": "the bench itself failed",
     "interrupted": "the round was told to stop",
     "another_text": "a request began with another long text than its checkout's",        # prompt_compare
+    "another_model": "a request went to another model than the round's",
 }
+#: ... and after these a person looks first: the round isn't gone on with by itself.
+FAULTS = {"another_text", "another_model"}
 #: ... and after these when one of them happens twice running.
-STOPS_TWICE = {"no_real_calls", "zero_cost", "provider_refused", "instance_not_started", "instance_crashed", "proxy_restarted"}
+STOPS_TWICE = {"no_real_calls", "zero_cost", "provider_refused", "instance_not_started", "instance_crashed", "proxy_restarted",
+               "provider_silent"}
+IN_A_ROW = 3             # runs that weren't measured, whatever the reasons: that isn't chance
 
 
 # ── files ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -114,23 +119,41 @@ print(json.dumps({"requests": budget.soft.model_requests, "tokens": budget.limit
 """
 
 
+READ_WAITS = """
+import json, os
+import arslan
+if not arslan.__file__.startswith(os.getcwd() + os.sep):
+    raise SystemExit("there is no arslan package here")
+from arslan.llm import stream_assembly
+from arslan.llm.providers.anthropic_provider import AnthropicProvider
+print(json.dumps({"streamed": stream_assembly.IDLE_S, "whole": AnthropicProvider.TIMEOUT.read}))
+"""
+
+
 @functools.lru_cache
-def _limits(repo: str, tier: str) -> tuple[int, int]:
+def _read(repo: str, script: str, *words: str) -> str:
     python = f"{os.environ['BENCH_VENV']}/bin/python" if os.environ.get("BENCH_VENV") else sys.executable
-    done = subprocess.run([python, "-B", "-c", READ_LIMITS, tier], cwd=repo, capture_output=True, text=True,
+    done = subprocess.run([python, "-B", "-c", script, *words], cwd=repo, capture_output=True, text=True,
                           env={"PATH": runner.BASE_PATH, "HOME": str(runner.ROOT)})
     if done.returncode:
         raise SystemExit(f"{repo}: Arslan's own limits can't be read: {done.stderr.strip()[-300:]}")
-    said = json.loads(done.stdout)
-    return said["requests"], said["tokens"]
+    return done.stdout
+
+
+def _repo() -> str:
+    return os.environ.get("BENCH_REPO") or str(runner.HERE.parents[1])
 
 
 def product_limits() -> dict:
     """What the checkout under test (BENCH_REPO, else this one) allows a message, at the work budget these runs are set to:
     the model requests after which it wraps up, and the tokens at which it stops."""
     tier = json.loads(os.environ.get("BENCH_ARSLAN_SETTINGS") or "{}").get("background_job_budget") or "standard"
-    requests, tokens = _limits(os.environ.get("BENCH_REPO") or str(runner.HERE.parents[1]), tier)
-    return {"requests": requests, "tokens": tokens}
+    return json.loads(_read(_repo(), READ_LIMITS, tier))
+
+
+def product_waits() -> dict:
+    """How many seconds that Arslan waits for a model that says nothing: in a stream, and for a whole answer."""
+    return json.loads(_read(_repo(), READ_WAITS))
 
 
 def cost_at_limit(model: str, turns: int = 1) -> float:
@@ -182,6 +205,7 @@ class Run:
     verdict: str | None = None               # "not_measured", "failed" (the request limit), or None: the checker's
     reason: str | None = None
     why: str = ""
+    model: str = ""
 
     @property
     def steps(self) -> list[dict]:
@@ -199,7 +223,7 @@ def run(task: str, n: int, model: str, prompts: dict) -> Run:
     """One run of one task by a fresh Arslan, whatever happens in it. runner.ROUND is the round's name."""
     name = runner.ROUND
     label, seen = f"arslan-{task}-r{n}-{name}-{secrets.token_hex(4)}", secrets.token_hex(4)
-    out, before = Run(label), meter_status(model)
+    out, before = Run(label, model=model), meter_status(model)
     temp = runner.ROOT / "tmp" / seen
     before_env = os.environ.get("BENCH_TMPDIR")
     runner.ROUND = label.removeprefix(f"arslan-{task}-r{n}-")
@@ -234,6 +258,20 @@ def run(task: str, n: int, model: str, prompts: dict) -> Run:
     return out
 
 
+GOOD_ENDS = {"done", "clarify_left"}
+
+
+def silent(asked: list[dict], waiting: int | None) -> bool:
+    """Whether the run's last step got no answer in the time Arslan gives it: it hung up, the answer came too late, or it is
+    still being waited for."""
+    if waiting:
+        return True
+    if not asked:
+        return False
+    wait = product_waits()["streamed" if (asked[-1].get("req") or {}).get("stream") else "whole"]
+    return bool(asked[-1].get("left")) or (asked[-1].get("secs") or 0) >= wait
+
+
 def judged(out: Run, before: dict, after: dict | None) -> tuple[str | None, str | None]:
     """("not_measured", why this run says nothing about the model), ("failed", TOO_MANY), or (None, None)."""
     record, asked = out.record, [r for r in out.rows if own(r)]
@@ -243,6 +281,8 @@ def judged(out: Run, before: dict, after: dict | None) -> tuple[str | None, str 
         return "not_measured", "another_provider"
     if after["started"] != before["started"]:
         return "not_measured", "proxy_restarted"
+    if out.model and {r.get("model") for r in out.rows} - {out.model, None, "?"}:           # "?": a request without a body
+        return "not_measured", "another_model"
     limit = after["refused"].get(out.label)
     if limit in ("total", "run"):
         return "not_measured", {"total": "cost_cap", "run": "run_cap"}[limit]
@@ -252,6 +292,8 @@ def judged(out: Run, before: dict, after: dict | None) -> tuple[str | None, str 
         return "not_measured", "instance_crashed"
     if limit == "requests":
         return "failed", TOO_MANY
+    if record.get("end") not in GOOD_ENDS and silent(asked, (after.get("waiting") or {}).get(out.label)):
+        return "not_measured", "provider_silent"
     if asked and not asked[-1].get("left") and (not answered(asked[-1]) or not asked[-1].get("out")):
         return "not_measured", "provider_refused"      # its last step was never answered, or not to the end
     if record.get("rc") == "timeout" or record.get("end") in (None, "timeout"):
@@ -267,12 +309,31 @@ def moved(began: dict, now: dict) -> str | None:
     return None if kept[0] == kept[1] else f"the metering proxy now forwards to {kept[1][0]} and writes to {kept[1][1]}"
 
 
-def stop_after(reason: str | None, last: str | None) -> bool:
-    return reason in STOPS or (reason in STOPS_TWICE and reason == last)
+def why_not_measured(row: dict) -> str | None:
+    return row["reason"] or "?" if row["verdict"] == "not_measured" else None
 
 
-def stopped(label: str, reason: str) -> str:
-    return f"{label}: {reason}{f' ({STOPS[reason]})' if reason in STOPS else ' twice running'}. No further run is started."
+def stop_after(recent: list[str | None]) -> str | None:
+    """Why no further run is started, after these runs of this start: for each why it wasn't measured, or None."""
+    reason = recent[-1]
+    if reason in STOPS:
+        return STOPS[reason]
+    if reason in STOPS_TWICE and recent[-2:] == [reason] * 2:
+        return "twice running"
+    if len(recent) >= IN_A_ROW and all(recent[-IN_A_ROW:]):
+        return f"the last {IN_A_ROW} runs weren't measured"
+    return None
+
+
+def stopped(label: str, reason: str, why: str) -> str:
+    return f"{label}: {reason} ({why}). No further run is started."
+
+
+def require_no_fault(rows: list[dict], go_on: bool) -> None:
+    """After a fault of the set-up a person looks before the same folder is gone on with."""
+    if rows and rows[-1]["reason"] in FAULTS and not go_on:
+        raise SystemExit(f"{rows[-1]['run']} ended this round: {STOPS[rows[-1]['reason']]}. Look at that first; then "
+                         "--continue-after-fault goes on in this folder")
 
 
 # ── a round ──────────────────────────────────────────────────────────────────────────────────────────────────────

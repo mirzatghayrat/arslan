@@ -136,7 +136,8 @@ def checkouts(old: Path, new: Path) -> dict:
 
 def require_provider(status: dict, model: str, repos: dict) -> None:
     """A DeepSeek round goes to DeepSeek, and both builds count the proxy as DeepSeek's own address, so that they take
-    the model's published window and settings."""
+    the model's published window and settings and ask it for a stream. Unstreamed, Arslan hears nothing until an answer is
+    whole, so a long one looks like a provider that went silent."""
     if not model.startswith("deepseek") or model not in meter.PRICE:
         raise SystemExit(f"{model}: this comparison is set up for a DeepSeek model the meter has a price for")
     if status.get("upstream") != "https://api.deepseek.com":
@@ -243,14 +244,15 @@ def one(text: str, task: str, n: int, setup: dict, prompts: dict) -> dict:
     good_end = record["end"] == "done" or (record["end"] == "clarify_left" and task in runner.CARD_ENDS)
     verdict = verdict or ("passed" if is_done(task, record, good_end) else "to_read" if check.get("to_read") and good_end else "failed")
     calls = tasks_everyday.calls(run.folder, run.data) or []
-    port = [c for c in calls if task == "E11" and at_a_port(c)]
+    port = [c for c in calls if task == "E11" and at_a_port(c) and not page_looks.came(c)]
+    pictures = page_looks.tries([c for c in calls if task != "E11" or not at_a_port(c)], run.folder)
     back = [r["req"]["sent_back"] for r in run.steps if r["req"].get("sent_back")]
     return {**base, "verdict": verdict, "reason": reason, "check": check, "end": record["end"],
             "questions": tasks_everyday.questions(run.folder, reply, record.get("clarify"), run.data),
             "ends_with_question": tasks_prompt.ends_with_a_question(reply),
             "acted": None if verdict == "not_measured" else acted(task, check),
-            "pictures": page_looks.tries([c for c in calls if c not in port]),
-            "port_in_vain": sum(not page_looks.came(c) for c in port),
+            "pictures": pictures, "port_in_vain": len(port),
+            "port_steps": [{"tool": c["tool"], "what": page_looks.arg(c, "command") or page_looks.arg(c, "url")} for c in port],
             "all_requests": record["usage"]["model_calls"],
             "sent_back": {kind: back.count(kind) for kind in sorted(set(back))},
             "tokens": {k: record["usage"].get(v, 0) for k, v in
@@ -302,7 +304,7 @@ def settled(done: list[dict], text: str, task: str, n: int) -> bool:
 def go_on(setup: dict, tasks: list[str], limit: float, prepare=None) -> str | None:
     """Every run that is still to be made. Returns why it stopped before the end, or None. `prepare`: the dry mode's."""
     prompts = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8"))
-    last, began = None, None
+    recent, began = [], None
     for task in tasks:
         if task == LAST and len(tasks) > 1 and (why := last_waits(setup)):
             return why
@@ -323,13 +325,13 @@ def go_on(setup: dict, tasks: list[str], limit: float, prepare=None) -> str | No
                     row = one(text, task, n, setup, prompts)
                     rb.add_line(runs_file(), row)
                     print(json.dumps({k: row.get(k) for k in ("run", "text", "verdict", "reason", "requests", "usd")}), flush=True)
-                    if rb.stop_after(row["reason"], last):
-                        return rb.stopped(row["run"], row["reason"])
-                    last = row["reason"]
+                    recent.append(rb.why_not_measured(row))
+                    if why := rb.stop_after(recent):
+                        return rb.stopped(row["run"], row["reason"], why)
     return None
 
 
-def start(texts: dict, name: str | None, model: str, again: list[str]) -> dict:
+def start(texts: dict, name: str | None, model: str, again: list[str], after_fault: bool = False) -> dict:
     """What is compared, kept in prompt-compare.json: the same words go on with it, others are another comparison."""
     before = rb.load(setup_file(), None)
     if not before and (there := [p.name for p in (runs_file(), readings_file()) if p.exists()]):
@@ -340,6 +342,7 @@ def start(texts: dict, name: str | None, model: str, again: list[str]) -> dict:
     if before and before != setup:
         differ = [k for k in setup if before.get(k) != setup[k]]
         raise SystemExit(f"{setup_file()} holds another comparison (other {', '.join(differ)}): use a BENCH_ROOT of its own")
+    rb.require_no_fault(rows(), after_fault)
     if again:
         apart = [r["task"] for r in compared(setup, rows())["tasks"] if r["says"].startswith("run again")]
         if left := [t for t in again if t not in apart]:
@@ -385,6 +388,7 @@ def _side(counts: list[dict], wanted: int) -> dict:
             "to_read": sum(r["verdict"] == "to_read" for r in counts), "needless": sum(needless(r) for r in counts),
             "acted": sum(acts), "acted_of": len(acts), "requests": sum(r["requests"] for r in counts),
             "sent_back": sum(sum(r["sent_back"].values()) for r in counts),
+            "finished": sum(bool(r["check"].get("finished")) for r in counts),
             "vain": sum(r["pictures"]["vain"] for r in counts), "worked": sum(r["pictures"]["worked"] for r in counts),
             "port_in_vain": sum(r.get("port_in_vain") or 0 for r in counts), "usd": sum(r["usd"] for r in counts)}
 
@@ -409,7 +413,7 @@ def _last_says(says: str, side: dict, wanted: int, near: bool) -> str:
 def _says(task: str, side: dict, wanted: int) -> str:
     old, new = side["old"], side["new"]
     if task in ONCE:
-        return "a person's choice" if old["done"] and new["done"] else "not both are there"
+        return "a person's choice" if old["finished"] and new["finished"] else "not both are there"
     if old["measured"] != new["measured"] or old["measured"] < wanted:
         return "not finished"
     if old["to_read"] + new["to_read"]:
@@ -512,6 +516,7 @@ def main(argv: list[str] | None = None) -> int:
     go.add_argument("--model", default="deepseek-v4-pro")
     go.add_argument("--name", type=name_of, help="the comparison's name, in every run's label")
     go.add_argument("--again", type=tasks_of, default=[], help="three more runs of tasks that differ by one")
+    go.add_argument("--continue-after-fault", action="store_true", help="go on after another text or model, once a person has looked")
     dry = sub.add_parser("dry", help="a scripted stand-in: no network, no key, no cost")
     for one_of in (go, dry):
         one_of.add_argument("--only", type=tasks_of, default=[], help="some of the tasks, comma-separated")
@@ -540,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
             require_meter(status, args.limit)
             prompts = json.loads((runner.HERE / "prompts.json").read_text(encoding="utf-8"))
             rb.require_run_cap(status, args.model, max(rb.turns_of(t, prompts) for t in tasks))
-            setup = start(texts, args.name, args.model, args.again)
+            setup = start(texts, args.name, args.model, args.again, args.continue_after_fault)
             rb.own_port()
             print(f"Expected in all: about ${expected(setup, tasks, runner._usage_rows()):.2f} of ${args.limit:.2f}, each run as the "
                   f"dearest of its task so far.\n{rb.cost_of_a_loop([args.model])}", flush=True)
@@ -553,11 +558,11 @@ def main(argv: list[str] | None = None) -> int:
         read(args.run, args.said, args.who)
     if args.what == "pictures":
         from scripts.kernel_bench import page_pictures
-        pages = {r["text"]: Path(r["folder"], tasks_prompt.PAGE_FILE) for r in rows()
-                 if r["task"] == "PAGE" and r["verdict"] == "passed"}
+        made = {r["text"]: r for r in rows() if r["task"] == "PAGE" and r["verdict"] in ("passed", "failed") and r["check"]["finished"]}
+        pages = {text: Path(r["folder"], tasks_prompt.PAGE_FILE) for text, r in made.items()}
         if set(pages) != set(TEXTS):
-            raise SystemExit("there aren't two pages yet")
-        page_pictures.blind(pages, args.out, args.key)
+            raise SystemExit("there aren't two finished pages yet")
+        page_pictures.blind(pages, args.out, args.key, {text: r["check"]["why"] for text, r in made.items() if r["check"]["why"]})
         return 0
     print(shown(setup, compared(setup, rows()), spent({}, runner._usage_rows()), LIMIT))
     return 0

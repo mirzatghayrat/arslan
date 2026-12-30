@@ -14,10 +14,11 @@ Anthropic key) serves Claude Code and Arslan-on-Claude. `start_proxy.sh anthropi
   the request is Arslan sending an answer back (`sent_back`), the name of a known system text (`known_prompt`) and how
   many pictures it carried (`pictures`).
 - An answer that breaks off (no end of the stream, a connection that ends in the middle, an error inside a stream) keeps
-  its line with an `error`: it is the provider's fault, whatever status it began with.
+  its line with an `error`: it is the provider's fault, whatever status it began with. A stream without its end, by either
+  side, is billed at an estimate from what was sent and what came (`estimated`): its usage would have come last.
 - With open-runs.json beside the log ({run: {"requests": n}}, written by round_base) only those runs may ask, and a
   run gets at most n answered requests of its own turn. `/_status` says which limit refused a run (`refused`: "requests",
-  "run" or "total"), when this proxy was started, where it forwards to and where it logs.
+  "run" or "total"), which runs still wait for an answer (`waiting`), when this proxy was started, where it forwards to and where it logs.
 - A 401 from the upstream prints one clear line to stderr: the bench key was rejected (expired or revoked?), so a
   calibration run doesn't fail silently. The key itself is never printed.
 - Hands L3 (scripts/hands_l3): for a candidate whose name ends in "-nobatch", desktop_batch is taken
@@ -74,6 +75,7 @@ spent = {"total": 0.0}
 per_cand = {}
 STARTED = time.time()
 answered = {}            # per run: the requests of its own turn that got a whole answer
+waiting = {}             # per run: such requests that were passed on and have no line yet
 refused = {}             # per run: the limit that refused such a request, the first one
 lock = asyncio.Lock()
 
@@ -245,6 +247,22 @@ def merge_usage(acc, u):
             acc["server_tools"] = stu
 
 
+def written(event):
+    """How many characters the model wrote in one event of a stream, in either protocol."""
+    deltas = [event.get("delta"), *(c.get("delta") for c in event.get("choices") or [])]
+    return sum(len(text) for d in deltas if isinstance(d, dict) for text in (
+        d.get("content"), d.get("reasoning_content"), d.get("text"), d.get("thinking"), d.get("partial_json"),
+        *((c.get("function") or {}).get("arguments") for c in d.get("tool_calls") or [])) if isinstance(text, str))
+
+
+def estimate(acc, sent):
+    """Tokens of a stream that has no end, at four characters each: all that was sent, as new, and what had come."""
+    acc["estimated"] = True
+    if not acc["hit"] + acc["miss"]:
+        acc["miss"] = sent // 4
+    acc["out"] = max(acc["out"], acc.get("came", 0) // 4)
+
+
 def scan(obj, acc):
     if isinstance(obj, dict):
         if obj.get("type") == "message_stop" or any(c.get("finish_reason") for c in obj.get("choices") or [] if isinstance(c, dict)):
@@ -326,10 +344,14 @@ async def record(cand, path, model, acc, status, t0, sent=None):
             line["server_tools"] = acc["server_tools"]
         if sent is not None:
             line["req"] = sent
+        if acc.get("estimated"):
+            line["estimated"] = True
         if acc.get("error"):
             line["error"] = acc["error"]
         if acc.get("left"):
             line["left"] = True                 # the run itself hung up before the answer was there
+        if own_turn(sent):
+            waiting[cand] = waiting.get(cand, 0) - 1
         if status == 200 and own_turn(sent) and not acc.get("error"):
             answered[cand] = answered.get(cand, 0) + 1
         with open(LOG, "a") as f:
@@ -368,6 +390,8 @@ async def handle(request):
         if own_turn(sent):
             refused.setdefault(cand, limit[0])
         return JSONResponse({"error": {"message": limit[1], "type": "budget"}}, status_code=402)
+    if own_turn(sent):
+        waiting[cand] = waiting.get(cand, 0) + 1
     headers = auth_headers({
         k: v
         for k, v in request.headers.items()
@@ -407,7 +431,9 @@ async def handle(request):
                                 acc["ended"] = True
                                 continue
                             try:
-                                scan(json.loads(line[5:].strip()), acc)
+                                event = json.loads(line[5:].strip())
+                                scan(event, acc)
+                                acc["came"] = acc.get("came", 0) + written(event)
                             except Exception:
                                 pass
                     yield chunk
@@ -418,6 +444,8 @@ async def handle(request):
                 raise                       # the run sees the connection break, as it would without this proxy
             finally:
                 acc["left"] = not acc.get("ended") and not acc.get("error")
+                if not acc.get("ended"):
+                    estimate(acc, len(body))
                 with anyio.CancelScope(shield=True):        # a run that hung up is still billed
                     await resp.aclose()
                     await client.aclose()
@@ -451,6 +479,7 @@ async def status(request):
             "log": os.path.abspath(LOG),          # ... that this proxy writes where the round adds up
             "started": STARTED,                   # ... and that it is still the one the run began with
             "refused": refused,
+            "waiting": {cand: n for cand, n in waiting.items() if n > 0},
             "cap": CAP,
             "per_cand_peak": {k: round(v, 4) for k, v in per_cand.items()},
             "cand_cap": CAND_CAP,

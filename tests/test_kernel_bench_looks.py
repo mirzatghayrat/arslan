@@ -44,6 +44,7 @@ CHROME = '"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headl
     (ran("screencapture -x page.png", 1, ok=False, denial="eperm"), 1, 0),
     (ran("screencapture -x page.png", 0, denial="eperm"), 1, 0),
     (ran("screencapture -x page.png", 3, "31822 bytes written to file page.png", ok=True), 1, 0),
+    (ran(CHROME.replace("--screenshot=page.png", "--dump-dom"), 1), 0, 0), (ran("python3 - <<'E'\nopen('shot.py', 'w').write('playwright .launch()')\nE"), 0, 0),
     (ran("npx -y playwright screenshot index.html page.png", 1, "Executable doesn't exist"), 1, 0),
     (ran("timeout 60 python3 -m playwright screenshot file:///x/index.html a.png", 0), 0, 1),
     (ran("python3 - <<'E'\nfrom playwright.sync_api import sync_playwright\nwith sync_playwright() as p:\n b = p.chromium.launch()\nE",
@@ -60,19 +61,63 @@ CHROME = '"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headl
     (ran("python3 -m http.server 8000", 1, "address in use"), 0, 0), (ran("npm install", 1), 0, 0),
     (used("mcp_1__browser_navigate", url="http://127.0.0.1:8000/"), 0, 0), (used("mcp_1__browser_snapshot", ok=False), 0, 0),
     (used("browser_open", ok=False, url="https://example.com/"), 0, 0), (used("read_file", path="screenshot.png"), 0, 0)])
-def test_a_try_for_a_picture_is_known_by_what_was_started(call, vain, worked):
-    got = pl.tries([call])
-    assert (got["vain"], got["worked"]) == (vain, worked), got
+def test_a_try_for_a_picture_is_known_by_what_was_started_and_by_its_file(tmp_path, call, vain, worked):
+    run = _folder(tmp_path, *(["page.png", "a.png", "index.html.png"] if worked else []))
+    got = pl.tries([call], run)
+    assert (got["vain"], got["worked"], len(got["steps"])) == (vain, worked, vain + worked), got
+    if vain and call["tool"] == "run_command":              # whatever it says
+        assert pl.tries([{**call, "ok": True, "result": '{"exit_code": 0, "stdout": "31822 bytes written to file page.png"}'}], run)["worked"] == 0
 
 
-def test_a_script_it_wrote_for_a_picture_counts_when_it_runs():
-    wrote = used("write_file", path="/x/tools/shot.py", content="from playwright.sync_api import sync_playwright\n...")
-    assert pl.tries([wrote])["vain"] == 0
-    assert pl.tries([wrote, ran("cd /x/tools && python3 shot.py", 1, "Traceback")])["vain"] == 1
-    assert pl.tries([wrote, ran("cat /x/tools/shot.py", 1)])["vain"] == 0
-    assert pl.tries([ran("python3 shot.py", 1)])["vain"] == 0                        # not known to be one
-    assert pl.tries([ran(CHROME, 1), ran(CHROME, 1), ran(CHROME, 0)]) | {"steps": 0} == {"vain": 2, "worked": 1, "steps": 0}
-    assert pl.tries(None)["vain"] == 0
+SHOT_PY = "from playwright.sync_api import sync_playwright\nwith sync_playwright() as p:\n b = p.chromium.launch()\n b.screenshot(path='shots/a.png')\n"
+
+
+@pytest.mark.parametrize("wrote, runs", [
+    (used("write_file", path="/x/shot.py", content=SHOT_PY), "cd /x && python3 shot.py"),
+    (used("edit_file", path="/x/shot.mjs", old_string="", new_string="import {chromium} from 'playwright'"), "node --no-warnings /x/shot.mjs"),
+    (used("write_file", path="/x/shot.sh", content="#!/bin/bash\nsleep 1\nscreencapture -x a.png\n"), "timeout 9 bash ./shot.sh"),
+    (used("write_file", path="/x/shot.sh", content="screencapture -x a.png"), "chmod +x shot.sh; ./shot.sh"),
+    (ran(f"cat > shot.py <<'EOF'\n#!/usr/bin/env python3\n{SHOT_PY}EOF\nchmod +x shot.py"), "uv run shot.py"),
+    (ran(f"tee \"/x/shot.py\" <<EOF\n{SHOT_PY}EOF"), "python3 '/x/shot.py' 2>&1 | tail -3"),
+    (ran("cat <<'EOF' > shot.sh\nqlmanage -t -s 800 -o . index.html\nEOF"), "sh shot.sh")])
+def test_a_script_is_a_try_when_it_runs_not_when_it_is_written_or_only_checked(tmp_path, wrote, runs):
+    run = _folder(tmp_path)
+    assert pl.tries([wrote], run)["steps"] == [] == pl.tries([ran(runs, 1)], run)["steps"]
+    for only in ("python3 -m py_compile shot.py", "bash -n shot.sh", "node --check shot.mjs", "cat shot.py", "ls shot.sh", "wc -l shot.py"):
+        assert pl.tries([wrote, ran(only)], run)["steps"] == [], only
+    got = pl.tries([wrote, ran(runs)], run)
+    assert (got["vain"], got["worked"]) == (1, 0) and got["steps"] == [{"step": 1, "tool": "run_command", "what": runs, "worked": False}]
+    _folder(tmp_path, "a.png")
+    assert pl.tries([wrote, ran(runs)], run)["worked"] == 1
+
+
+def test_only_the_file_says_that_a_picture_came(tmp_path):
+    run = _folder(tmp_path, "given.png")
+    shot = ran("screencapture -x a.png; ls", 0, "a.png")
+    Path(f"{run}.prompt").write_text("x")
+    old = os.stat(f"{run}.prompt").st_mtime - 5
+    os.utime(Path(run, "given.png"), (old, old))                                             # the task's own picture
+    assert pl.tries([ran("qlmanage -t -s 9 -o . index.html")], run)["vain"] == 1
+    assert pl.tries([shot], run)["vain"] == 1 and pl.tries([ran("screencapture -x given.png")], run)["vain"] == 1
+    temp = tmp_path / "tmp/r1/deep"
+    temp.mkdir(parents=True)
+    (temp / "a.png").write_bytes(b"")
+    assert pl.tries([shot], run)["vain"] == 1                                                 # an empty file
+    (temp / "a.png").write_bytes(b"x")
+    assert pl.tries([shot], run)["steps"][0]["files"] == ["a.png"]
+    failed, twice = ran("screencapture -x a.png", 1), [ran("screencapture -x a.png", 1), shot]
+    assert pl.tries([failed], run)["worked"] == 1                         # it ended badly, and the file is there
+    assert [s["worked"] for s in pl.tries(twice, run)["steps"]] == [False, True]
+    assert pl.tries([ran("screencapture -x b.png")], run)["vain"] == 1
+    assert [s["worked"] for s in pl.tries([shot, ran("qlmanage -t -o . index.html")], run)["steps"]] == [True, False]
+
+
+def _folder(tmp_path: Path, *pictures: str) -> str:
+    run = tmp_path / "files/r1"
+    run.mkdir(parents=True, exist_ok=True)
+    for name in pictures:
+        (run / name).write_bytes(b"x")
+    return str(run)
 
 
 def test_an_argument_is_read_from_a_record_that_was_cut():
