@@ -316,3 +316,35 @@ async def test_a_config_with_a_second_name_runs_held_with_a_note(sbx, monkeypatc
                                      offline=True, git_config=True)
     assert result["ok"] and _out(sbx.work / "repo", "config", "user.name") == STAND_IN
     assert "git_config_note" not in result
+
+
+#: What SwiftPM does with a dependency (Swift 6.4): a mirror, a checkout of it below the project, its address, its files.
+AS_SWIFTPM = """set -e
+git clone -q --mirror origin.git .build/repositories/dep
+git clone -q --shared --no-checkout "$PWD/.build/repositories/dep" .build/checkouts/dep
+git -C .build/checkouts/dep remote set-url origin "$PWD/origin.git"
+git -C .build/checkouts/dep checkout -q -f origin/main
+"""
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("sbx", ["commands"], indirect=True)
+async def test_a_tool_that_clones_what_it_needs_does_it_under_the_grant_with_the_hooks_held(sbx, monkeypatch):
+    """v0.1.71: the checkout's own `.git`, below the work folder. Without the grant the clone stops and the note says so."""
+    for name in ("HOME", "TMPDIR", "ARSLAN_DATA_DIR", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"):
+        monkeypatch.setenv(name, sbx.env[name])
+    _seed(sbx.work)
+    (sbx.work / "tool.sh").write_text(AS_SWIFTPM)
+    git = sbx.work / ".build/checkouts/dep/.git"
+
+    async def run(line, granted):
+        return await terminal_exec.run(line, cwd=sbx.work, sandbox=True, offline=True, git_config=granted)
+    stopped = await run("sh tool.sh", False)
+    assert not stopped["ok"] and command_sandbox.GIT_CONFIG_HINT in stopped["note"] and not git.exists(), stopped
+    assert (await run("rm -r .build", False))["ok"]
+    done = await run("sh tool.sh", True)
+    assert done["ok"] and _out(git.parent, "remote", "get-url", "origin") == f"{sbx.work}/origin.git", done
+    assert not (git / "hooks").exists()
+    for line in ("mkdir {g}/hooks", "echo x > {g}/hooks/post-checkout", "mkdir -p {g}/h && mv {g}/h {g}/hooks"):
+        assert not (await run(line.format(g=git), True))["ok"] and not (git / "hooks").exists(), line

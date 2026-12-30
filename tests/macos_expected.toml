@@ -164,8 +164,8 @@ xfail = 0
 # grant (1 case); on an aliased profile a config under node_modules stays held under the grant (1 case); a hook
 # hard-linked to its sample isn't written through it, with and without the grant (2 cases).
 ["server/sbx/test_hr1b_git_config_kernel.py"]
-markers = 11
-cases = 17
+markers = 12
+cases = 18
 xfail = 0
 
 # 0.1.64 HR-3, a git config writer the text reader keeps as a read, under the outside floor: under this conversation's

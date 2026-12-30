@@ -2170,7 +2170,8 @@ def git_config_only(held: list[str], cwd: Path) -> bool:
 
 #: HR-1b: what a refusal on the repository's config only adds, in the sandbox without the grant.
 GIT_CONFIG_HINT = (" If git needed to update this repository's settings (.git/config: an upstream, a remote, "
-                   "user.name), call run_command again with git_config: true and a short why: the user is asked once "
+                   "user.name), or a tool to clone what it needs into this folder (Swift's packages), call run_command "
+                   "again with git_config: true and a short why: the user is asked once "
                    "for this conversation, for git or for the one other program the command runs. A command that runs "
                    "two of them, sets a variable, writes a file with > or holds inline code is asked for each time; "
                    "`git push -u origin NAME` alone, the branch written out, isn't. "

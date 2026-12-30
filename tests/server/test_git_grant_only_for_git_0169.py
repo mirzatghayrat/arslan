@@ -423,3 +423,16 @@ async def test_the_settings_are_held_from_a_script_beside_git(quick, unread):  #
     assert (ws / "made/.git/config").read_text().count("[zz]") == 1                         # git's own
     assert not (ws / "hooked/.git/hooks/pre-commit").exists(), hooked
     assert not (ws / "c/.git/config").exists() and not (ws / "c/.git/hooks").exists(), touched      # as without the yes
+
+
+def test_the_note_names_the_case_of_a_tool_that_clones_what_it_needs(tmp_path):
+    """v0.1.71: SwiftPM's own lines (Swift 6.4, `swift build` of a package with a dependency) as it stops at the checkout."""
+    ws = tmp_path / "ws"
+    (ws / ".git").mkdir(parents=True)
+    (ws / ".git/HEAD").write_text("ref: refs/heads/main\n")          # the project's own repository isn't the one
+    checkout = f"{ws}/.build/checkouts/swift-syntax"
+    stderr = (f"error: 'swift-syntax': Failed to clone repository https://github.com/swiftlang/swift-syntax.git:\n"
+              f"    Cloning into '{checkout}'...\n    {checkout}/.git/hooks/: Operation not permitted\n")
+    result = _explained(ws, "swift build --disable-sandbox --build-system native", stderr)
+    assert HINT in result["note"] and "a tool to clone what it needs into this folder (Swift's packages)" in HINT
+    assert HINT not in _explained(ws, "swift build", stderr.replace("/.build/checkouts/swift-syntax/.git", "/.git"))["note"]
