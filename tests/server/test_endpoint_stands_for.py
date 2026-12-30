@@ -47,7 +47,7 @@ def test_another_address_is_not_the_listed_one(listed, base_url):
 
 
 async def test_what_is_learned_there_is_learned_of_the_provider(listed, execution_db):
-    await context_window.refused(_adapter(), 200_000)
+    context_window.refused(_adapter(), 200_000)
     real = _adapter("https://api.deepseek.com", provider="deepseek")
     assert memory._window_of(real)[:2] == memory._window_of(_adapter())[:2] == (200_000, "learned")
     assert memory._window_of(_adapter("http://127.0.0.1:8902/c/another"))[0] == 200_000

@@ -343,9 +343,14 @@ def test_a_count_of_the_request_that_is_not_more_than_the_window_is_none():
         assert model_windows.stated_limit(f"maximum context length is 32768 tokens. You requested {asked} tokens.") == (32_768, 0)
 
 
-def test_a_number_the_text_ends_in_may_be_cut():
-    assert model_windows.stated_limit("maximum context length is 13107") is None
-    assert model_windows.stated_limit("maximum context length is 131072.") == (131_072, 0)
+def test_without_a_body_a_number_the_errors_text_ends_in_may_be_cut():
+    """That text holds the first 500 characters of what was said."""
+    says = "maximum context length is 131072 tokens"
+    cut = model_call.ModelCallError("context", status=400, excerpt=("x" * 469 + " " + says)[:500], attempts=1, waited_s=0,
+                                    recoveries=[])
+    assert cut.excerpt.endswith(" 1310")
+    assert "context length is" in llm_errors.refusal(cut) and not llm_errors.refusal(cut)[-1].isdigit()
+    assert model_windows.stated_limit(llm_errors.refusal(RuntimeError("maximum context length is 131072"))) == (131_072, 0)
 
 
 @pytest.mark.parametrize("before", range(380, 480, 7))

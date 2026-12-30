@@ -349,7 +349,7 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
 
         async def once_more():
             return await mc.call_with_recovery(_once_shown(call.request, step), state, remaining_s=remaining,
-                                               once=call.guessed)
+                                               **({"once": True} if call.guessed else {}))
         try:
             relaxed = await _recover(call, exc)
             if relaxed is None:

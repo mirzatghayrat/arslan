@@ -230,9 +230,9 @@ def learn(key: str, window: int, believed: int, until: int | None = None) -> int
     return window
 
 
-#: A count of tokens; not one the text ends in, which may be cut. Of one written another way (128k, 1M, 1 048 576,
-#: 1.048.576) it is the first part, under a thousand: `stated_limit` takes that for no count.
-_NUMBER = r"(\d[\d,_]*)(?![\d,_]|$)"
+#: A count of tokens. Of one written another way (128k, 1M, 1 048 576, 1.048.576) it is the first part, under a thousand:
+#: `stated_limit` takes that for no count.
+_NUMBER = r"(\d[\d,_]*)"
 #: The window as a provider states it when it refuses a request for its length. In the documentation of Alibaba Cloud
 #: ("Range of input length should be [1, xxx]"; "must be smaller than max_model_seq_len_, <input token count> vs <model
 #: length limit>"); as the other APIs answer: OpenAI, DeepSeek, OpenRouter, Together and Groq ("maximum context length

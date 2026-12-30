@@ -108,7 +108,8 @@ _LENGTH_FIELD = re.compile(r"messages?|inputs?|prompt|contents?|token|length|con
 def refusal(exc: BaseException | None) -> str:
     """What the provider says in refusing a request, whole (an error's own text holds its first few hundred characters),
     without the user's words it quotes: the `input` a validation error gives back, and all of an error that names a
-    field with no length to it ("top_k"). The error's own text where there is no body."""
+    field with no length to it ("top_k"). Where there is no body it is the error's own text, less a number that may be
+    cut at its end."""
     import json
 
     import httpx
@@ -124,7 +125,7 @@ def refusal(exc: BaseException | None) -> str:
             except (httpx.StreamError, ValueError):         # an unread body, or one that isn't JSON
                 return text
         exc = exc.__cause__
-    return text
+    return re.sub(r"\d[\d,_]*$", "", text) if len(text) >= 500 else text
 
 
 def _own_words(value):
