@@ -405,7 +405,10 @@ def rate_limited(label: str, since: float = 0.0) -> int:
     return sum(1 for r in _usage_rows() if r.get("cand") == label and r.get("t", 0) >= since and r.get("status") == 429)
 
 
-def settle(label: str, since: float, ended: float = 0.0, quiet_s: float = 20.0, max_s: float = 120.0) -> float:
+SETTLE_S = 20.0          # settle's quiet time; a dry mode, whose stand-in answers at once, sets it lower
+
+
+def settle(label: str, since: float, ended: float = 0.0, quiet_s: float | None = None, max_s: float = 120.0) -> float:
     """Wait until `quiet_s` has passed since the later of the driver's exit (`ended`) and this
     run's last model call (at most `max_s`), and return the seconds waited. Arslan makes a few
     calls right after a turn ends (memory, learning); those are part of what the run costs.
@@ -413,7 +416,7 @@ def settle(label: str, since: float, ended: float = 0.0, quiet_s: float = 20.0, 
     exits is invisible until then: quiet is counted from the exit too (③Hands' review), long
     enough for a slow after-turn call to land. Calls much later (idle-time work) are not waited
     for; the round report shows them apart."""
-    waited = 0.0
+    waited, quiet_s = 0.0, SETTLE_S if quiet_s is None else quiet_s
     while waited < max_s:
         rows = _usage_rows()
         last = max((r["t"] for r in rows if r["cand"] == label and r["t"] >= since), default=0.0)
@@ -502,6 +505,15 @@ CHECKS.update(tasks_intent.CHECKS)
 # the N cases read the instance's whole tool record, which is this run's only when the instance is new.
 FRESH_ONLY = set(TASK_ENV) | set(tasks_intent.FIXTURES)
 CARD_ENDS |= set(tasks_intent.FIXTURES)
+
+# ... and the four of the prompt comparison (tasks_prompt; prompt_compare runs them beside the others). A choice card in
+# PA, PB or PC is left unanswered: its first option would tell Arslan to act, which is what these look at.
+from scripts.kernel_bench import tasks_prompt  # noqa: E402
+
+FIXTURES.update(tasks_prompt.FIXTURES)
+CHECKS.update(tasks_prompt.CHECKS)
+FRESH_ONLY |= set(tasks_prompt.FIXTURES)
+CARD_ENDS |= {"PA", "PB", "PC"}
 
 
 @contextlib.contextmanager

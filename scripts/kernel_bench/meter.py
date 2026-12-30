@@ -10,13 +10,15 @@ Anthropic key) serves Claude Code and Arslan-on-Claude. `start_proxy.sh anthropi
   total reaches BENCH_CAP_USD, or one run's label reaches BENCH_RUN_CAP_USD. Spend is added after each response, so a
   run stops between two requests of a turn; it can go over by the responses then in flight.
 - Logs one JSON line per request to usage.jsonl (no key, no prompt text), with the tool names the request offered
-  and its sampling, output and thinking settings (`req`, H0: what the instance actually sent).
+  and its sampling, output and thinking settings (`req`, H0: what the instance actually sent), the kind of note when
+  the request is Arslan sending an answer back (`sent_back`), and the name of a known system text (`known_prompt`).
 - A 401 from the upstream prints one clear line to stderr: the bench key was rejected (expired or revoked?), so a
   calibration run doesn't fail silently. The key itself is never printed.
 - Hands L3 (scripts/hands_l3): for a candidate whose name ends in "-nobatch", desktop_batch is taken
   out of the tools offered, so a run can be compared with and without batches.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -93,7 +95,51 @@ def request_settings(j):
     effort = (j.get("output_config") or {}).get("effort") if isinstance(j.get("output_config"), dict) else None
     if effort is not None:
         out["effort"] = effort
+    if note := sent_back(j):
+        out["sent_back"] = note
+    if name := known_prompt(j):
+        out["prompt"] = name
     return out
+
+
+#: How the host's own message begins when it sends an answer back to the model (server/orchestrator/turn_answer.py and
+#: capability_truth.py; tests/test_kernel_bench_prompt.py reads them there), by what was wrong with the answer.
+SENT_BACK = {"claim": "The proposed answer lacks a successful ", "call_as_text": "The proposed answer was tool-call text",
+             "promise": "The proposed answer only promises future action.",
+             "denied": "Your answer says you cannot ",
+             "cut": "Host note: your last reply was cut off by the output limit",
+             "empty": "Host note: your last reply came back empty."}
+
+
+def _text(content):
+    """A message's text: itself, or its text parts joined."""
+    if isinstance(content, list):
+        return "".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+    return content if isinstance(content, str) else ""
+
+
+def sent_back(j):
+    """Which kind of note this request ends with, when it is the host sending an answer back; else None."""
+    last = (j.get("messages") or [None])[-1]
+    if not isinstance(last, dict) or last.get("role") != "user":
+        return None
+    text = _text(last.get("content")).lstrip()
+    return next((kind for kind, begins in SENT_BACK.items() if text.startswith(begins)), None)
+
+
+def known_prompt(j):
+    """The name of the system text this request begins with, of those in known-prompts.json beside the log ({name:
+    {"chars", "sha256"}}, written by prompt_compare), so a run shows which text it was sent. No text is kept."""
+    try:
+        with open(os.path.join(os.path.dirname(LOG), "known-prompts.json")) as f:
+            known = json.load(f)
+    except (OSError, ValueError):
+        return None
+    first = (j.get("messages") or [None])[0]
+    text = _text(j.get("system")) or (_text(first.get("content")) if isinstance(first, dict)
+                                      and first.get("role") == "system" else "")
+    return next((name for name, k in known.items() if len(text) >= k["chars"]
+                 and hashlib.sha256(text[:k["chars"]].encode()).hexdigest() == k["sha256"]), None)
 
 
 def cost(model, hit, miss, out, write=0):
@@ -276,8 +322,14 @@ async def handle(request):
         request.method, UPSTREAM + path, params=request.query_params, headers=headers, content=body
     )
     t0 = time.time()
-    resp = await client.send(req, stream=True)
     acc = {"hit": 0, "miss": 0, "out": 0}
+    try:
+        resp = await client.send(req, stream=True)
+    except httpx.HTTPError as error:      # no connection, no answer in time: a line, so the run shows it wasn't the model
+        await client.aclose()
+        acc["error"] = {"type": type(error).__name__}
+        await record(cand, path, model, acc, 502, t0, sent)
+        return JSONResponse({"error": {"message": "the upstream did not answer", "type": "upstream"}}, status_code=502)
     passthrough = {
         k: v
         for k, v in resp.headers.items()
@@ -322,6 +374,8 @@ async def status(request):
     return JSONResponse(
         {
             "total_peak_usd": round(spent["total"], 4),
+            "upstream": UPSTREAM,                 # prompt_compare: the endpoint a result is about
+            "log": os.path.abspath(LOG),          # ... and that this proxy writes where the comparison adds up
             "cap": CAP,
             "per_cand_peak": {k: round(v, 4) for k, v in per_cand.items()},
             "cand_cap": CAND_CAP,

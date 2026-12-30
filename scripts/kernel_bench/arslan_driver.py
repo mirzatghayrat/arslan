@@ -86,7 +86,8 @@ def _t1_reminders_script(kind: str, target: str, detail: str) -> bool:
 
 ACTION_OK = {"-T1-": _t1_reminders_script,
              "-T12-": lambda kind, target, detail: kind == "desktop_app" and target.strip() == "Hands Fixture"}
-IDLE_AFTER_TURN_S = 20      # quiet period after the answer before we call it done
+# Quiet period after the answer before we call it done. BENCH_IDLE_S: a dry mode, whose stand-in answers at once.
+IDLE_AFTER_TURN_S = int(os.environ.get("BENCH_IDLE_S") or 20)
 # L7-0 (v0.1.64 goal mode): BENCH_GOAL=1 turns the `goal_mode` setting on in the instance (by its key, L7-1) and sends
 # every prompt as a goal: `/goal <prompt>`, then `/goal start confirm`, without editing the drafted checks (the L7
 # card's Q0), so a flagged drafted check becomes user-confirmed instead of keeping the run from starting. On an
