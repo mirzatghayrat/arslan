@@ -55,7 +55,7 @@ class Cloud:
         return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", **message}, "finish_reason": "stop"}],
                                          "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
 
-    async def turn(self, history=(), execute="page"):
+    async def turn(self, history=(), execute="page", question="the question"):
         class Tool:
             times = 0
 
@@ -70,7 +70,7 @@ class Cloud:
         self.budget = Budget(Limits(tokens=100_000_000))
         with scope(self.budget):
             return await tool_loop.run_native(
-                system="S", user_content="the question", history=list(history), emit=lambda e: None,
+                system="S", user_content=question, history=list(history), emit=lambda e: None,
                 on_chunk=lambda c: None, resolve_tools=tools)
 
 
@@ -240,18 +240,47 @@ async def test_a_window_the_answers_limit_would_fill_gets_a_smaller_limit(monkey
     assert [b["max_tokens"] for b in cloud.bodies] == [32_768, output_fallback.REFUSED_CAP_FALLBACK]
 
 
-async def test_what_was_shown_is_never_sent_again(monkeypatch):
-    """The second trim too: once a part of the answer is out, the refusal stands."""
-    from server.orchestrator import model_step
-    cloud = Cloud(monkeypatch, 60_000)
-    convo = _talk(79_000)
-    call = model_step._Call(cloud.adapter, "S", convo, {"role": "user", "content": "q"}, tools=None, schemas=None,
-                            forced=False, state=model_call.TurnRecovery(), status="", drops=None, conversation_id=None,
-                            step=type("Shown", (), {"released": True})())
-    call.messages = call.build_messages()
-    refusal = model_call.ModelCallError("context", status=400, excerpt=UNSTATED, attempts=1, waited_s=0, recoveries=[])
-    assert not await model_step._shortened(call, refusal, again=True)
-    assert len(convo) == 79 and not model_windows._learned
+# ── what the user already saw ──────────────────────────────────────────────────────────────────────────────────────
+
+SAID = [f"Sentence number {i} is here and long enough to be shown at once. " for i in range(80)]
+
+
+def _streamed(finish):
+    """SAID as it arrives. finish None: the connection ends before the answer does."""
+    sent = [{"choices": [{"index": 0, "delta": {"content": part}, "finish_reason": None}]} for part in SAID]
+    lines = [f"data: {json.dumps(chunk)}\n\n" for chunk in sent]
+    if finish:
+        lines += [f"data: {json.dumps({'choices': [{'index': 0, 'delta': {}, 'finish_reason': finish}]})}\n\n", "data: [DONE]\n\n"]
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, content="".join(lines))
+
+
+def _no(status, message="Provider returned error"):
+    return httpx.Response(status, json={"error": {"message": message}})
+
+
+@pytest.mark.parametrize("answers", [
+    [_streamed(None)], [_no(400), _streamed(None)], [_no(400, STATED.format(window=40_000, asked=60_000)), _streamed(None)],
+    [_streamed("length"), _no(400)], [_streamed("length"), _no(401)], [_streamed("length"), *[_no(503)] * 9]],
+    ids=["the first request breaks", "the half breaks", "the shortened one breaks",
+         "the continuation is refused", "the key lapses", "the continuation meets an outage"])
+async def test_text_that_was_shown_is_kept_and_saved_whatever_ends_the_step(monkeypatch, execution_db, answers):
+    from server.orchestrator import arslan
+    from server.services import turn_facts
+    where = {"base_url": "https://openrouter.ai/api/v1", "model": "nobody/new", "provider": "openrouter"}
+    cloud, waiting = Cloud(monkeypatch, 10**9, **where), list(answers)
+    cloud.adapter._provider = OpenAIProvider(model=where["model"], api_key="k", base_url=where["base_url"],
+                                             transport=httpx.MockTransport(lambda request: waiting.pop(0)))
+
+    async def nothing(*args):
+        return []
+    monkeypatch.setattr(turn_facts, "extract", nothing)
+    monkeypatch.setattr(model_call, "sleep", nothing)
+    for i in range(16):
+        await memory.add_message("c", "arslan" if i % 2 else "user", f"m{i} " + "word " * 2_400)
+    events = []
+    await arslan.handle_user_message("c", "go", events.append)
+    assert not [e for e in events if e.get("type") == "error"]                     # the window drops the text on one
+    assert str(await memory.assemble_working_context("c")).count("Sentence number 70 ") == 1
 
 
 async def test_claude_is_asked_to_clear_earlier_after_a_refusal(monkeypatch):
@@ -434,16 +463,103 @@ async def test_a_learned_window_lapses_after_thirty_days(monkeypatch, execution_
 ODD = {"error": {"message": "Das ist mir zu viel."}}
 
 
-@pytest.mark.parametrize("status", [400, 413, 422, 500])
+@pytest.mark.parametrize("status", [400, 413, 422])
 async def test_in_unknown_words_a_long_request_goes_once_more_at_half(monkeypatch, execution_db, status):
     """Without it every later turn of the conversation would be refused too."""
     cloud = Cloud(monkeypatch, 30_000, **RELAY)
-    _first(cloud, monkeypatch, *[(status, ODD)] * (5 if status == 500 else 1))
+    _first(cloud, monkeypatch, (status, ODD))
     assert (await cloud.turn(_talk(51_000)))["final"] == "done"
     assert _tokens(cloud.bodies[-1]) < 0.6 * _tokens(cloud.bodies[0]) and len(cloud.answered) == 1
     assert memory._window_of(cloud.adapter)[:2] == (32_497, "learned") and await _kept(execution_db) == []
     cloud.bodies.clear()
     assert (await cloud.turn(_talk(await memory.turn_budget("c"))))["final"] == "done" and len(cloud.bodies) == 1
+
+
+async def test_an_outage_teaches_nothing(monkeypatch):
+    """Five 500s, then the server is well again as the half arrives."""
+    cloud = Cloud(monkeypatch, 10**9, **RELAY)
+    _first(cloud, monkeypatch, *[(500, ODD)] * 5)
+    assert (await cloud.turn(_talk(51_000)))["final"] == "done" and len(cloud.bodies) == 6
+    assert _tokens(cloud.bodies[-1]) < 0.6 * _tokens(cloud.bodies[0])
+    assert not model_windows._learned and await memory.turn_budget("c") == context_window.history_budget(128_000)
+
+
+@pytest.mark.parametrize("guesses", [1, 2])
+async def test_a_guess_is_not_kept_with_a_number_that_teaches_nothing(monkeypatch, execution_db, guesses):
+    """The relay has 128,000 in truth. One refusal in unknown words, then a request that is too long with its answer's
+    limit: that refusal states 128,000, and what was guessed before is no more true for it."""
+    cloud = Cloud(monkeypatch, 128_000, counts_output=True, **RELAY)
+    _first(cloud, monkeypatch, *[(400, ODD if guesses == 1 else {"error": {"message": UNSTATED}})] * guesses)
+    assert (await cloud.turn(_talk(51_000)))["final"] == "done"
+    guess = memory._window_of(cloud.adapter)[:2]
+    assert guess[1] == "learned" and guess[0] < 128_000
+    cloud.bodies.clear()
+    assert (await cloud.turn(question="word" * 100_000))["final"] == "done"
+    assert len(cloud.bodies) == 2 and memory._window_of(cloud.adapter)[:2] == guess
+    assert await _kept(execution_db) == []
+
+
+async def test_a_smaller_number_after_a_guess_is_kept(monkeypatch, execution_db):
+    cloud = Cloud(monkeypatch, 15_000, **RELAY)
+    context_window.refused(cloud.adapter, 40_000)                                  # guessed
+    assert (await cloud.turn(_talk(18_000)))["final"] == "done"
+    assert [kept.split(" ")[:2] for kept in await _kept(execution_db)] == [["15000", "128000"]]
+
+
+def _with_a_prompt(cloud, monkeypatch, tokens):
+    """The system prompt and the tools are `tokens` more, for us and for the provider."""
+    from server.orchestrator import model_step
+    monkeypatch.setattr(model_step, "_overhead", lambda system, schemas: tokens + estimate_tokens(system))
+
+    def handle(request):
+        cloud.inflated = 1 + tokens / _tokens(json.loads(request.content))
+        return cloud.handle(request)
+    cloud.adapter._provider = OpenAIProvider(model=RELAY["model"], api_key="k", base_url=RELAY["base_url"],
+                                             transport=httpx.MockTransport(handle))
+
+
+@pytest.mark.parametrize("window, turns", [(65_000, 1), (40_000, 2), (33_000, 2)])
+async def test_a_small_window_in_unknown_words_is_met_in_the_next_turn(monkeypatch, execution_db, window, turns):
+    """The prompt and the tools aren't halved, so half can be too long too. One more request a turn: the next turn's goes
+    at 32,000."""
+    cloud = Cloud(monkeypatch, window, words=ODD["error"]["message"], **RELAY)
+    _with_a_prompt(cloud, monkeypatch, 12_000)
+    if turns == 2:
+        with pytest.raises(model_call.ModelCallError, match="zu viel"):
+            await cloud.turn(_talk(60_000))
+        assert len(cloud.bodies) == 2
+        cloud.bodies.clear()
+    assert (await cloud.turn(_talk(60_000)))["final"] == "done" and len(cloud.bodies) == 2
+    assert turns == 1 or 29_000 < _tokens(cloud.bodies[1]) + 12_000 <= 32_000
+    assert memory._window_of(cloud.adapter)[1] == "learned" and await _kept(execution_db) == []
+    cloud.bodies.clear()
+    assert (await cloud.turn(_talk(await memory.turn_budget("c"))))["final"] == "done" and len(cloud.bodies) == 1
+
+
+async def test_a_refusal_for_another_reason_is_not_a_refused_half(monkeypatch):
+    cloud = Cloud(monkeypatch, 10**9, **RELAY)
+    _first(cloud, monkeypatch, (400, {"error": {"message": "invalid api key"}}), (400, ODD))
+    with pytest.raises(model_call.ModelCallError):
+        await cloud.turn(_talk(80_000))
+    assert (await cloud.turn(_talk(80_000)))["final"] == "done" and _tokens(cloud.bodies[-1]) > 35_000
+
+
+async def test_a_half_under_32_000_stays_the_half(monkeypatch):
+    cloud = Cloud(monkeypatch, 25_000, words=ODD["error"]["message"], **RELAY)
+    _with_a_prompt(cloud, monkeypatch, 12_000)
+    with pytest.raises(model_call.ModelCallError, match="zu viel"):
+        await cloud.turn(_talk(60_000))
+    assert (await cloud.turn(_talk(22_000)))["final"] == "done"
+
+
+@pytest.mark.parametrize("then, smaller", [(400, True), (500, False), (401, False)])
+async def test_only_a_refused_half_makes_the_next_one_smaller(monkeypatch, then, smaller):
+    cloud = Cloud(monkeypatch, 10**9, **RELAY)
+    _first(cloud, monkeypatch, (400, ODD), (then, ODD), (400, ODD))
+    with pytest.raises(model_call.ModelCallError):
+        await cloud.turn(_talk(80_000))
+    assert (await cloud.turn(_talk(80_000)))["final"] == "done" and len(cloud.bodies) == 4
+    assert (_tokens(cloud.bodies[-1]) <= 32_000) is smaller
 
 
 @pytest.mark.parametrize("status", [400, 500])
@@ -612,6 +728,8 @@ def test_a_steps_status_goes_with_its_step_when_the_turn_is_trimmed():
     convo = [trajectory.request("q"), *step(1, 9_000), *step(2, 9_000)]
     kept, trimmed = bounded_history(convo, max_chars=12_000)
     assert trimmed and kept == convo[4:]
+    kept = trajectory.shrink_group(step(1, 9_000), 100, lambda messages: sum(len(m["content"]) for m in messages))
+    assert [m["content"][:8] for m in kept] == ["", trajectory.OMITTED_RESULT[:8], "status 1"]        # too large even so
     kept, _ = bounded_history([trajectory.request("q"), *step(1, 9_000, 9_000)], max_chars=12_000)
     assert [m["content"][:8] for m in kept[-4:]] == ["", trajectory.OMITTED_RESULT[:8], "rrrrrrrr", "status 1"]
 

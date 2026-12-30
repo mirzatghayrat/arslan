@@ -601,9 +601,11 @@ def _param_heal_forgotten():
     A test must start without another test's lessons — and a lesson must not hide
     a regression (a provider sending `temperature` again would be healed silently)."""
     from arslan.llm import model_windows, output_fallback, param_heal
+    from server.orchestrator import context_window
     param_heal.forget()
     output_fallback.forget()      # v0.1.64: a refused output cap is remembered the same way
     model_windows._learned.clear()     # and a smaller window, which the settings table keeps too
+    context_window.half_refused.clear()
     yield
     param_heal.forget()
     output_fallback.forget()
