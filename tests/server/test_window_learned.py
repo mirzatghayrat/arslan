@@ -11,7 +11,7 @@ from arslan.llm import model_windows, output_fallback
 from arslan.llm.adapter import LLMAdapter
 from arslan.llm.providers.openai_provider import OpenAIProvider
 from server.db.models import Setting
-from server.orchestrator import context_window, memory, model_call, tool_loop
+from server.orchestrator import context_window, llm_errors, memory, model_call, tool_loop
 
 BASE, MODEL = "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.7-plus"
 STATED = ("This model's maximum context length is {window} tokens. However, you requested {asked} tokens. Please reduce the "
@@ -22,6 +22,12 @@ UNSTATED = "invalid params, context window exceeds limit (2013)"
 def _tokens(body) -> int:
     return estimate_tokens(json.dumps(body["messages"], ensure_ascii=False)) + estimate_tokens(
         json.dumps(body.get("tools") or [], ensure_ascii=False))
+
+
+async def _kept(db):
+    async with db() as session:
+        return [row.value for row in (await session.execute(Setting.__table__.select())).all()
+                if row.key.startswith("model_window:")]
 
 
 class Cloud:
@@ -130,11 +136,9 @@ async def test_a_release_with_another_number_starts_from_that(monkeypatch, execu
     await cloud.turn(_talk(79_000))
     monkeypatch.setitem(model_windows.PUBLISHED["qwen"], MODEL, 500_000)
     assert memory._window_of(cloud.adapter)[:2] == (500_000, "table")
-    await context_window.refused(cloud.adapter, 300_000)
-    async with execution_db() as db:
-        kept = [row.value for row in (await db.execute(Setting.__table__.select())).all()
-                if row.key.startswith("model_window:")]
-    assert kept == ["300000 500000"] and MODEL not in kept[0]
+    context_window.refused(cloud.adapter, 300_000)
+    await context_window.keep(cloud.adapter)
+    assert [value.split()[:2] for value in await _kept(execution_db)] == [["300000", "500000"]]
 
 
 async def test_a_refusal_without_a_number_halves_it_and_halves_it_once_more(monkeypatch):
@@ -184,7 +188,7 @@ async def test_the_rest_of_the_turn_keeps_to_what_fitted_although_the_window_was
     assert memory._window_of(cloud.adapter)[:2] == (128_000, "default") and not model_windows._learned
 
 
-@pytest.mark.parametrize("says, kept", [(5_000_000, None), (1_000_000, None), (3, 8_192), (200_000, 200_000)])
+@pytest.mark.parametrize("says, kept", [(5_000_000, None), (1_000_000, None), (200_000, 200_000)])
 async def test_what_the_message_says_is_bounded(monkeypatch, says, kept):
     """A claim from outside: never a larger window than believed, never one smaller than 8,192."""
     cloud = Cloud(monkeypatch, 60_000, STATED.replace("{window}", str(says)))
@@ -200,7 +204,7 @@ async def test_a_senseless_number_trims_no_more_than_a_sensible_one(monkeypatch,
     state = model_call.TurnRecovery()
     monkeypatch.setattr(model_call, "TurnRecovery", lambda: state)
     await cloud.turn(_talk(79_000))
-    assert state.fits > 4_000 if says == 3 else state.fits > 10_000
+    assert state.fits > 10_000
 
 
 async def test_a_server_of_the_users_own_keeps_its_window(monkeypatch):
@@ -216,7 +220,7 @@ async def test_it_keeps_todays_bound_in_characters_until_a_refusal_says_otherwis
     state = SimpleNamespace(adapter=adapter, recovery=model_call.TurnRecovery(), system="S", schemas=None, convo=_talk(9_000))
     assert tool_loop._in_turn_tokens(state, floor=64_000) is None
     state.recovery.fits = 5_000
-    assert tool_loop._in_turn_tokens(state, floor=64_000)[0] < 5_000
+    assert tool_loop._in_turn_tokens(state, floor=64_000)[0] == 5_000
 
 
 async def test_the_answers_limit_counts_against_the_window(monkeypatch):
@@ -262,7 +266,7 @@ async def test_claude_clears_its_old_results_by_the_smaller_window(execution_db)
     provider = AnthropicProvider("claude-opus-5-6", api_key="k")
     adapter = LLMAdapter("anthropic", "claude-opus-5-6", api_key="k")
     assert model_windows.clear_tool_uses("claude-opus-5-6", provider.context_window())["trigger"]["value"] == 400_000
-    await context_window.refused(adapter, 200_000)
+    context_window.refused(adapter, 200_000)
     assert memory._window_of(adapter)[:2] == (200_000, "learned") and provider.context_window() == 200_000
     assert model_windows.clear_tool_uses("claude-opus-5-6", provider.context_window())["trigger"]["value"] == 160_000
 
@@ -272,3 +276,353 @@ async def test_a_turn_on_a_1m_model_is_bounded_as_before(monkeypatch):
     from server.orchestrator.model_step import _room
     cloud = Cloud(monkeypatch, 1_000_000)
     assert await memory.turn_budget("c") == 80_000 and _room(cloud.adapter, 1_000_000) == 160_000
+
+
+# ── what a refusal says, and what it may teach ─────────────────────────────────────────────────────────────────────
+
+RELAY = {"base_url": "https://relay.example.com/v1", "model": "someone-new", "provider": "custom"}
+
+
+def _first(cloud, monkeypatch, *answers):
+    """The endpoint's first answers are these (status, body); then it goes on as `cloud` does."""
+    left = list(answers)
+
+    def handle(request):
+        if left:
+            cloud.bodies.append(json.loads(request.content))
+            status, body = left.pop(0)
+            return httpx.Response(status, json=body)
+        return cloud.handle(request)
+    cloud.adapter._provider = OpenAIProvider(model=cloud.adapter.model, api_key="k", base_url=cloud.adapter.base_url,
+                                             transport=httpx.MockTransport(handle))
+
+    async def no_wait(seconds):
+        return None
+    monkeypatch.setattr(model_call, "sleep", no_wait)
+
+
+@pytest.mark.parametrize("words", [
+    "This model's maximum prompt length is {window} but the request contains {asked} tokens.",
+    "The decoder prompt (length {asked}) is longer than the maximum model length of {window}. Make sure that "
+    "`max_model_len` is no smaller than the number of text tokens.",
+    "request ({asked} tokens) exceeds the available context size ({window} tokens), try increasing it",
+    "length of prompt_tokens ({asked}) must be less than max_seq_len ({window}).",
+    "Requested token count exceeds the model's maximum context length of {window} tokens. You requested a total of "
+    "{asked} tokens",
+    "Trying to keep the first {asked} tokens when context the overflows. However, the model is loaded with context "
+    "length of only {window} tokens, which is not enough.",
+    "The prompt is too long: {asked}, model maximum context length: {window}",
+    "too many tokens: total number of tokens in the prompt cannot exceed {window} - received {asked}",
+    "`inputs` tokens + `max_new_tokens` must be <= {window}. Given: {asked} `inputs` tokens and 8192 `max_new_tokens`"],
+    ids=["xAI", "vLLM", "llama.cpp", "SiliconFlow", "SGLang", "LM Studio", "Fireworks", "Cohere", "TGI"])
+async def test_every_wording_gives_both_numbers(monkeypatch, words):
+    assert model_windows.stated_limit(json.dumps({"message": words.format(window=32_768, asked=61_234)})) == (32_768, 61_234)
+    assert llm_errors.CONTEXT.search(words) or words.startswith("too many tokens")                 # also where the window is published, or the request short
+    cloud = Cloud(monkeypatch, 32_768, words, **RELAY)
+    assert (await cloud.turn(_talk(51_000)))["final"] == "done" and len(cloud.bodies) == 2
+    assert memory._window_of(cloud.adapter)[:2] == (32_768, "learned")
+
+
+async def test_bedrocks_words_without_a_number_are_known_too(monkeypatch):
+    cloud = Cloud(monkeypatch, 32_768, "Input is too long for requested model.", base_url=BASE)
+    assert (await cloud.turn(_talk(60_000)))["final"] == "done" and len(cloud.bodies) == 2
+
+
+@pytest.mark.parametrize("says", ["3", "4096", "128k", "128 K", "1M", "1 048 576", "1.048.576", "1\u202f048\u202f576"])
+async def test_what_is_no_whole_count_of_tokens_is_not_read_as_a_window(monkeypatch, execution_db, says):
+    """Then half goes, as where nothing is stated, and what is taken from that holds for this process only."""
+    cloud = Cloud(monkeypatch, 60_000, STATED.replace("{window}", says))
+    assert model_windows.stated_limit(json.dumps(STATED.format(window=says, asked=70_000))) is None
+    assert (await cloud.turn(_talk(79_000)))["final"] == "done" and len(cloud.bodies) == 2
+    assert context_window.learned(cloud.adapter, 1_000_000) >= model_windows.SMALLEST_GUESSED
+    assert await _kept(execution_db) == []
+
+
+def test_a_count_of_the_request_that_is_not_more_than_the_window_is_none():
+    for asked in ("40k", "1 048 576", "20000"):
+        assert model_windows.stated_limit(f"maximum context length is 32768 tokens. You requested {asked} tokens.") == (32_768, 0)
+
+
+def test_a_number_the_text_ends_in_may_be_cut():
+    assert model_windows.stated_limit("maximum context length is 13107") is None
+    assert model_windows.stated_limit("maximum context length is 131072.") == (131_072, 0)
+
+
+@pytest.mark.parametrize("before", range(380, 480, 7))
+async def test_the_number_is_read_from_the_whole_message(monkeypatch, before):
+    """The error's own text ends at 500 characters, which can be inside the number."""
+    cloud = Cloud(monkeypatch, 131_072, "x" * before + " " + STATED, inflated=2)
+    assert (await cloud.turn(_talk(79_000)))["final"] == "done"
+    assert memory._window_of(cloud.adapter)[:2] == (131_072, "learned")
+
+
+@pytest.mark.parametrize("error", [
+    {"detail": [{"type": "extra_forbidden", "loc": ["body", "top_k"], "msg": "Extra inputs are not permitted", "input": "SAID"}]},
+    {"detail": [{"type": "string_type", "loc": ["body", "messages", 3], "msg": "Input should be a string", "input": "SAID"}]},
+    {"error": {"message": "Invalid value: 'SAID'", "param": "top_k", "code": None}}])
+async def test_the_users_own_words_in_an_error_about_something_else_teach_nothing(monkeypatch, execution_db, error):
+    said = "vLLM told me: This model's maximum context length is 40960 tokens. Why?"
+    cloud = Cloud(monkeypatch, 10**9)
+    _first(cloud, monkeypatch, (422, json.loads(json.dumps(error).replace("SAID", said))))
+    with pytest.raises(model_call.ModelCallError) as caught:
+        await cloud.turn(_talk(60_000))
+    assert caught.value.kind == "input" and len(cloud.bodies) == 1
+    assert not model_windows._learned and await _kept(execution_db) == []
+
+
+async def test_a_count_of_the_request_that_cannot_be_one_is_not_used(monkeypatch):
+    cloud = Cloud(monkeypatch, 60_000, STATED.replace("{asked}", "999999999999"))
+    assert (await cloud.turn(_talk(79_000)))["final"] == "done"
+    assert _tokens(cloud.bodies[1]) > 0.35 * 60_000
+
+
+@pytest.mark.parametrize("window", [40_000, 20_000, 12_000])
+async def test_a_window_stated_without_the_requests_count_takes_one_more_request(monkeypatch, window):
+    cloud = Cloud(monkeypatch, window, "Range of input length should be [1, {window}]")
+    assert (await cloud.turn(_talk(79_000)))["final"] == "done" and len(cloud.bodies) == 2
+    assert memory._window_of(cloud.adapter)[:2] == (window, "learned")
+
+
+@pytest.mark.parametrize("then", [401, 500])
+async def test_a_window_is_kept_only_once_the_shortened_request_was_answered(monkeypatch, execution_db, then):
+    cloud = Cloud(monkeypatch, 10**9)
+    too_long = {"error": {"message": STATED.format(window=60_000, asked=80_000)}}
+    _first(cloud, monkeypatch, (400, too_long), *[(then, {"error": {"message": "no"}})] * 9)
+    with pytest.raises(model_call.ModelCallError):
+        await cloud.turn(_talk(79_000))
+    assert not model_windows._learned and await _kept(execution_db) == []
+    assert memory._window_of(cloud.adapter)[:2] == (1_000_000, "table")
+
+
+async def test_what_was_learned_before_stays_when_a_later_one_is_not_answered(monkeypatch):
+    cloud = Cloud(monkeypatch, 10**9)
+    context_window.refused(cloud.adapter, 300_000)
+    _first(cloud, monkeypatch, (400, {"error": {"message": STATED.format(window=60_000, asked=80_000)}}),
+           (401, {"error": {"message": "no"}}))
+    with pytest.raises(model_call.ModelCallError):
+        await cloud.turn(_talk(79_000))
+    assert memory._window_of(cloud.adapter)[:2] == (300_000, "learned")
+
+
+async def test_a_guess_is_gone_after_a_restart(monkeypatch, execution_db):
+    cloud = Cloud(monkeypatch, 60_000, UNSTATED)
+    await cloud.turn(_talk(79_000))
+    assert memory._window_of(cloud.adapter)[1] == "learned" and await _kept(execution_db) == []
+
+
+async def test_a_learned_window_lapses_after_thirty_days(monkeypatch, execution_db):
+    cloud = Cloud(monkeypatch, 60_000)
+    await cloud.turn(_talk(79_000))
+    now = model_windows.time.time()
+    monkeypatch.setattr(model_windows.time, "time", lambda: now + 29 * 86_400)
+    assert memory._window_of(cloud.adapter)[:2] == (60_000, "learned")
+    monkeypatch.setattr(model_windows.time, "time", lambda: now + 31 * 86_400)
+    assert memory._window_of(cloud.adapter)[:2] == (1_000_000, "table")
+    model_windows._learned.clear()                                                 # and after a restart
+    async with execution_db() as db:
+        await context_window.load(db)
+    assert memory._window_of(cloud.adapter)[:2] == (1_000_000, "table")
+
+
+# ── a refusal in words nobody listed ───────────────────────────────────────────────────────────────────────────────
+
+ODD = {"error": {"message": "Das ist mir zu viel."}}
+
+
+@pytest.mark.parametrize("status", [400, 413, 422, 500])
+async def test_in_unknown_words_a_long_request_goes_once_more_at_half(monkeypatch, execution_db, status):
+    """Without it every later turn of the conversation would be refused too."""
+    cloud = Cloud(monkeypatch, 30_000, **RELAY)
+    _first(cloud, monkeypatch, *[(status, ODD)] * (5 if status == 500 else 1))
+    assert (await cloud.turn(_talk(51_000)))["final"] == "done"
+    assert _tokens(cloud.bodies[-1]) < 0.6 * _tokens(cloud.bodies[0]) and len(cloud.answered) == 1
+    assert memory._window_of(cloud.adapter)[:2] == (32_497, "learned") and await _kept(execution_db) == []
+    cloud.bodies.clear()
+    assert (await cloud.turn(_talk(await memory.turn_budget("c"))))["final"] == "done" and len(cloud.bodies) == 1
+
+
+@pytest.mark.parametrize("status", [400, 500])
+async def test_refused_again_it_stands_and_nothing_is_learned(monkeypatch, status):
+    cloud = Cloud(monkeypatch, 10**9, **RELAY)
+    _first(cloud, monkeypatch, *[(status, ODD)] * 20)
+    with pytest.raises(model_call.ModelCallError, match="zu viel"):
+        await cloud.turn(_talk(51_000))
+    assert len(cloud.bodies) == (6 if status == 500 else 2)             # a 500 as often as before, and once at half
+    assert not model_windows._learned and memory._window_of(cloud.adapter)[:2] == (128_000, "default")
+
+
+@pytest.mark.parametrize("words", [
+    {"error": {"message": "invalid api key"}}, {"error": {"message": "Unknown parameter", "param": "top_k"}},
+    {"error": {"message": "you exceeded your current quota, insufficient credits"}}])
+async def test_a_refusal_that_names_another_fault_is_not_taken_for_the_length(monkeypatch, words):
+    cloud = Cloud(monkeypatch, 10**9, **RELAY)
+    _first(cloud, monkeypatch, (400, words))
+    with pytest.raises(model_call.ModelCallError):
+        await cloud.turn(_talk(51_000))
+    assert len(cloud.bodies) == 1
+
+
+@pytest.mark.parametrize("where, tokens", [
+    ({}, 79_000),                                                                                  # published
+    ({"base_url": "http://localhost:1234/v1", "model": "llama-3.3-70b", "provider": "custom"}, 51_000),   # his own server
+    (RELAY, 25_000)])                                                                              # not a long one
+async def test_nor_is_one_where_the_window_is_known_or_the_request_short(monkeypatch, where, tokens):
+    cloud = Cloud(monkeypatch, 10**9, **where)
+    _first(cloud, monkeypatch, (400, ODD))
+    with pytest.raises(model_call.ModelCallError):
+        await cloud.turn(_talk(tokens))
+    assert len(cloud.bodies) == 1
+
+
+async def test_it_is_tried_once_a_turn(monkeypatch):
+    from server.orchestrator import model_step
+    cloud = Cloud(monkeypatch, 10**9, **RELAY)
+    state = model_call.TurnRecovery()
+    call = model_step._Call(cloud.adapter, "S", _talk(51_000), {"role": "user", "content": "q"}, tools=None, schemas=None,
+                            forced=False, state=state, status="", drops=None, conversation_id=None, step=None)
+    call.messages = call.build_messages()
+    odd = model_call.ModelCallError("input", status=400, excerpt="zu viel", attempts=1, waited_s=0, recoveries=[])
+    assert model_step._may_be_too_long(call, odd)
+    state.context_retry_used = True
+    assert not model_step._may_be_too_long(call, odd)
+
+
+async def test_a_refusal_of_another_kind_first_does_not_hide_the_length(monkeypatch):
+    cloud = Cloud(monkeypatch, 40_000, **RELAY)
+    _first(cloud, monkeypatch, (400, {"error": {"message": "tool_choice is not supported"}}))
+    assert (await cloud.turn(_talk(50_000)))["final"] == "done" and len(cloud.bodies) == 3
+    assert memory._window_of(cloud.adapter)[:2] == (40_000, "learned")
+    assert _tokens(cloud.bodies[2]) / _tokens(cloud.bodies[1]) > 0.55          # to the window it states, not by half
+
+
+# ── the user's own servers ─────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("host", ["mac.tail1234.ts.net", "nas.home", "box.localdomain", "studio.fritz.box", "mac.lan.",
+                                  "localhost.", "127.1", "127.0.1", "10.1", "192.168.1.5", "studio"])
+def test_a_server_of_the_users_own_is_known_by_its_name(host):
+    assert context_window.window_for("llama-3.3-70b", provider="custom", base_url=f"http://{host}:1234/v1") == (8_192, "local")
+
+
+@pytest.mark.parametrize("host", ["api.example.com", "ts.net.example.com", "home.example.com", "api.example.com.", "8.8.8.8"])
+def test_an_address_on_the_internet_is_not(host):
+    assert context_window.window_for("llama-3.3-70b", provider="custom", base_url=f"http://{host}/v1") == (128_000, "default")
+
+
+async def test_after_a_refusal_such_a_server_is_held_to_what_fitted_not_to_the_guess(monkeypatch):
+    """LM Studio with its context raised to 40k: 8,192 is only Arslan's guess, which trimmed every later step to one result."""
+    from types import SimpleNamespace
+    adapter = Cloud(monkeypatch, 40_000, base_url="http://localhost:1234/v1", provider="custom").adapter
+    state = SimpleNamespace(adapter=adapter, recovery=model_call.TurnRecovery(fits=25_000), system="S", schemas=None,
+                            convo=_talk(30_000))
+    assert tool_loop._in_turn_tokens(state, floor=64_000)[0] > 24_000
+
+
+# ── the rest of the turn ───────────────────────────────────────────────────────────────────────────────────────────
+
+async def test_a_learned_window_is_kept_to_in_tokens_however_small(monkeypatch):
+    """In characters a small window's bound says too little: Chinese is about a token a character."""
+    from types import SimpleNamespace
+    adapter = Cloud(monkeypatch, 20_000).adapter
+    context_window.refused(adapter, 20_000)
+    state = SimpleNamespace(adapter=adapter, recovery=model_call.TurnRecovery(), system="S", schemas=None, convo=_talk(9_000))
+    assert tool_loop._in_turn_tokens(state, floor=64_000)[0] <= 10_000
+
+
+async def test_no_turn_is_trimmed_below_two_thousand_tokens(monkeypatch):
+    from types import SimpleNamespace
+    adapter = Cloud(monkeypatch, 20_000).adapter
+    state = SimpleNamespace(adapter=adapter, recovery=model_call.TurnRecovery(fits=2_500), system="word " * 4_000,
+                            schemas=None, convo=_talk(9_000))
+    assert tool_loop._in_turn_tokens(state, floor=64_000)[0] == 2_000
+
+
+async def test_a_second_refusal_never_lets_the_turn_grow_again(monkeypatch):
+    from server.orchestrator import model_step
+    cloud = Cloud(monkeypatch, 60_000)
+    state = model_call.TurnRecovery(fits=9_000)
+    call = model_step._Call(cloud.adapter, "S", _talk(79_000), {"role": "user", "content": "q"}, tools=None, schemas=None,
+                            forced=False, state=state, status="", drops=None, conversation_id=None, step=None)
+    call.messages = call.build_messages()
+    refusal = model_call.ModelCallError("context", status=400, excerpt=UNSTATED, attempts=1, waited_s=0, recoveries=[])
+    assert await model_step._shortened(call, refusal) and state.fits == 9_000
+
+
+async def test_a_cut_answer_is_continued_within_the_window(monkeypatch):
+    cloud = Cloud(monkeypatch, 128_000, counts_output=True, **RELAY)
+
+    def handle(request):
+        answer = cloud.handle(request)
+        if answer.status_code != 200:
+            return answer
+        cut = len(cloud.answered) < 2
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "long " * 24_000 if cut
+                                                                  else "end"}, "finish_reason": "length" if cut else "stop"}]})
+    cloud.adapter._provider = OpenAIProvider(model=RELAY["model"], api_key="k", base_url=RELAY["base_url"],
+                                             transport=httpx.MockTransport(handle))
+    result = await cloud.turn(_talk(80_000))
+    assert result["final"].endswith("end") and len(cloud.bodies) == len(cloud.answered) == 2
+    assert 1_024 <= cloud.bodies[1]["max_tokens"] < cloud.bodies[0]["max_tokens"]
+
+
+@pytest.mark.parametrize("room, asked", [(500, []), (3_000, [3_000]), (90_000, [None]), (None, [None])])
+async def test_where_the_window_is_full_a_cut_answer_stays_as_it_is(room, asked):
+    from types import SimpleNamespace
+
+    from server.orchestrator import model_step
+    sent = []
+
+    async def request(extra=None, max_tokens=None):
+        sent.append(max_tokens)
+        return SimpleNamespace(content="end", finish_reason="stop", tool_calls=[])
+    cut = SimpleNamespace(content="begun", finish_reason="length", tool_calls=[])
+    adapter = SimpleNamespace(_provider=SimpleNamespace(max_tokens=8_192, output_ceiling=8_192))
+    done = await model_step._recover_truncation(adapter, cut, request, model_call.TurnRecovery(), None,
+                                                left=lambda written: room)
+    assert sent == asked and done.finish_reason == ("stop" if asked else "length")
+
+
+async def test_claude_and_the_users_own_server_have_no_such_room(monkeypatch):
+    """Claude's provider clears old results itself, so what Arslan holds is more than what counts; a local window is a guess."""
+    from server.orchestrator import model_step
+
+    def left(adapter):
+        call = model_step._Call(adapter, "S", [], {"role": "user", "content": "q"}, tools=None, schemas=None, forced=False,
+                                state=model_call.TurnRecovery(), status="", drops=None, conversation_id=None, step=None)
+        return call.left("written")
+    assert left(LLMAdapter("anthropic", "claude-opus-5-6", api_key="k")) is None
+    assert left(Cloud(monkeypatch, 1, base_url="http://localhost:1234/v1", provider="custom").adapter) is None
+    assert 114_000 < left(Cloud(monkeypatch, 1, **RELAY).adapter) < 115_200
+
+
+def test_a_steps_status_goes_with_its_step_when_the_turn_is_trimmed():
+    """Alone it would be the newest unit, the only one that is always kept, and the results it follows would go. When the
+    step alone is too large, its oldest results are left out, never the status."""
+    from arslan.llm import trajectory
+    from arslan.runtime_policy import bounded_history
+
+    def step(n, *sizes):
+        calls = [{"id": f"c{n}{i}", "name": "web_search", "arguments": {}, "arguments_raw": "{}"} for i in range(len(sizes))]
+        return [trajectory.assistant("", calls), *(trajectory.tool_result(f"c{n}{i}", "web_search", "r" * size)
+                                                   for i, size in enumerate(sizes)), trajectory.status(f"status {n}")]
+    convo = [trajectory.request("q"), *step(1, 9_000), *step(2, 9_000)]
+    kept, trimmed = bounded_history(convo, max_chars=12_000)
+    assert trimmed and kept == convo[4:]
+    kept, _ = bounded_history([trajectory.request("q"), *step(1, 9_000, 9_000)], max_chars=12_000)
+    assert [m["content"][:8] for m in kept[-4:]] == ["", trajectory.OMITTED_RESULT[:8], "rrrrrrrr", "status 1"]
+
+
+async def test_a_conversation_with_the_users_server_goes_on(monkeypatch, execution_db):
+    """llama.cpp reached by its Tailscale name, 32k: every turn was refused, for good."""
+    from server.orchestrator import arslan
+    from server.services import turn_facts
+
+    async def no_facts(conversation_id, message):
+        return []
+    monkeypatch.setattr(turn_facts, "extract", no_facts)
+    cloud = Cloud(monkeypatch, 32_768, "request ({asked} tokens) exceeds the available context size ({window} tokens)",
+                  base_url="http://mac.tail1234.ts.net:1234/v1", model="llama-3.1-8b", provider="custom")
+    for i in range(12):
+        await memory.add_message("c", "user", f"question {i}")
+        await memory.add_message("c", "arslan", f"{i} " + "word " * 2_400)
+    await arslan.handle_user_message("c", "and next?", lambda event: None)
+    assert len(cloud.answered) >= 1 and cloud.answered[0].get("tools")

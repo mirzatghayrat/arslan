@@ -18,7 +18,9 @@ import hashlib
 import logging
 import os
 import re
+import socket
 import sys
+import time
 from collections.abc import Mapping
 from ipaddress import ip_address
 from urllib.parse import urlsplit
@@ -95,13 +97,23 @@ _ADDRESSES = {**{name: preset["base_url"] for name, preset in PRESETS.items()},
 _VENDORS = {urlsplit(address).hostname: name for name, address in _ADDRESSES.items()}
 
 
+#: Names no public DNS answers for, or that lead to the user's own machines: a router's (.lan, .home, .localdomain,
+#: .fritz.box), Bonjour's, Tailscale's.
+_OWN_NAMES = (".localhost", ".local", ".lan", ".internal", ".home.arpa", ".home", ".localdomain", ".fritz.box", ".ts.net")
+
+
 def own_server(host: str) -> bool:
     """Whether a host is this machine or on the user's own network: an address that is not on the internet (LAN,
-    Tailscale), a name without a dot or under .local / .lan / .internal / .home.arpa."""
+    Tailscale; also in a short spelling, 127.1), a name without a dot or under one of `_OWN_NAMES`."""
+    host = host.removesuffix(".")
     try:
         return not ip_address(host).is_global
     except ValueError:
-        return "." not in host or host.endswith((".localhost", ".local", ".lan", ".internal", ".home.arpa"))
+        pass
+    try:
+        return not ip_address(socket.inet_aton(host)).is_global
+    except (OSError, ValueError):
+        return "." not in host or host.endswith(_OWN_NAMES)
 
 
 _PUBLIC_NAME = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,}")
@@ -184,13 +196,15 @@ def cloud_window(model: str | None, *, provider: str | None, base_url: str = "")
 
 
 # ── a window that a provider's refusal showed to be smaller ────────────────────────────────────────────────────────
-#: No refusal, whatever it says, makes a window smaller than this.
+#: No refusal, whatever it says, makes a window smaller than this; a smaller number in one is not read as a window.
 SMALLEST_LEARNED = 8_192
 #: Nor, where the refusal states no window, smaller than this: half of what was refused is a guess, and it is kept.
 SMALLEST_GUESSED = 32_000
-#: Endpoint and model (`endpoint_key`) -> (the window to use, the one believed when it was learned). Kept in the
-#: settings table (server context_window.keep, load), so it outlives a restart.
-_learned: dict[str, tuple[int, int]] = {}
+#: How long a learned window holds, in seconds: a provider may have raised it, or one of a router's endpoints was small.
+LEARNED_LASTS = 30 * 86_400
+#: Endpoint and model (`endpoint_key`) -> (the window to use, the one believed when it was learned, until when it holds).
+#: One the provider stated is also kept in the settings table (server context_window.keep, load) and outlives a restart.
+_learned: dict[str, tuple[int, int, int]] = {}
 
 
 def endpoint_key(base_url: str, model: str | None) -> str:
@@ -201,45 +215,55 @@ def endpoint_key(base_url: str, model: str | None) -> str:
 
 
 def learned(key: str, believed: int) -> int | None:
-    """The smaller window kept for this endpoint, while the one it corrected is still what is believed: a release that
-    brings another number for the model starts from that number again."""
-    window, corrected = _learned.get(key, (0, 0))
-    return window if window and corrected == believed else None
+    """The smaller window kept for this endpoint, while it lasts and the one it corrected is still what is believed: a
+    release that brings another number for the model starts from that number again."""
+    window, corrected, until = _learned.get(key, (0, 0, 0))
+    return window if corrected == believed and time.time() < until else None
 
 
-def learn(key: str, window: int, believed: int) -> int | None:
+def learn(key: str, window: int, believed: int, until: int | None = None) -> int | None:
     """Keep a smaller window for this endpoint; the one kept, None when it isn't smaller than what is used now."""
     window = max(SMALLEST_LEARNED, window)
     if window >= (learned(key, believed) or believed):
         return None
-    _learned[key] = (window, believed)
+    _learned[key] = (window, believed, int(time.time()) + LEARNED_LASTS if until is None else until)
     return window
 
 
-_NUMBER = r"(\d[\d,_]*)"
+#: A count of tokens; not one the text ends in, which may be cut. Of one written another way (128k, 1M, 1 048 576,
+#: 1.048.576) it is the first part, under a thousand: `stated_limit` takes that for no count.
+_NUMBER = r"(\d[\d,_]*)(?![\d,_]|$)"
 #: The window as a provider states it when it refuses a request for its length. In the documentation of Alibaba Cloud
 #: ("Range of input length should be [1, xxx]"; "must be smaller than max_model_seq_len_, <input token count> vs <model
 #: length limit>"); as the other APIs answer: OpenAI, DeepSeek, OpenRouter, Together and Groq ("maximum context length
 #: is N"), Mistral ("too large for model with N maximum context length"), Moonshot ("exceeded model token limit: N
-#: (requested: M)"), Anthropic ("M tokens > N maximum"), Google ("exceeds the maximum number of tokens allowed (N)").
+#: (requested: M)"), Anthropic ("M tokens > N maximum"), Google ("exceeds the maximum number of tokens allowed (N)"),
+#: xAI ("maximum prompt length is N"), Cohere ("cannot exceed N"), SiliconFlow ("less than max_seq_len (N)"), and the
+#: servers people run: vLLM ("maximum model length of N"), llama.cpp ("available context size (N tokens)"), LM Studio
+#: ("context length of only N"), TGI ("`max_new_tokens` must be <= N").
 _STATED = tuple(re.compile(pattern, re.I) for pattern in (
-    rf"maximum context length (?:is|of) {_NUMBER}", rf"model with {_NUMBER} maximum context length",
+    rf"maximum (?:context|prompt|model) length(?: is| of|:) {_NUMBER}", rf"model with {_NUMBER} maximum context length",
     rf"tokens > {_NUMBER} maximum", rf"context limit: [\d,_]+ \+ [\d,_]+ > {_NUMBER}",
     rf"maximum number of tokens allowed \({_NUMBER}\)", rf"input length should be \[\d+, ?{_NUMBER}\]",
-    rf"max_model_seq_len_?, [\d,_]+ vs {_NUMBER}", rf"model token limit ?: ?{_NUMBER}"))
+    rf"max_model_seq_len_?, [\d,_]+ vs {_NUMBER}", rf"model token limit ?: ?{_NUMBER}",
+    rf"available context size \({_NUMBER}", rf"context length of only {_NUMBER}", rf"max_seq_len \({_NUMBER}",
+    rf"prompt cannot exceed {_NUMBER}", rf"max_new_tokens`? must be <= {_NUMBER}"))
 _ASKED = tuple(re.compile(pattern, re.I) for pattern in (
-    rf"(?:you requested|requested:|resulted in)(?: about)? {_NUMBER}", rf"contains {_NUMBER} tokens",
-    rf"{_NUMBER} tokens > ", rf"input token count \({_NUMBER}\)", rf"max_model_seq_len_?, {_NUMBER} vs"))
+    rf"(?:you requested|requested:|resulted in)(?: about| a total of)? {_NUMBER}", rf"contains {_NUMBER} tokens",
+    rf"{_NUMBER} tokens > ", rf"input token count \({_NUMBER}\)", rf"max_model_seq_len_?, {_NUMBER} vs",
+    rf"request \({_NUMBER} tokens\)", rf"\(length {_NUMBER}\)", rf"prompt_tokens \({_NUMBER}\)",
+    rf"keep the first {_NUMBER} tokens", rf"too long: {_NUMBER}", rf"- received {_NUMBER}", rf"given: {_NUMBER} `?inputs"))
 
 
 def stated_limit(refusal: str) -> tuple[int, int] | None:
     """(the window, how many tokens the request was) as the provider's message states them; the second is 0 where it
-    doesn't say. None: no window in it. What it says is a claim from outside: `learn` bounds it."""
+    doesn't say, or where that isn't more than the window. None: no window in it, or none a model could have (under
+    SMALLEST_LEARNED). What it says is a claim from outside: `learn` bounds it."""
     def first(patterns) -> int:
         found = next((m for pattern in patterns if (m := pattern.search(refusal))), None)
         return int(re.sub(r"\D", "", found[1])[:12]) if found else 0
-    limit = first(_STATED)
-    return (limit, first(_ASKED)) if limit else None
+    limit, asked = first(_STATED), first(_ASKED)
+    return (limit, asked if asked > limit else 0) if limit >= SMALLEST_LEARNED else None
 
 
 def in_turn_trigger(window: int) -> int:

@@ -215,6 +215,8 @@ def shrink_group(group: list[dict], max_chars: int, size_of) -> list[dict]:
         return group
     out = list(group)
     for index in range(1, len(out)):
+        if out[index].get("_status"):
+            continue
         out[index] = {key: value for key, value in out[index].items()
                       if key not in ("_legacy_raw", "_legacy_suffix", "_images", "_image_label", PICTURES_READ)}
         out[index]["content"] = OMITTED_RESULT

@@ -95,9 +95,53 @@ _RATE = re.compile(r"(?<![\w.])429(?!\w|\.\w)|too many requests|rate.?limit", re
 #: "Input token length too long" (Moonshot), 1261 "Prompt too long" (Zhipu, in Chinese on its own site: the escape). The
 #: rest is how they answer without documenting it: DeepSeek and Mistral ("maximum context length"), MiniMax ("context
 #: window exceeds limit"), Moonshot ("exceeded model token limit"), Google ("input token count (N) exceeds").
-CONTEXT = re.compile(r"context[_ ](?:length|limit)|maximum context|context window|reduce the length|"
+#: The last line: vLLM ("maximum model length"), SiliconFlow ("max_seq_len"), xAI ("maximum prompt length"), Bedrock
+#: ("input is too long"), llama.cpp ("context size"), TGI ("`inputs` tokens + `max_new_tokens` must be <=").
+CONTEXT = re.compile(r"context[_ ](?:length|limit|size)|maximum context|context window|reduce the length|"
                      r"prompt (?:is )?too long|prompt \u8d85\u957f|\"code\": ?\"?1261\b|input token length|"
-                     r"input token count|input length should be|max_model_seq_len|model token limit", re.I)
+                     r"input token count|input length should be|max_model_seq_len|model token limit|"
+                     r"maximum (?:model|prompt) length|max_seq_len|input is too long|max_new_tokens`? must be <=", re.I)
+#: A field of a request whose length can be what is refused.
+_LENGTH_FIELD = re.compile(r"messages?|inputs?|prompt|contents?|token|length|context", re.I)
+
+
+def refusal(exc: BaseException | None) -> str:
+    """What the provider says in refusing a request, whole (an error's own text holds its first few hundred characters),
+    without the user's words it quotes: the `input` a validation error gives back, and all of an error that names a
+    field with no length to it ("top_k"). The error's own text where there is no body."""
+    import json
+
+    import httpx
+    seen: set[int] = set()
+    text = getattr(exc, "excerpt", None) or str(exc or "")
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        response = getattr(exc, "response", None)
+        if isinstance(response, httpx.Response):
+            try:
+                text = response.text or text
+                return json.dumps(_own_words(json.loads(text)), ensure_ascii=False)
+            except (httpx.StreamError, ValueError):         # an unread body, or one that isn't JSON
+                return text
+        exc = exc.__cause__
+    return text
+
+
+def _own_words(value):
+    if isinstance(value, list):
+        return [_own_words(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    at = value.get("param") or value.get("loc")
+    names = [str(part) for part in (at if isinstance(at, list) else [at]) if part and part != "body"]
+    if names and not any(_LENGTH_FIELD.search(name) for name in names):
+        return OTHER_FIELD
+    return {key: _own_words(item) for key, item in value.items() if key != "input"}
+
+
+#: Stands in `refusal` for an error about another field.
+OTHER_FIELD = "[about another field]"
+
 # Connection failures, including interruptions after sending. These errors do
 # not establish whether the provider processed the request.
 _TRANSPORT = re.compile(

@@ -232,6 +232,9 @@ def bounded_history(history: list[dict], *, max_chars: int = 64_000,
             group = trajectory.groups(history[index:])[0]
             groups.append(group)
             index += len(group)
+        elif item.get("_status") and groups:
+            groups[-1] = [*groups[-1], item]        # a step's status goes with its step: alone it would be the newest unit
+            index += 1
         else:
             groups.append([item])
             index += 1

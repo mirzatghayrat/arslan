@@ -80,26 +80,43 @@ def learned(adapter, window: int) -> int | None:
     return model_windows.learned(_key(adapter), window)
 
 
-#: The settings rows that keep a learned window: this and the endpoint's key -> "window believed".
+#: The settings rows that keep a learned window: this and the endpoint's key -> "window believed until".
 _KEPT = "model_window:"
 
 
-async def refused(adapter, window: int) -> None:
-    """The provider refused a request for its length: from here on this endpoint and model has at most this window, on
-    this install, and the run says so. Never for a server of the user's own: LOCAL_WINDOW is the smallest there is."""
+def refused(adapter, window: int) -> None:
+    """The provider refused a request for its length: from here on this endpoint and model has at most this window in
+    this process, and the run says so. Never for a server of the user's own: LOCAL_WINDOW is the smallest there is."""
     from arslan.execution_budget import current
-    from server.db import session as db_session
-    from server.db.models import Setting
     from server.orchestrator import memory
     believed, _source, _trims = memory._believed(adapter)
     kept = model_windows.learn(_key(adapter), window, believed)
-    if kept is None:
-        return
-    if (budget := current()) is not None:
+    if kept is not None and (budget := current()) is not None:
         budget.note_context("window_smaller", reason=f"refused as too long; believed {believed}", count=kept)
+
+
+def as_learned(adapter):
+    """What is learned for this adapter's endpoint now, for `put_back`."""
+    return model_windows._learned.get(_key(adapter))
+
+
+def put_back(adapter, before) -> None:
+    """The shortened request was not answered: what its refusal taught is not known to be so."""
+    model_windows._learned.pop(_key(adapter), None)
+    if before is not None:
+        model_windows._learned[_key(adapter)] = before
+
+
+async def keep(adapter) -> None:
+    """The provider stated the window and answered the request shortened to it: kept on this install, also after a
+    restart, for model_windows.LEARNED_LASTS."""
+    from server.db import session as db_session
+    from server.db.models import Setting
+    if (learnt := as_learned(adapter)) is None:
+        return
     try:
         async with db_session.AsyncSessionLocal() as db:
-            await db.merge(Setting(key=_KEPT + _key(adapter), value=f"{kept} {believed}"))
+            await db.merge(Setting(key=_KEPT + _key(adapter), value=" ".join(map(str, learnt))))
             await db.commit()
     except Exception as exc:  # noqa: BLE001 — kept in this process then; the next start learns it again
         logger.warning("a smaller model window was not saved: %s", type(exc).__name__)
@@ -111,9 +128,9 @@ async def load(db) -> None:  # noqa: ANN001
 
     from server.db.models import Setting
     for key, value in (await db.execute(select(Setting.key, Setting.value).where(Setting.key.startswith(_KEPT)))).all():
-        window, _, believed = value.partition(" ")
-        if window.isdigit() and believed.isdigit():
-            model_windows.learn(key.removeprefix(_KEPT), int(window), int(believed))
+        numbers = value.split(" ")
+        if len(numbers) == 3 and all(number.isdigit() for number in numbers):
+            model_windows.learn(key.removeprefix(_KEPT), *map(int, numbers))       # one that lapsed is never used
 
 
 def history_budget(window: int) -> int:
