@@ -9,16 +9,12 @@ a wrong solution that passes, or fails for another reason than its own, is notic
 """
 from __future__ import annotations
 
-import contextlib
 import datetime
 import http.server
 import json
 import os
 import re
-import subprocess
-import sys
 import threading
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -311,28 +307,6 @@ def _claude_stream(data: dict) -> tuple[str, str]:
     return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events), "text/event-stream"
 
 
-@contextlib.contextmanager
-def dry_meter(upstream: str, limit: float, name: str = "PROXY"):
-    """The real metering proxy in front of the stand-in, with a word for a key; `name`: which of runner's two it is."""
-    port = rb.free_port()
-    env = {"PATH": runner.BASE_PATH, "HOME": str(runner.ROOT / "home"), "BENCH_REAL_KEY": "stand-in",
-           "BENCH_UPSTREAM": upstream, "BENCH_LOG": str(runner.ROOT / "usage.jsonl"), "BENCH_RUN_CAP_USD": "6",
-           "BENCH_CAP_USD": str(limit)}
-    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "scripts.kernel_bench.meter:app", "--host", "127.0.0.1",
-                             "--port", str(port), "--log-level", "warning"], cwd=runner.HERE.parents[1], env=env)
-    try:
-        setattr(runner, name, f"http://127.0.0.1:{port}/c")
-        for _ in range(100):
-            with contextlib.suppress(SystemExit):
-                rb.meter_status("claude-" if name == "ANTHROPIC_PROXY" else "")
-                break
-            time.sleep(0.2)
-        yield
-    finally:
-        proc.terminate()
-        proc.wait(timeout=10)
-
-
 def two_checkouts() -> tuple[Path, Path]:
     """Two clones of this checkout's commit in BENCH_ROOT; the second one's long prompt has a word more."""
     here = runner.HERE.parents[1]
@@ -375,7 +349,7 @@ def dry(tasks: list[str], limit: float) -> int:
             return made
         runner.FIXTURES[task] = begin
     try:
-        with dry_meter(server.url, limit):
+        with rb.dry_meter(server.url, limit):
             setup = pc.start(pc.checkouts(*two_checkouts()), "dry", MODEL, [])
             pc.require_meter(rb.meter_status(), limit)
             stopped = pc.go_on(setup, tasks, limit, prepare)

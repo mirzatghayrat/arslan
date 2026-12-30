@@ -78,7 +78,7 @@ def dry(limit: float) -> int:
         runner.FIXTURES[lr.TASK] = begin
     share = limit / 2 - .001
     try:
-        with pd.dry_meter(server.url, share), pd.dry_meter(server.url, share, "ANTHROPIC_PROXY"):
+        with rb.dry_meter(server.url, share), rb.dry_meter(server.url, share, "ANTHROPIC_PROXY"):
             texts = pc.checkouts(*pd.two_checkouts())
             lr.require_meters(lr.statuses(lr.MODELS), limit)
             setup = lr.start(texts, "dry", list(lr.MODELS))

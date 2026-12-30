@@ -21,8 +21,10 @@ import re
 import secrets
 import signal
 import socket
+import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -306,3 +308,25 @@ class Door:
     def close(self) -> None:
         self._http.shutdown()
         self._http.server_close()
+
+
+@contextlib.contextmanager
+def dry_meter(upstream: str, limit: float, name: str = "PROXY"):
+    """The real metering proxy in front of a dry mode's stand-in, with a word for a key; `name`: which of runner's two it is."""
+    port = free_port()
+    env = {"PATH": runner.BASE_PATH, "HOME": str(runner.ROOT / "home"), "BENCH_REAL_KEY": "stand-in",
+           "BENCH_UPSTREAM": upstream, "BENCH_LOG": str(runner.ROOT / "usage.jsonl"), "BENCH_RUN_CAP_USD": "6",
+           "BENCH_CAP_USD": str(limit)}
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "scripts.kernel_bench.meter:app", "--host", "127.0.0.1",
+                             "--port", str(port), "--log-level", "warning"], cwd=runner.HERE.parents[1], env=env)
+    try:
+        setattr(runner, name, f"http://127.0.0.1:{port}/c")
+        for _ in range(100):
+            with contextlib.suppress(SystemExit):
+                meter_status("claude-" if name == "ANTHROPIC_PROXY" else "")
+                break
+            time.sleep(0.2)
+        yield
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
