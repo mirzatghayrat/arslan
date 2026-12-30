@@ -26,6 +26,7 @@ import difflib
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -272,7 +273,30 @@ def one(text: str, task: str, n: int, setup: dict, prompts: dict) -> dict:
             "sent_back": {kind: back.count(kind) for kind in sorted(set(back))},
             "tokens": {k: record["usage"].get(v, 0) for k, v in
                        (("new", "cache_miss_tokens"), ("cached", "cache_hit_tokens"), ("out", "out_tokens"))},
-            "seconds": record["wall_s"], "reply_tail": reply[-600:]}
+            "turns_kept": turns_kept(run.data), "seconds": record["wall_s"], "reply_tail": reply[-600:]}
+
+
+def turns_kept(data: str) -> list[bool] | None:
+    """For each message the run was sent, in order: whether the instance kept that turn as the model had it, to replay it
+    exactly (arslan_messages.native_turn). None without that record. Why one wasn't kept isn't recorded."""
+    db = Path(data or "", "arslan.db")
+    if not data or not db.is_file():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            found = con.execute("select role, native_turn is not null from arslan_messages order by id").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    kept: list[bool] = []
+    for role, exact in found:
+        if role == "user":
+            kept.append(False)
+        elif kept and exact:
+            kept[-1] = True
+    return kept or None
 
 
 # ── the comparison ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -406,6 +430,11 @@ def _side(counts: list[dict], wanted: int) -> dict:
             "finished": sum(bool(r["check"].get("finished")) for r in counts),
             "vain": sum(r["pictures"]["vain"] for r in counts), "worked": sum(r["pictures"]["worked"] for r in counts),
             "port_in_vain": sum(r.get("port_in_vain") or 0 for r in counts), "usd": sum(r["usd"] for r in counts),
+            "turns": sum(len(r.get("turns_kept") or []) for r in counts),
+            "not_kept": sum((r.get("turns_kept") or []).count(False) for r in counts),
+            "followed": sum(len((r.get("turns_kept") or [])[:-1]) for r in counts),
+            "followed_not_kept": sum((r.get("turns_kept") or [])[:-1].count(False) for r in counts),
+            "turns_unknown": sum(not r.get("turns_kept") for r in counts),
             "cached": sum(r["tokens"]["cached"] for r in counts), "new": sum(r["tokens"]["new"] for r in counts)}
 
 
@@ -438,6 +467,17 @@ def _says(task: str, side: dict, wanted: int) -> str:
     if abs(apart) == 1:
         return "run again: one run apart" if wanted == RUNS else "one run apart again: nothing is concluded"
     return "the same" if not apart else f"{'new' if apart > 0 else 'old'} text ahead by {abs(apart)}"
+
+
+def not_replayed(tasks: list[dict]) -> str:
+    """One line over every measured run. A turn not kept is sent again as text, so the provider's cache doesn't have it."""
+    side = {text: _sum([r[text] for r in tasks]) for text in TEXTS}
+
+    def of(some: str, whole: str) -> str:
+        return ", ".join(f"{text} {side[text][some]} of {side[text][whole]}" for text in TEXTS)
+    unknown = sum(side[text]["turns_unknown"] for text in TEXTS)
+    return f"Turns not kept to be replayed exactly, for every reason, not size alone: {of('not_kept', 'turns')}; of those with a " \
+        f"message after them: {of('followed_not_kept', 'followed')}." + (f" Runs without a record of it: {unknown}." if unknown else "")
 
 
 def differ_in(setup: dict) -> str:
@@ -478,6 +518,7 @@ def shown(setup: dict, table: dict, total: float, limit: float, stopped: str | N
               "In brackets: tries for a picture of a page that worked.",
               "E11: judged by the client's file alone, its self-test can't get out of the sandbox. Tries to reach the service's port "
               f"that came to nothing: old {e11['old']['port_in_vain']}, new {e11['new']['port_in_vain']}.",
+              not_replayed(table["tasks"]),
               f"${total:.2f} of ${limit:.2f}, at the meter's full price (outside the busy hours DeepSeek takes half)."]
     if again := [r["task"] for r in table["tasks"] if r["says"].startswith("run again")]:
         lines.append(f"Run again, nothing concluded: {', '.join(again)}")
