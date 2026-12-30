@@ -1,6 +1,5 @@
 """A call that had to change from Google's voice to the Mac's says why, and Settings shows it afterwards (section 5 of the
 spec): the word for it is of the last call only, and there is nothing of what was said in it."""
-import asyncio
 
 import httpx
 import pytest
@@ -27,7 +26,6 @@ async def talk(wdb, call_id: str) -> calls.Call:
     other.frame("stream_end")
     await other.got()
     await hung_up(other.call)
-    await asyncio.sleep(0.1)                                         # what a call leaves is written after it
     return other.call
 
 
@@ -66,14 +64,12 @@ async def test_a_voice_that_failed_but_was_never_followed_by_the_macs_is_no_chan
     call = await calls.begin(CHAT, "call-2", "zh-CN")
     call.failed, call.notice = True, "google_limit"                  # he hung up before the next sentence
     await hung_up(call)
-    await asyncio.sleep(0.1)
     assert await shown(wdb) is None
 
 
 async def test_a_change_from_another_voice_is_not_put_down_to_google(phone, wdb):  # noqa: F811
     phone.call.changed, phone.call.notice = True, "server_failed"
     await hung_up(phone.call)
-    await asyncio.sleep(0.1)
     assert await shown(wdb) is None
 
 
