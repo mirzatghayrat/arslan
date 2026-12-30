@@ -314,6 +314,15 @@ def test_one_line_of_two_megabytes_is_read_in_time():
         assert time.process_time() - began < 12, line[:12]
 
 
+@pytest.mark.parametrize("line", ["password:FAKE=", "password:FAKE=x", "password:x=FAKE", "  password:FAKE=true"])
+async def test_a_value_right_after_a_colon_is_hidden_in_the_users_own_file_too(home, line):  # noqa: F811
+    (at := home / ".pypirc").write_text(f"[pypi]\nusername = x\n{line}\n")
+    out = await file_tools.ReadFileExecutor().execute({"path": str(at)})
+    assert out["ok"] is True and "FAKE" not in out["content"] and out["content"].endswith("<hidden line>\n"), out
+    view = masked_view.mask('password:FAKE="one\ntwo: true\nthree"\nfour: true\n')
+    assert view.text == "<hidden line>\n" * 3 + "four: true\n"        # a quote it opens runs on as before
+
+
 def test_the_other_masked_files_are_as_they_were():
     text = "registry=https://a.example/\nTOKEN=${TOKEN}\n"
     assert masked_view.mask(text).text == "registry=<hidden>\nTOKEN=<hidden>\n"

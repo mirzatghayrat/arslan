@@ -123,7 +123,7 @@ _PLAIN_VALUE = re.compile(r"(?!.*-----)(?:(?<![^ \"'])--[a-z-]{2,40}=|[\w .,:/+~
                           r"|(?<![^ \"'/\[,*])@)*+")
 #: A sign-in's name inside a value, with its own value after it (`{ registry: x, npmAuthToken: y`, `--token=x`).
 _NAMES_ONE = re.compile(r"(?:auth|token|pass|secret|key)\w{0,40}[\"']?[ \t]*[:=]", re.IGNORECASE)
-#: `password:value` in an INI file, when the value holds a `=`: no key.
+#: `password:value` in an INI file, when the value holds a `=`: no key alone, so the line is hidden whole.
 _VALUE_IN_KEY = re.compile(r"[ \w.-]+:.")
 #: A package at a version as a key (`"react-dom@*":`), which `_key_ok` takes for a name and its host.
 _PACKAGE_KEY = re.compile(r"[\"'](?:@[\w.-]+/)?[\w.-]+@[\d.*^~<>=| x-]*[\"']")
@@ -231,8 +231,8 @@ def mask(text: str, *, whitespace_keys: bool = False, registry: bool = False, an
                 cut = body.rstrip(" \t")
                 for rule in (_KEY_EQ, _KEY_COLON, *((_KEY_SPACE,) if whitespace_keys else ())):
                     found = rule.match(cut)
-                    if found and (_key_ok(found["key"]) and not (registry and _VALUE_IN_KEY.match(found["key"]))
-                                  or registry and _PACKAGE_KEY.fullmatch(found["key"]) and not _holds_token(found["key"])):
+                    if found and (_key_ok(found["key"]) or registry and _PACKAGE_KEY.fullmatch(found["key"])
+                                  and not _holds_token(found["key"])):
                         match = found
                         break
                 item = re.sub(r"^-[ \t]+", "", stripped)
@@ -264,6 +264,9 @@ def mask(text: str, *, whitespace_keys: bool = False, registry: bool = False, an
                     if registry and state is None and _SIGN_IN_KEY.search(match["key"]):
                         # what stands further in than the key goes on with that value
                         state = ("under", len(match["lead"]) if match.re is _KEY_COLON else len(indent))
+                    if _VALUE_IN_KEY.match(key):
+                        line = whole
+                        values.append(stripped)
         lines.append(line)
         offset += len(real)
     for step in (1, -1):        # a comment of several lines is judged as one: hidden whole when one of them is
