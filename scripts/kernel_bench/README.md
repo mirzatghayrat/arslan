@@ -406,6 +406,8 @@ The comparison:
   a picture file is there after the run. Writing or compiling a script is no try, running it is. Every counted step is listed
   in `prompt-compare.runs.jsonl` (`pictures.steps`): open them before a number is quoted. A picture that was deleted again
   counts as none.
+- **Input from the cache**: the provider's cached tokens out of all input tokens, over the measured runs. When it differs, so
+  does the cost, and that isn't the text's doing alone.
 - **One run apart** is "run again" and concludes nothing: `--again N2` makes three more with each text.
 - **To read:** `prompt_compare read <run> passed|failed --who <name>`. It never overrules the code.
 - `pictures --out <folder> --key <file>`: both pages in the installed Chrome, 1280 and 390 wide, under neutral names in an

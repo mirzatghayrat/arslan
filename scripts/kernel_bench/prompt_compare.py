@@ -405,7 +405,8 @@ def _side(counts: list[dict], wanted: int) -> dict:
             "sent_back": sum(sum(r["sent_back"].values()) for r in counts),
             "finished": sum(bool(r["check"].get("finished")) for r in counts),
             "vain": sum(r["pictures"]["vain"] for r in counts), "worked": sum(r["pictures"]["worked"] for r in counts),
-            "port_in_vain": sum(r.get("port_in_vain") or 0 for r in counts), "usd": sum(r["usd"] for r in counts)}
+            "port_in_vain": sum(r.get("port_in_vain") or 0 for r in counts), "usd": sum(r["usd"] for r in counts),
+            "cached": sum(r["tokens"]["cached"] for r in counts), "new": sum(r["tokens"]["new"] for r in counts)}
 
 
 def _sum(sides: list[dict]) -> dict:
@@ -460,12 +461,15 @@ def shown(setup: dict, table: dict, total: float, limit: float, stopped: str | N
                            both(lambda s: s["acted"] if s["acted_of"] else "-").ljust(9),
                            both(per_run("requests", "{:.1f}")).ljust(12), both(lambda s: s["sent_back"]).ljust(9),
                            both(lambda s: f"{s['vain']} ({s['worked']})").ljust(14),
-                           both(per_run("usd", "${:.3f}")).ljust(15), says])
+                           both(per_run("usd", "${:.3f}")).ljust(15), both(from_cache).ljust(11), says])
+
+    def from_cache(s: dict) -> str:             # by tokens, over all these runs
+        return f"{100 * s['cached'] / (s['cached'] + s['new']):.0f}%" if s["cached"] + s["new"] else "-"
     lines = [f"{setup['name']}, {setup['model']}: old text {setup['texts']['old']['commit'][:9]} ({setup['texts']['old']['chars']} "
              f"characters) / new text {setup['texts']['new']['commit'][:9]} ({setup['texts']['new']['chars']}). A run "
              f"fails at {setup.get('requests', '?')} requests a message, this Arslan's own limit.", differ_in(setup), "",
-             " | ".join(["task ", "done".ljust(19), "needless", "acted too", "requests    ", "sent back", "tried in vain ", "cost a run     ", ""]),
-             " | ".join(["     ", "old / new".ljust(19), "question", "far      ", "a run       ", "by checks", "for a picture ", "               ", ""])]
+             " | ".join(["task ", "done".ljust(19), "needless", "acted too", "requests    ", "sent back", "tried in vain ", "cost a run     ", "input from ", ""]),
+             " | ".join(["     ", "old / new".ljust(19), "question", "far      ", "a run       ", "by checks", "for a picture ", "               ", "the cache  ", ""])]
     lines += [cells(r["task"], r["old"], r["new"], r["says"]) for r in table["tasks"]]
     e11 = next(r for r in table["tasks"] if r["task"] == "E11")
     lines += [cells("all", table["whole"]["old"], table["whole"]["new"],
