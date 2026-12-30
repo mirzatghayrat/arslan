@@ -461,13 +461,12 @@ async def _a_turn_with_a_big_result(adapter_api, monkeypatch) -> list[dict]:
 
 async def test_a_strike_drops_the_raised_limits_from_that_calls_results_on(monkeypatch):
     """#1112 raises a tool result's cut to 32,000 on Claude's trimming path. The betas refused in this call: that
-    path is gone for the rest of the turn, so this call's own tool result is cut at today's 8,000."""
-    from server.orchestrator import context_window
+    path is gone for the rest of the turn, so this call's own tool result is cut at the 19,500 of a turn trimmed here."""
     bodies = await _a_turn_with_a_big_result(
         lambda request: httpx.Response(403, json=FORBIDDEN) if request.headers.get("anthropic-beta") else None,
         monkeypatch)
     carried = json.dumps(bodies[-1])
-    assert "THE-END" in carried and "x" * (context_window.Limits().result_chars + 1) not in carried
+    assert "THE-END" in carried and "x" * 8_001 in carried and "x" * 19_501 not in carried
 
 
 async def test_without_a_refusal_the_raised_limits_hold(monkeypatch):

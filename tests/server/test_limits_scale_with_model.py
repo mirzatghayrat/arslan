@@ -217,9 +217,9 @@ async def test_a_model_whose_provider_doesnt_trim_sees_everything_it_sees_today(
     assert _rendered_size(convo) < 96_000                 # the oversized threshold: the batch is delivered whole
 
 
-def test_a_provider_that_stops_trimming_mid_turn_gets_todays_limits_from_there(monkeypatch):
-    """A provider that refused context editing falls back to local trimming: the turn's later results come at today's
-    limits (_fit_history)."""
+def test_a_provider_that_stops_trimming_mid_turn_gets_the_local_limits_from_there(monkeypatch):
+    """A provider that refused context editing falls back to local trimming: the turn's later results are sized as at every
+    provider trimmed here, 19,500 at 200k (_limit_results), not the 32,000 of before."""
     from server.orchestrator.turn_state import TurnState
     context_window.use(limits_for(200_000))
     state = TurnState()
@@ -227,7 +227,7 @@ def test_a_provider_that_stops_trimming_mid_turn_gets_todays_limits_from_there(m
     state.pending_feedback, state.history_compacted = 0, False
     state.recovery = type("R", (), {"legacy": True})()
     tool_loop._fit_history(state, [])
-    assert context_window.current() == Limits()
+    assert context_window.current() == Limits(result_chars=19_500)
 
 
 # ── the prompt cache (#1112 review 2: the real outputs, per model) ────────────────────────────────────────────────
