@@ -646,6 +646,8 @@ export interface JobCard {
   budget?: JobBudgetStop | null;
   criteria: JobCriterion[];
   goalState?: GoalState;
+  /** A sub-session's own turn (`CHILD_PREFIX` in server/services/sub_sessions.py): its window shows its steps. */
+  ownTurn?: boolean;
 }
 
 /** D1 (0.1.55): one thing Arslan noticed and remembered (or wants to) after a turn. */

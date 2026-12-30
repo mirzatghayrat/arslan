@@ -93,6 +93,113 @@ describe("store", () => {
   });
 });
 
+// What a job sends while it works, as the server sends it (background_jobs._job_sink): no start and no end of a turn.
+describe("a job's steps and the chat's turn", () => {
+  const h = (frame: unknown) => useArslanStore.getState().handleFrame(frame as never);
+  const of = (job: string | null, run: number) => ({ run_id: run, ...(job ? { task_id: job, attempt_id: "a" } : {}) });
+  const steps = (job: string | null, run = 1) => {
+    h({ type: "note", text: "Looking first.", ...of(job, run) });
+    h({ type: "tool_call", tool: "read_file", args_summary: "a.md", call: 1, ...of(job, run) });
+    h({ type: "tool_result", tool: "read_file", ok: true, summary: "ok", call: 1, ...of(job, run) });
+  };
+  const over = (outcome: string, more = {}) => h(update({ phase: "finished", outcome, ...more }));
+  const reply = (outcome: string) => h({ type: "message", message_id: 9, role: "arslan", content: "How it ended", job_id: "job-1", outcome });
+  const state = () => { const s = useArslanStore.getState(); return { thinking: s.thinking, since: s.workStartedAt, steps: s.activitySteps.length }; };
+  const idle = { thinking: false, since: null, steps: 0 };
+  const sub = { conversation_id: "sub-1" };
+
+  it("a job at work, then stopped, leaves an idle chat idle", () => {
+    h(update()); steps("job-1");
+    expect(state()).toEqual(idle);
+    over("stopped");
+    expect(state()).toEqual(idle);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 200_000);
+    useArslanStore.getState().checkStall();
+    expect(useArslanStore.getState().stalled).toBe(false);
+  });
+
+  it("a job that failed leaves an idle chat idle", () => {
+    h(update()); steps("job-1"); over("blocked"); reply("blocked");
+    expect(state()).toEqual(idle);
+    expect(useArslanStore.getState().items.map((it) => it.kind)).toEqual(["job", "message"]);
+  });
+
+  it("a job stopped during an answer: only the answer's own steps are counted on it", () => {
+    h(update());
+    h({ type: "stream_start", run_id: 7 });
+    steps("task-of-the-turn", 7); steps("job-1");
+    const quietSince = 5; useArslanStore.setState({ lastStepAt: quietSince });
+    steps("job-1");
+    expect(useArslanStore.getState().lastStepAt).toBe(quietSince);       // no step of this turn
+    over("stopped");
+    expect(state()).toMatchObject({ thinking: true, steps: 2 });
+    h({ type: "stream_chunk", content: "Read." });
+    h({ type: "stream_end", message_id: 12, content: "Read.", run_id: 7 });
+    const answer = useArslanStore.getState().items.find((it) => it.id === 12)!;
+    expect(answer.toolSteps).toHaveLength(2);
+    expect(state()).toMatchObject({ thinking: false, steps: 0 });
+  });
+
+  it.each(["stopped", "blocked"])("a job that ends (%s) while a message waits leaves it waiting", (outcome) => {
+    h(update()); steps("job-1");
+    useArslanStore.getState().addUserMessage("and then?", undefined, "m1");
+    useArslanStore.getState().setThinking(true);
+    const waits = state();
+    expect(waits).toMatchObject({ thinking: true, steps: 0 });
+    over(outcome); if (outcome === "blocked") reply(outcome);
+    expect(state()).toEqual(waits);
+    expect(useArslanStore.getState().pending).toBe(true);
+  });
+
+  it("a sub-session's own window shows its steps while it works", () => {
+    h(update(sub)); steps("job-1");
+    h(update({ ...sub, step: "write_file" }));
+    expect(state()).toMatchObject({ thinking: true, steps: 2 });
+  });
+
+  it.each(["stopped", "done"])("a sub-session's own window is idle once its work ended (%s)", (outcome) => {
+    h(update(sub)); steps("job-1");
+    useArslanStore.setState({ workStartedAt: 5 });
+    over(outcome, sub); if (outcome === "done") reply(outcome);
+    expect(state()).toEqual(idle);
+  });
+
+  it("a message that waits in a sub-session's window waits on when the work before it is stopped, without its steps", () => {
+    h(update(sub)); steps("job-1");
+    useArslanStore.getState().addUserMessage("do this instead", undefined, "m1");
+    useArslanStore.getState().setThinking(true);
+    h({ type: "queued" });
+    over("stopped", sub);
+    expect(state()).toMatchObject({ thinking: true, steps: 0 });
+    expect(state().since).not.toBeNull();
+    h({ type: "dequeued" }); h({ type: "stream_start", run_id: 8 }); steps(null, 8);
+    expect(state()).toMatchObject({ thinking: true, steps: 2 });
+  });
+
+  it.each([
+    ["one a reload found running", { type: "run_in_progress", run_id: 8 }],
+    ["one with no run of its own", { type: "stream_start" }],
+  ])("an older job's end takes nothing from the turn that runs in a sub-session's window (%s)", (_, begins) => {
+    h(update(sub)); h(begins); steps(null, 8);
+    const at = state(); over("stopped", sub);
+    expect(at).toMatchObject({ thinking: true, steps: 2 });
+    expect(state()).toEqual(at);
+  });
+
+  it("a job's end takes nothing from what the chat does", () => {
+    h(update());
+    useArslanStore.getState().setThinking(true); steps(null);
+    const at = state(); over("stopped");
+    expect(at).toMatchObject({ thinking: true, steps: 2 });
+    expect(state()).toEqual(at);
+  });
+
+  it("steps of a task that is no known job are the turn's", () => {
+    h({ type: "run_in_progress", run_id: 3 }); steps("task-3", 3);
+    expect(state()).toMatchObject({ thinking: true, steps: 2 });
+  });
+});
+
 describe("card", () => {
   it("shows goal, criteria and step while running, and stops by id", async () => {
     useArslanStore.getState().handleFrame(update());

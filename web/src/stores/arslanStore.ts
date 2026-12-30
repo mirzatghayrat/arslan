@@ -515,12 +515,17 @@ function makeActions(set: SetState, get: GetState) {
       // (every 15 s of a turn) is alive but not a step — it never resets lastStepAt. Nor does a background job's card or
       // progress: it isn't this turn's.
       const now = Date.now();
+      // A background job's steps and its result (`task_id`, `job_id`: the job's) are not the chat's turn: its card shows
+      // them. In a sub-session's own window its jobs are the turns.
+      const { task_id: task, job_id: result } = frame as { task_id?: string; job_id?: string };
+      const job = state.jobs[task ?? result ?? ""];
+      const aside = job != null && !job.ownTurn;
       // When it happened, on this window's clock. What a reload or a reconnect brings back (the running turn's frames, its
       // cards) says how long ago that was; an age, not a time, so a clock that differs from the Mac's changes nothing.
       const at = now - ((frame as { age_ms?: number }).age_ms ?? 0);
       // The replay lists a card by proposing it again: it is no longer at stake (see _beginReplay).
       if (_replay && REPLAYED.has(frame.type)) _replay.stale.delete((frame as { call_id?: string }).call_id ?? "");
-      set(frame.type === "working" || frame.type === "queued" || frame.type === "job_update"
+      set(frame.type === "working" || frame.type === "queued" || frame.type === "job_update" || aside
         || (frame as { background?: boolean }).background
         ? { lastFrameAt: now, stalled: false }
         : { lastFrameAt: now, lastStepAt: Math.max(state.lastStepAt ?? 0, at), stalled: false });   // an old card is no step back
@@ -533,7 +538,8 @@ function makeActions(set: SetState, get: GetState) {
       // indicator alive until stream_chunk (first real content) clears it.
       // K2b: fact_saved is not here: facts are looked for after the turn and may arrive during the next one.
       const RESPONDING_TYPES = new Set(["message", "error", "propose_run_command", "propose_enroll_node", "propose_workspace_write", "propose_schedule", "propose_capability", "clarify_options"]);
-      if (RESPONDING_TYPES.has(frame.type)) {
+      if (aside && (frame.type === "tool_call" || frame.type === "tool_result" || frame.type === "note")) return;
+      if (RESPONDING_TYPES.has(frame.type) && !aside) {
         set({ thinking: false });
       }
       // L7-5h: the draft is over once the turn answers, ends or is stopped.
@@ -626,12 +632,16 @@ function makeActions(set: SetState, get: GetState) {
             jobId: frame.job_id, goal: frame.goal, phase: frame.phase, step: frame.step,
             outcome: frame.outcome, detail: frame.detail, budget: frame.budget ?? null, criteria: frame.criteria,
             ...(frame.goal_state ? { goalState: frame.goal_state } : {}),   // L7-6: a goal's card only
+            ...(frame.conversation_id?.startsWith("sub-") ? { ownTurn: true } : {}),
           };
           const known = state.items.some((it) => it.kind === "job" && it.jobId === frame.job_id);
           set({
             jobs: { ...state.jobs, [frame.job_id]: card },
             items: known ? state.items
               : [...state.items, { id: nextClientId(), kind: "job", role: "arslan", content: "", jobId: frame.job_id }],
+            // Nothing else ends a sub-session's turn (a stopped one posts no message). A message that waits goes on waiting.
+            ...(card.ownTurn && card.phase === "finished" && state.activeRunId == null && !state.streaming
+              ? { activitySteps: [], ...(state.pending ? {} : { thinking: false, workStartedAt: null }) } : {}),
           });
           break;
         }
