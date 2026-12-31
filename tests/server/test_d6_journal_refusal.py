@@ -101,8 +101,11 @@ async def test_an_unjournalable_step_is_refused_as_a_tool_result_and_the_turn_go
     assert await run(function) == "Answer delivered", "the task goes on after the refused steps"
     too_long, secret, after = results
     assert too_long["ok"] is False and too_long["code"] == "task_action_arguments_not_journalable"
-    assert too_long["error"].startswith("This step did not run") and "environment variable" in too_long["error"]
     assert secret["ok"] is False and secret["code"] == "credentials_not_tool_data"
+    for refused in (too_long["error"], secret["error"]):
+        assert refused.startswith("This step did not run")
+        assert "If a command needs it, have the command read it from a file the user names." in refused
+        assert "environment variable" not in refused, "a command sees none the user set in their terminal"
     assert COOKIE not in str(secret)
     assert Executor.calls == 1 and after["ok"] is True, "only the refused steps are skipped"
     async with execution_db() as db:
