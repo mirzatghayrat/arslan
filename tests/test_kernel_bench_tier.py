@@ -522,6 +522,10 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "settle", lambda *a, **k: 0.0)
     monkeypatch.setenv("BENCH_ROOT", str(tmp_path))
     monkeypatch.setenv("BENCH_TMPDIR", "unset")
+    # setenv before delenv records originally-absent keys so teardown removes what tier_run.settings writes.
+    for key in ("BENCH_DECLINE_CARDS", "BENCH_SANDBOX", "BENCH_IDLE_S"):
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
     return tmp_path
 
 
@@ -711,7 +715,6 @@ def test_a_round_stops_at_the_second_fault_running_and_keeps_what_it_has(bench, 
 
 
 def test_the_command_sets_a_fresh_arslan_and_declines_every_card(bench, monkeypatch):
-    monkeypatch.delenv("BENCH_DECLINE_CARDS", raising=False)
     monkeypatch.setattr(runner, "FRESH", False)
     monkeypatch.setattr(runner, "ARSLAN_API", "")
     seen = []
