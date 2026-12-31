@@ -58,10 +58,10 @@ def _back_to_label(text: str, pos: int, floor: int) -> int:
 
 
 def _iter_is_matches(text: str, label_re: re.Pattern[str], target_re: re.Pattern[str], stop_re: re.Pattern[str],
-                     value_re: re.Pattern[str], lookback: int, *, hard_nonspace_stop: bool):
+                     value_re: re.Pattern[str], lookback: int, *, hard_nonspace_stop: bool, start: int = 0):
     """Yield (start, end) spans matching `label_re` followed by `value_re` with `target_re` within `lookback` chars
     and no `stop_re` before it. Caches the next target and stop positions so 1 MB adversarial text stays linear."""
-    pos = 0
+    pos = start
     t_pos = -1
     s_pos = -1
     n = len(text)
@@ -104,28 +104,80 @@ def _has_labelled(text: str) -> bool:
             or next(_iter_is_matches(text, _LABEL_IS_ZH, _TARGET_ZH, _STOP_ZH, _VALUE_ZH, 80, hard_nonspace_stop=True), None) is not None)
 
 
-def _sub_labelled(text: str, repl: str) -> str:
-    spans: list[tuple[int, int]] = []
-    if ":" in text or "=" in text or "：" in text:
-        for pattern in _COLON_LABELLED:
-            spans.extend(m.span() for m in pattern.finditer(text))
-    spans.extend(_iter_is_matches(text, _LABEL_IS_EN, _TARGET_EN, _STOP_EN, _VALUE_EN, 200, hard_nonspace_stop=False))
-    spans.extend(_iter_is_matches(text, _LABEL_IS_ZH, _TARGET_ZH, _STOP_ZH, _VALUE_ZH, 80, hard_nonspace_stop=True))
-    if "!" in text:
-        spans.extend(m.span() for m in _IS_ZH_BANG.finditer(text))
-    if not spans:
+def _sub_en_labelled(text: str, repl: str) -> str:
+    colon_m = _COLON_LABELLED[0].search(text, 0) if (":" in text or "=" in text) else None
+    is_iter = _iter_is_matches(text, _LABEL_IS_EN, _TARGET_EN, _STOP_EN, _VALUE_EN, 200, hard_nonspace_stop=False)
+    is_span = next(is_iter, None)
+    if colon_m is None and is_span is None:
         return text
-    spans.sort(key=lambda sp: (sp[0], -sp[1]))
     out: list[str] = []
     pos = 0
-    for s, e in spans:
-        if s < pos:
-            continue
+    while colon_m is not None or is_span is not None:
+        if colon_m is not None and colon_m.start() < pos:
+            colon_m = _COLON_LABELLED[0].search(text, pos)
+        if is_span is not None and is_span[0] < pos:
+            is_iter = _iter_is_matches(text, _LABEL_IS_EN, _TARGET_EN, _STOP_EN, _VALUE_EN, 200,
+                                       hard_nonspace_stop=False, start=pos)
+            is_span = next(is_iter, None)
+        if colon_m is None and is_span is None:
+            break
+        if is_span is None or (colon_m is not None and colon_m.start() <= is_span[0]):
+            s, e = colon_m.span()
+            colon_m = _COLON_LABELLED[0].search(text, e)
+        else:
+            s, e = is_span
+            is_span = next(is_iter, None)
         out.append(text[pos:s])
         out.append(repl)
         pos = e
     out.append(text[pos:])
     return "".join(out)
+
+
+def _sub_zh_labelled(text: str, repl: str) -> str:
+    colon_m = _COLON_LABELLED[1].search(text, 0) if (":" in text or "=" in text or "：" in text) else None
+    is_iter = _iter_is_matches(text, _LABEL_IS_ZH, _TARGET_ZH, _STOP_ZH, _VALUE_ZH, 80, hard_nonspace_stop=True)
+    is_span = next(is_iter, None)
+    bang_m = _IS_ZH_BANG.search(text, 0) if "!" in text else None
+    if colon_m is None and is_span is None and bang_m is None:
+        return text
+    out: list[str] = []
+    pos = 0
+    while colon_m is not None or is_span is not None or bang_m is not None:
+        if colon_m is not None and colon_m.start() < pos:
+            colon_m = _COLON_LABELLED[1].search(text, pos)
+        if is_span is not None and is_span[0] < pos:
+            is_iter = _iter_is_matches(text, _LABEL_IS_ZH, _TARGET_ZH, _STOP_ZH, _VALUE_ZH, 80,
+                                       hard_nonspace_stop=True, start=pos)
+            is_span = next(is_iter, None)
+        if bang_m is not None and bang_m.start() < pos:
+            bang_m = _IS_ZH_BANG.search(text, pos)
+        candidates = []
+        if colon_m is not None:
+            candidates.append((colon_m.start(), 0, colon_m.end()))
+        if is_span is not None:
+            candidates.append((is_span[0], 1, is_span[1]))
+        if bang_m is not None:
+            candidates.append((bang_m.start(), 2, bang_m.end()))
+        if not candidates:
+            break
+        s, kind, e = min(candidates)
+        if kind == 0:
+            colon_m = _COLON_LABELLED[1].search(text, e)
+        elif kind == 1:
+            is_span = next(is_iter, None)
+        else:
+            bang_m = _IS_ZH_BANG.search(text, e)
+        out.append(text[pos:s])
+        out.append(repl)
+        pos = e
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _sub_labelled(text: str, repl: str) -> str:
+    """Apply English label rules first, then Chinese label rules on the result (matching the original pattern order)."""
+    return _sub_zh_labelled(_sub_en_labelled(text, repl), repl)
 
 
 def contains_credential(content: str) -> bool:

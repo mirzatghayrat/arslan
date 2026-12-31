@@ -325,3 +325,14 @@ def test_the_same_value_is_judged_once(monkeypatch):
     monkeypatch.setattr(content_policy, "_secret_value", lambda value: judged.append(value) or judge(value))
     assert not content_policy.contains_secret("password: hello-there\n" * 2000)
     assert judged == ["hello-there"]
+
+
+@pytest.mark.parametrize("text, secret", [
+    ("密码：password: hunter2abc", "hunter2abc"),
+    ("令牌：access_token: Zx9kLm2Qw", "Zx9kLm2Qw"),
+    ("密码：Password is hunter2abc", "hunter2abc"),
+])
+def test_without_credentials_removes_secret_behind_chained_chinese_and_english_labels(text, secret):
+    cleaned = content_policy.without_credentials(text)
+    assert secret not in cleaned
+    assert not content_policy.contains_credential(cleaned)
