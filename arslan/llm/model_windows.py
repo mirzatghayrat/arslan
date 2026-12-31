@@ -126,7 +126,8 @@ def _stand_ins(env: Mapping[str, str] | None = None) -> dict[str, str]:
     if env is None and getattr(sys, "frozen", False):
         return {}
     found: dict[str, str] = {}
-    entries = (os.environ if env is None else env).get("ARSLAN_ENDPOINT_STANDS_FOR", "").lower().split(",")
+    raw = os.environ.get("ARSLAN_ENDPOINT_STANDS_FOR", "") if env is None else env.get("ARSLAN_ENDPOINT_STANDS_FOR", "")
+    entries = raw.lower().split(",")
     for number, entry in enumerate(entries, 1):
         here, _, there = (part.strip() for part in entry.partition("="))
         address = _address(f"http://{here}")
