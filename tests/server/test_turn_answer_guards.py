@@ -6,6 +6,7 @@ from server.orchestrator import on_demand
 from tests.server.scripted_turn import (  # noqa: F401 — the fixtures
     LONG,
     STOPPED_EARLY,
+    WIDE,
     Reply,
     Turn,
     batch,
@@ -183,7 +184,7 @@ async def test_a_batch_too_big_to_deliver_is_cut_and_said(monkeypatch, turn_db):
     turn = Turn()
     reads = batch(*[("web_extract", {"url": f"https://example.test/{letter}"}, letter) for letter in "abc"])
     await run_turn(turn, monkeypatch, turn_db, [reads, Reply("Done.")],
-                   answers={"web_extract": lambda args: extract(args, size=38_000)})
+                   answers={"web_extract": lambda args: extract(args, size=38_000, letter=WIDE)})
     first = turn.requests[1]["messages"][2]
     assert first["tool_call_id"] == "a" and first["content"].startswith("[Result omitted before delivery")
     assert "The newest tool-result batch exceeded the bounded delivery window." in turn.added(1)
@@ -191,8 +192,8 @@ async def test_a_batch_too_big_to_deliver_is_cut_and_said(monkeypatch, turn_db):
 
 
 @pytest.mark.parametrize("history,step", [
-    ([{"role": "user", "content": "old question " * 1800}, {"role": "assistant", "content": "old answer " * 2000}], 1),
-    ([{"role": "user", "content": "old question " * 3000}, {"role": "assistant", "content": "old answer " * 3000},
+    ([{"role": "user", "content": "old question " + WIDE * 23_000}, {"role": "assistant", "content": "old answer " + WIDE * 22_000}], 1),
+    ([{"role": "user", "content": "old question " + WIDE * 60_000}, {"role": "assistant", "content": "old answer " + WIDE * 60_000},
       {"role": "user", "content": "next question"}, {"role": "assistant", "content": "next answer"}], 0),
 ], ids=["a big batch kept whole", "a long history"])
 async def test_earlier_turns_are_compacted_and_the_model_is_told(history, step, monkeypatch, turn_db):
@@ -200,7 +201,7 @@ async def test_earlier_turns_are_compacted_and_the_model_is_told(history, step, 
     if step:
         replies = [batch(*[("web_extract", {"url": f"https://example.test/{letter}"}, letter) for letter in "abc"]),
                    Reply("Done.")]
-        own = dict(answers={"web_extract": lambda args: extract(args, size=20_000)})
+        own = dict(answers={"web_extract": lambda args: extract(args, size=20_000, letter=WIDE)})
     else:
         replies, own = [call("web_search", {"query": "a"}), Reply("Done.")], {}
     await run_turn(turn, monkeypatch, turn_db, replies, history=history, **own)

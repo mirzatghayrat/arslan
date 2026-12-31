@@ -4,6 +4,7 @@ request. A group of reads already running is kept whole."""
 import pytest
 
 from tests.server.scripted_turn import (  # noqa: F401 — the fixtures
+    WIDE,
     Reply,
     Turn,
     batch,
@@ -57,16 +58,17 @@ async def test_a_big_batch_of_reads_is_kept_with_its_message(monkeypatch, turn_d
     stay whole, the earlier turns are compacted instead, and the message follows the three results."""
     turn = Turn()
     turn.hooks["web_extract"] = [_once(message_arrives(turn, monkeypatch))]
-    old = [{"role": "user", "content": "old question " * 1800}, {"role": "assistant", "content": "old answer " * 2000}]
+    old = [{"role": "user", "content": "old question " + WIDE * 23_000},
+           {"role": "assistant", "content": "old answer " + WIDE * 22_000}]
     reads = batch(*[("web_extract", {"url": f"https://example.test/{letter}"}, letter) for letter in "abc"])
     await run_turn(turn, monkeypatch, turn_db, [reads, Reply("Done.")], history=old,
-                   answers={"web_extract": lambda args: extract(args, size=20_000)}, **STEERED)
+                   answers={"web_extract": lambda args: extract(args, size=20_000, letter=WIDE)}, **STEERED)
     assert turn.tools_ran == ["web_extract"] * 3
     assert [frame["ok"] for frame in turn.results("web_extract")] == [True, True, True]
     after = turn.requests[1]["messages"]
     assert [message["role"] for message in after] == ["user", "assistant", "tool", "tool", "tool", "user"]
     assert [message["tool_call_id"] for message in after[2:5]] == ["a", "b", "c"]
-    assert all("x" * 20_000 in message["content"] for message in after[2:5])
+    assert all(WIDE * 20_000 in message["content"] for message in after[2:5])
     assert after[5]["content"].startswith("also this") and turn.stored == ["also this"]
     assert not any("old question" in str(message["content"]) for message in after)
     assert turn.returned["history_compacted"] is True

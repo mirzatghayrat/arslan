@@ -159,6 +159,7 @@ Larger changes are designed before they're coded: a written **spec** (what/why, 
 - The app's version has one source: `desktop/src-tauri/tauri.conf.json` (`version`, three-part semver). The backend reads it (`server/config.py`), and so do its OpenAPI page and `/api/v1/health`. The release workflow checks the tag against it.
 - The `0.1.0` / `0.0.0` in `pyproject.toml`, `arslan/__init__.py`, `web/package.json`, `desktop/package.json` and the Cargo manifests is not the app version. Packaging tools need a value there; leave it.
 - A release changes only `tauri.conf.json`. The release PR also regenerates `docs/CAPABILITY_INVENTORY.md` (`.venv/bin/python -m scripts.capability_inventory > docs/CAPABILITY_INVENTORY.md`). Ordinary PRs do not: the release workflow refuses a stale inventory before it builds.
+- For each release the models' context windows are read again, in a PR of their own before the release PR: `scripts/refresh_published_windows.py` says how, and writes `arslan/llm/published_windows.py`.
 
 ## The workflow this repo uses
 

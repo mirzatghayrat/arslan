@@ -19,6 +19,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from arslan.llm.model_windows import stands_for
+
 DEEPSEEK_BASES = {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
 DEEPSEEK_MODELS = {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"}
 
@@ -30,7 +32,7 @@ class OutputBudget:
 
 
 def for_endpoint(base_url: str, model: str) -> OutputBudget:
-    base = (base_url or "").rstrip("/")
+    base = stands_for(base_url or "").rstrip("/")
     if base in DEEPSEEK_BASES and model in DEEPSEEK_MODELS:
         # Official max output 384K; billed per generated token, nothing reserved.
         return OutputBudget(initial=32_768, ceiling=131_072)
@@ -93,7 +95,7 @@ def for_model(base_url: str, model: str) -> OutputBudget:
     DeepSeek keeps for_endpoint() for every model id, listed or not (an unlisted id keeps main's 8,192, which
     the stable-eval spend guard reserves against). The opening budget is the ceiling: a length cut is
     continued, not raised."""
-    base = (base_url or "").rstrip("/")
+    base = stands_for(base_url or "").rstrip("/")
     if base in DEEPSEEK_BASES:
         return for_endpoint(base_url, model)
     cap = DOCUMENTED_MAX_OUTPUT.get(model, UNKNOWN_MAX_OUTPUT)

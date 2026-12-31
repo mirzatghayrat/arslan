@@ -101,7 +101,15 @@ class _FreshTurn:
 
 
 def _window_of(adapter) -> tuple[int, str, bool]:
-    """(window, its source, whether the provider clears old tool results itself) for an adapter."""
+    """(window, its source, whether the provider clears old tool results itself) for an adapter: what is believed of its
+    model, or the smaller window its provider's refusal showed ("learned")."""
+    from server.orchestrator import context_window
+    window, source, trims = _believed(adapter)
+    smaller = context_window.learned(adapter, window)
+    return (window, source, trims) if smaller is None else (smaller, "learned", trims)
+
+
+def _believed(adapter) -> tuple[int, str, bool]:
     from server.orchestrator import context_window
     from server.orchestrator.model_step import _server_trims
     # report_provider, not provider_name: presets map ollama onto the "openai" wire protocol.

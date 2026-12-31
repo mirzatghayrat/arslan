@@ -261,13 +261,14 @@ class Budget:
             self.usd += max(0.0, float(usd))
 
     def note_context(self, kind: str, *, reason: str, count: int) -> None:
-        """One provider-side change to the conversation, at this model request (counts only)."""
+        """One provider-side change to the conversation, or a smaller window learned from it, at this model request
+        (counts only)."""
         self.context_events.append({"kind": kind, "reason": reason, "count": count,
                                     "request": self.model_requests})
 
     def note_history(self, *, window: int, source: str, budget: int) -> None:
         """How much conversation history this run's requests may carry, and where the model's
-        window came from ("table", "default", "fixed", "unresolved"), so M2 can count fallbacks (K2)."""
+        window came from ("table", "learned", "default", "local", "fixed", "unresolved"), so M2 can count fallbacks (K2)."""
         self.history = {"window": window, "source": source, "budget": budget}
 
     def snapshot(self) -> dict:

@@ -45,6 +45,16 @@ def forget() -> None:
     _refused_caps.clear()
 
 
+def refuse(fingerprint: str) -> None:
+    """Later requests to this endpoint open at the fallback: its window can't hold a larger cap beside the input."""
+    _refused_caps.add(fingerprint)
+
+
+def opens_at(fingerprint: str, cap: int) -> int:
+    """The cap a request that declares `cap` goes out with."""
+    return min(cap, REFUSED_CAP_FALLBACK) if fingerprint in _refused_caps else cap
+
+
 def _opened_at_fallback(fingerprint: str, payload: dict[str, Any]) -> None:
     """A request to an endpoint known to refuse a larger cap is sent at the fallback; a smaller cap is kept."""
     slot = _slot(payload) if fingerprint in _refused_caps else None

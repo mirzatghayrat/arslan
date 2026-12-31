@@ -1465,21 +1465,25 @@ def _in_turn_tokens(state: TurnState, *, floor: int) -> tuple[int, int] | None:
     (model_windows.in_turn_trigger, clear_at_least): the history goes only near the window, and a lot of it at once,
     so the provider's prefix cache breaks once per chunk (K4a). The system prompt and the tools are counted in.
 
-    None where that bound would be below today's in characters (`floor`: a local server's 8k window, an unknown model's
-    32k): those keep today's character bound exactly. Estimated tokens never exceed characters, so the token bound,
-    never below `floor`, keeps at least what the character bound kept."""
-    from arslan.context_budget import estimate_tokens
+    None where that bound would keep less than today's in characters (`floor`, by this history's own characters a token): a
+    local server's 8k window keeps today's character bound exactly. Not so where the provider refused a request for its
+    length (`fits`, this turn; a "learned" window, an earlier one): characters say too little there (in Chinese each is
+    about a token), so the token bound holds however small."""
     from arslan.llm import model_windows
     from server.orchestrator import memory
+    from server.orchestrator.model_step import _overhead, _room
     try:
-        window = memory._window_of(state.adapter)[0]
+        window, source, _trims = memory._window_of(state.adapter)
     except Exception:  # noqa: BLE001 — sizing is never a reason for a turn to fail: today's bound
         return None
-    overhead = estimate_tokens(state.system or "") + (
-        estimate_tokens(json.dumps(state.schemas, ensure_ascii=False)) if state.schemas else 0)
-    bound = model_windows.in_turn_trigger(window) - overhead
-    if bound <= floor:
+    fits = getattr(state.recovery, "fits", None)
+    room = _room(state.adapter, window)
+    # A server of the user's own: its window is a guess, so what a refusal showed counts alone.
+    bound = (fits if fits and source == "local" else min(room, fits or room)) - _overhead(state.system, state.schemas)
+    if fits is None and source != "learned" and (
+            bound * _rendered_size(state.convo) <= floor * _rendered_tokens(state.convo)):
         return None
+    bound = max(2_000, bound)
     return bound, max(bound // 2, bound - model_windows.clear_at_least(window))
 
 

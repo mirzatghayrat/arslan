@@ -11,6 +11,7 @@ import httpx
 from arslan.llm.providers import errors as provider_errors
 from arslan.llm import http_pool, output_fallback, request_evidence, tool_schema
 from arslan.llm.locality import loopback_endpoint
+from arslan.llm.model_windows import stands_for
 
 from arslan.llm.providers.base import BaseLLMProvider
 from arslan.models import LLMResponse
@@ -68,7 +69,7 @@ class OpenAIProvider(BaseLLMProvider):
         """Endpoints whose streamed tool calls are known to be complete. Others
         (older local servers often send partial tool-call deltas) stay
         non-streaming (0.1.49 S7)."""
-        base = self.base_url.rstrip("/")
+        base = stands_for(self.base_url).rstrip("/")
         return (base in {"https://api.deepseek.com", "https://api.deepseek.com/v1", "https://api.openai.com/v1"}
                 or "openrouter.ai" in base)
 
@@ -207,7 +208,7 @@ class OpenAIProvider(BaseLLMProvider):
         return payload
 
     def _official_deepseek(self) -> bool:
-        return (self.base_url.rstrip("/") in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
+        return (stands_for(self.base_url).rstrip("/") in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
                 and self.model in {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"})
 
     async def chat(

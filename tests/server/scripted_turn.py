@@ -81,9 +81,13 @@ def searches(count):
     return [call("web_search", {"query": f"q{index}"}, f"s{index}") for index in range(count)]
 
 
-def extract(args, *, size=0):
+#: Where a page has to fill the window: a character of it is about a token, four times as many as in English.
+WIDE = "\u6c49"
+
+
+def extract(args, *, size=0, letter="x"):
     from arslan.companion.research import receipt
-    text = f"Body of {args['url']}, with figures 12 and 34." + "x" * size
+    text = f"Body of {args['url']}, with figures 12 and 34." + letter * size
     source = receipt(args["url"], text, truncated=False).model_dump(mode="json")
     return {"ok": True, "url": args["url"], "text": text, "source": source}
 

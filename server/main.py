@@ -426,6 +426,15 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 — must never block boot
         logger.warning("model endpoints were not read at boot (non-fatal): %s", exc)
 
+    # The model windows that a provider's refusal showed to be smaller than published. Best-effort: learned again if not.
+    try:
+        from server.orchestrator import context_window
+
+        async with AsyncSessionLocal() as windows_session:
+            await context_window.load(windows_session)
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("learned model windows were not read at boot (non-fatal): %s", exc)
+
     # 0.1.61 §A5: a "for this task" grant ends with its task, and no turn or job survives a
     # restart: drop every one the last run left, before any request or background work. The
     # conversation grants stay. Best-effort — a failure is logged and never blocks boot.

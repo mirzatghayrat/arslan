@@ -207,3 +207,34 @@ SOFTWARE.
   `0.13.2`. It ships unmodified, and is its own Source Code Form, with its licence notice.
 - `tld` itself is licensed under GPL-2.0, LGPL-2.1 or MPL-1.1, at the recipient's option (its `LICENSE.rst`
   at tag `0.13.2`). NET-a reads only the list file; it never calls tld's code.
+
+## The published context windows — `arslan/llm/published_windows.py` (0.1.69+)
+
+### anomalyco/models.dev — MIT License (verified at the source 2026-12-30)
+- <https://github.com/anomalyco/models.dev>, published at <https://models.dev/api.json>: its `LICENSE` is the MIT License.
+- `scripts/refresh_published_windows.py` takes from it the context window of each model a user can pick in Settings, by
+  provider and model id, and nothing else. The file it writes says when the list was read and its sha256.
+
+```
+MIT License
+
+Copyright (c) 2025 models.dev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
