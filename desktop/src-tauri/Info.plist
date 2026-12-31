@@ -8,9 +8,9 @@
        crash report names the missing key in the TCC namespace. A denial can be
        handled; a kill cannot, so these ship before any code touches audio.
 
-       The matching entitlement (com.apple.security.device.audio-input) is NOT
-       here on purpose: a non-sandboxed Developer ID app was measured recording
-       without it, and plain Developer ID signing cannot embed it anyway. -->
+       Under the hardened runtime, the app bundle and the voice helpers also
+       carry com.apple.security.device.audio-input via entitlements-audio.plist
+       (kept separate from entitlements.plist's disable-library-validation). -->
   <key>NSMicrophoneUsageDescription</key>
   <string>Arslan uses the microphone when you start voice input.</string>
   <key>NSSpeechRecognitionUsageDescription</key>

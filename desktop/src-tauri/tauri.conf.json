@@ -43,7 +43,8 @@
       "files": {
         "Helpers/ArslanBridge.app": "binaries/bridge/ArslanBridge.app",
         "Helpers/ArslanCat.app": "binaries/cat/ArslanCat.app"
-      }
+      },
+      "entitlements": "entitlements-audio.plist"
     }
   },
   "plugins": {
