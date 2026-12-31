@@ -24,14 +24,19 @@ _LABELS = (r"(?:password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?toke
 #: After "is" a sentence goes on ("API key是放在哪里的？"), so only what holds a digit or a symbol counts there: after an English
 #: name an ASCII word, after a Chinese one any run ("验证码是6位数字"). A sentence's punctuation is no symbol, but for the `!`
 #: of a run that is all ASCII ("cookie是letmein!").
-_IS_VALUE = (r"(?:is|是|为)\s*(?=[!-~]{0,200}[\d!@#$%^&*])[!-~]{4,}",
-             r"(?:是|为)\s*(?:(?=(?:[^\s，。?!,.;:()]|(?<![\u3400-\u9fff])[?!,.;:()]){0,80}(?:[\d_]|[^\w\s.,?!;:'\"()。，、？！；：（）“”‘’「」『』《》〈〉【】…—]))[^\s，。]{4,}"
-             r"|(?=[!-~]*!)[!-~]{4,}+(?![^\s，。]))")
-_LABELLED = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    _LABELS[0] + rf"[\"']?\s*(?:(?:is\s*(?=[=:]\S))?[=:]\s*[^\s]{{4,}}|{_IS_VALUE[0]})",
-    _LABELS[1] + rf"\s*(?:(?:(?:是|为)\s*(?=[=:：][^\s，。]))?[=:：]\s*[^\s，。]{{4,}}|{_IS_VALUE[1]})",
+_TARGET_EN = re.compile(r"[\d!@#$%^&*]")
+_STOP_EN = re.compile(r"[^\x21-\x7e]")
+_LABEL_IS_EN = re.compile(_LABELS[0] + r"[\"']?\s*(?:is|是|为)\s*", re.IGNORECASE)
+_VALUE_EN = re.compile(r"[!-~]{4,}")
+_TARGET_ZH = re.compile(r"[\d_]|[^\w\s.,?!;:'\"()。，、？！；：（）“”‘’「」『』《》〈〉【】…—]")
+_STOP_ZH = re.compile(r"[\s，。]|(?<=[\u3400-\u9fff])[?!,.;:()]")
+_LABEL_IS_ZH = re.compile(_LABELS[1] + r"\s*(?:是|为)\s*", re.IGNORECASE)
+_VALUE_ZH = re.compile(r"[^\s，。]{4,}")
+_COLON_LABELLED = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    _LABELS[0] + r"[\"']?\s*(?:is\s*(?=[=:]\S))?[=:]\s*[^\s]{4,}",
+    _LABELS[1] + r"\s*(?:(?:是|为)\s*(?=[=:：][^\s，。]))?[=:：]\s*[^\s，。]{4,}",
 ))
-_SECRET_PATTERNS = _SECRET_SHAPES + _LABELLED
+_IS_ZH_BANG = re.compile(_LABELS[1] + r"\s*(?:是|为)\s*(?=[!-~]{4,}+(?![^\s，。]))(?=[\x22-\x7e]*+!)[!-~]{4,}+", re.IGNORECASE)
 _LABELLED_VALUE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     _LABELS[0] + r"[\"']?\s*(?:is|=|:|是|为)\s*[\"'`]?([^\s\"'`]{4,})",
     _LABELS[1] + r"\s*(?:是|为|=|:|：)\s*[\"'`]?([^\s，。\"'`]{4,})",
@@ -41,12 +46,95 @@ _LABELLED_VALUE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
 _SAID = re.compile(_LABELS[0] + r"[\"']?\s*is\s*[\"'`]?([^\s\"'`]{4,})", re.IGNORECASE)
 
 
+def _back_to_label(text: str, pos: int, floor: int) -> int:
+    """Walk back from a candidate value start past optional whitespace, is/是/为, whitespace, and the longest label."""
+    p = pos
+    while p > floor and text[p - 1].isspace():
+        p -= 1
+    p = max(floor, p - 2)
+    while p > floor and text[p - 1].isspace():
+        p -= 1
+    return max(floor, p - 20)
+
+
+def _iter_is_matches(text: str, label_re: re.Pattern[str], target_re: re.Pattern[str], stop_re: re.Pattern[str],
+                     value_re: re.Pattern[str], lookback: int, *, hard_nonspace_stop: bool):
+    """Yield (start, end) spans matching `label_re` followed by `value_re` with `target_re` within `lookback` chars
+    and no `stop_re` before it. Caches the next target and stop positions so 1 MB adversarial text stays linear."""
+    pos = 0
+    t_pos = -1
+    s_pos = -1
+    n = len(text)
+    while pos < n:
+        found = label_re.search(text, pos)
+        if found is None:
+            return
+        v = found.end()
+        if t_pos < v:
+            tm = target_re.search(text, v)
+            if tm is None:
+                return
+            t_pos = tm.start()
+        if t_pos - v > lookback:
+            pos = max(found.start() + 1, _back_to_label(text, t_pos - lookback, v))
+            continue
+        if s_pos < v:
+            sm = stop_re.search(text, v)
+            s_pos = sm.start() if sm is not None else n
+        if s_pos < t_pos:
+            if hard_nonspace_stop and not text[s_pos].isspace():
+                pos = s_pos + 1
+            else:
+                pos = max(found.start() + 1, _back_to_label(text, s_pos + 1, v))
+            continue
+        vm = value_re.match(text, v)
+        if vm is not None:
+            yield found.start(), vm.end()
+            pos = vm.end()
+        else:
+            pos = found.start() + 1
+
+
+def _has_labelled(text: str) -> bool:
+    if (":" in text or "=" in text or "：" in text) and any(p.search(text) for p in _COLON_LABELLED):
+        return True
+    if "!" in text and _IS_ZH_BANG.search(text):
+        return True
+    return (next(_iter_is_matches(text, _LABEL_IS_EN, _TARGET_EN, _STOP_EN, _VALUE_EN, 200, hard_nonspace_stop=False), None) is not None
+            or next(_iter_is_matches(text, _LABEL_IS_ZH, _TARGET_ZH, _STOP_ZH, _VALUE_ZH, 80, hard_nonspace_stop=True), None) is not None)
+
+
+def _sub_labelled(text: str, repl: str) -> str:
+    spans: list[tuple[int, int]] = []
+    if ":" in text or "=" in text or "：" in text:
+        for pattern in _COLON_LABELLED:
+            spans.extend(m.span() for m in pattern.finditer(text))
+    spans.extend(_iter_is_matches(text, _LABEL_IS_EN, _TARGET_EN, _STOP_EN, _VALUE_EN, 200, hard_nonspace_stop=False))
+    spans.extend(_iter_is_matches(text, _LABEL_IS_ZH, _TARGET_ZH, _STOP_ZH, _VALUE_ZH, 80, hard_nonspace_stop=True))
+    if "!" in text:
+        spans.extend(m.span() for m in _IS_ZH_BANG.finditer(text))
+    if not spans:
+        return text
+    spans.sort(key=lambda sp: (sp[0], -sp[1]))
+    out: list[str] = []
+    pos = 0
+    for s, e in spans:
+        if s < pos:
+            continue
+        out.append(text[pos:s])
+        out.append(repl)
+        pos = e
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def contains_credential(content: str) -> bool:
     """A safety screen, not a guarantee that every possible secret is detectable. Memory, notes and task records use
     it: there a label with anything after it ("password: …") is held back."""
     normalized = unicodedata.normalize("NFKC", content)
-    return any(pattern.search(normalized) for pattern in _SECRET_PATTERNS) or any(
-        _secret_value(said.group(1).rstrip("?")) for said in _SAID.finditer(normalized))
+    return (any(pattern.search(normalized) for pattern in _SECRET_SHAPES)
+            or _has_labelled(normalized)
+            or any(_secret_value(said.group(1).rstrip("?")) for said in _SAID.finditer(normalized)))
 
 
 #: The whole value is a variable, placeholder, mask or call shape, not a value, and only when the shape itself is
@@ -83,7 +171,7 @@ _MADE_UP = re.compile(r"(?i:(?=.*(?:test|example|dummy|fake|sample|placeholder))
                       r"|not|real|a|my|password|pass|secret|token|key)[-_]?){2,}\d{0,3})")
 #: A string that is a default, on the label's line: `password: str = "…"`, `getenv("DB_PASSWORD", "…")`.
 _DEFAULT = re.compile(rf"(?:(?:getenv|environ\.get)\([\"']\w{{0,40}}?(?:{_LABELS[0]})[\"'],|(?:{_LABELS[0]}|{_LABELS[1]})(?![\w.])[\"']?\]?(?: ?[:=]{{1,2}})?"
-                      r"(?=[^\n\"']{0,120}[\"'])[\w.:|\[\]()? ]{0,60}?(?:=|\|\||\?\?|\bor|\bdefault\(|\([^()\n]{0,60},))"
+                      r"(?=[^\n\"']{0,120}+[\"'])[\w.:|\[\]()? ]{0,60}?(?:=|\|\||\?\?|\bor|\bdefault\(|\([^()\n]{0,60},))"
                       r"\s?[\"']([^\s\"']{4,})[\"']", re.IGNORECASE)
 _WORD_JOINERS = "_-.'"
 _SENTENCE = ",;:!?()"
@@ -140,7 +228,8 @@ def _kind_in(content: str) -> str | None:
     found = {(f.group(1), f.string[f.start(1) - 1] in "\"'`") for p in _LABELLED_VALUE for f in p.finditer(normalized)}
     values = {value for value, quoted in found
               if not (_NAMED.fullmatch(value) or not quoted and _CODE.fullmatch(value))}
-    values.update(f.group(1) for f in _DEFAULT.finditer(normalized))
+    if '"' in normalized or "'" in normalized:
+        values.update(f.group(1) for f in _DEFAULT.finditer(normalized))
     return _LABELLED_KIND if any(_secret_value(value) and not _MADE_UP.fullmatch(value) for value in values) else None
 
 
@@ -166,14 +255,19 @@ def without_credentials(content: str) -> str:
     prompt kept as a skill). The raw text first; where only the NFKC form still matches (full-width letters), that
     form. The caller checks `contains_credential` on the result: this has the same limits as that screen."""
     text = content
-    for _ in range(2):
+    for attempt in range(2):
+        before = text
         text = _PRIVATE_KEY_BLOCK.sub(REMOVED, text)
-        for pattern in _SECRET_PATTERNS:
+        for pattern in _SECRET_SHAPES:
             text = pattern.sub(REMOVED, text)
+        text = _sub_labelled(text, REMOVED)
         text = _SAID.sub(lambda said: REMOVED if _secret_value(said.group(1).rstrip("?")) else said.group(0), text)
-        if not contains_credential(text):
+        if attempt == 1:
             break
-        text = unicodedata.normalize("NFKC", text)
+        nfkc = unicodedata.normalize("NFKC", text)
+        if (nfkc == text and text == before) or not contains_credential(text):
+            break
+        text = nfkc
     return text
 
 
