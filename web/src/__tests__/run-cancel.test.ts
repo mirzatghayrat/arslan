@@ -8,9 +8,9 @@ import { api } from "../api/client";
  * Invariants under test:
  *  - stream_start carries the recorded run's id (spawn runs only) → activeRunId;
  *  - stream_end / error / run_cancelled all clear activeRunId (no stale cancel target);
- *  - run_cancelled finalizes the live bubble: partial text becomes a cancelled item
- *    (the server persisted the canonical copy — this is the live-session echo);
- *  - run_cancelled with NO partial text appends nothing (no ghost bubbles);
+ *  - run_cancelled finalizes the live bubble: what it had said and done becomes a cancelled item. The server stores no
+ *    message for it; a reload brings it back from the run (stopped-turn.test.tsx);
+ *  - run_cancelled with nothing said and no step taken appends nothing (no ghost bubbles);
  *  - api.cancelRun POSTs /runs/{id}/cancel.
  */
 describe("run cancel wiring (S3-M1)", () => {
@@ -62,7 +62,7 @@ describe("run cancel wiring (S3-M1)", () => {
     expect(steps.map((step) => [step.tool, step.status])).toEqual([["web_search", "ok"], ["run_command", "error"]]);
   });
 
-  it("run_cancelled with message_id uses it as the item id (server persisted copy)", () => {
+  it("run_cancelled with message_id uses it as the item id", () => {
     useArslanStore.getState().handleFrame({ type: "stream_start", source: "spawn", spawn_id: 2, run_id: 44 } as never);
     useArslanStore.getState().handleFrame({ type: "stream_chunk", content: "cut short" } as never);
     useArslanStore.getState().handleFrame({ type: "run_cancelled", run_id: 44, message_id: 99 } as never);
@@ -72,7 +72,7 @@ describe("run cancel wiring (S3-M1)", () => {
     expect(st.lastMessageId).toBe(99);
   });
 
-  it("run_cancelled with no partial text appends NO item (server copy is canonical)", () => {
+  it("run_cancelled with nothing said and no step taken appends NO item", () => {
     useArslanStore.getState().handleFrame({ type: "stream_start", source: "spawn", spawn_id: 1, run_id: 45 } as never);
     useArslanStore.getState().handleFrame({ type: "run_cancelled", run_id: 45 } as never);
     const st = useArslanStore.getState();

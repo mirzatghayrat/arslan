@@ -125,9 +125,11 @@ async def erase(db, runs: set[int] | None) -> set[int]:
     _erased.update(ids)
     _going.update((await db.execute(select(Run.id).where(of(Run.id), Run.status == "recording"))).scalars())
     await db.execute(update(Run).where(of(Run.id)).values(error_text=None))
-    # The run's own copy of its answer stays only where the chat shows the same text. One pass over the answers.
-    shown = select(ArslanMessage.run_id).join(Run, Run.id == ArslanMessage.run_id).where(messages, func.instr(
-        func.coalesce(ArslanMessage.display_content, ArslanMessage.content), func.trim(Run.final_output, " \n\t")) > 0)
+    # The run's own copy of its answer stays only where the chat shows the same text. One pass over the answers; what the
+    # user wrote is none, though a message the turn read as it ran carries its run too.
+    shown = select(ArslanMessage.run_id).join(Run, Run.id == ArslanMessage.run_id).where(
+        messages, ArslanMessage.role == "arslan", func.instr(
+            func.coalesce(ArslanMessage.display_content, ArslanMessage.content), func.trim(Run.final_output, " \n\t")) > 0)
     await db.execute(update(Run).where(of(Run.id), Run.final_output.is_not(None), Run.id.not_in(shown.correlate(None)))
                      .values(final_output=None).execution_options(synchronize_session=False))
     await db.execute(update(Judgment).where(of(Judgment.run_id)).values(state={}, state_hash=""))
@@ -395,12 +397,15 @@ async def _redact(runs: set[int]) -> tuple[str, dict]:
 async def _commit_erase(db, runs: set[int] | None) -> None:
     """`erase`, and what memory holds of these runs' conversations: the last look at each window, what worked in the last
     turn. Marked before the commit, so a crash between it and `_erase_files` is made good at start."""
-    from server.services import desktop_status, lessons, look_diff, tool_outputs
+    from server.services import desktop_status, lessons, look_diff, run_registry, tool_outputs
     ids = await erase(db, runs)
-    conversations = (await db.execute(select(Run.conversation_id).where(Run.id.in_(ids)).distinct())).scalars().all()
+    conversations = defaultdict(list)
+    for conversation, run_id in await db.execute(select(Run.conversation_id, Run.id).where(Run.id.in_(ids))):
+        conversations[conversation].append(run_id)
     tool_outputs.wait(ids)
     await db.commit()
-    for conversation in conversations:
+    for conversation, erased in conversations.items():
+        run_registry.make_emit(conversation)({"type": "run_erased", "run_ids": erased})     # an open window shows it no more
         look_diff.forget(conversation)
         lessons.forget_turn(conversation)
         desktop_status.forget_jobs(conversation)

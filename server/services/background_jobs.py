@@ -440,7 +440,7 @@ def _job_sink(job: Job, downstream, *, counts_steps: bool = True):
     first, so counting in both made "144 steps" of 72 calls."""
     def sink(event: dict) -> None:
         kind = event.get("type")
-        if kind in {"stream_start", "stream_chunk", "stream_restart", "stream_end", "task_state"}:
+        if kind in {"stream_start", "stream_chunk", "stream_restart", "stream_end", "run_cancelled", "task_state"}:
             # Never typed into the chat while the user talks, and never mistaken
             # for the conversation's own turn state: the job_update card says it.
             return

@@ -806,6 +806,9 @@
   },
   "working": {
     "stalled": "Se perdió el contacto con Arslan; puede que siga trabajando. Vuelve a abrir este chat para comprobarlo.",
+    "stopped": "Detenida",
+    "interrupted": "Interrumpida",
+    "cutText": "Aquí solo se muestra el principio. El texto completo está en los detalles de esta ejecución.",
     "thinking": "Pensando…",
     "long": "Sigue trabajando: una respuesta larga puede tardar unos minutos",
     "queued": "Arslan leerá esto en cuanto termine la respuesta actual",

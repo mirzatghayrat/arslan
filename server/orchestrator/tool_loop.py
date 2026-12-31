@@ -302,7 +302,7 @@ async def _commit_steers(pending: list, conversation_id: str) -> None:
         steering.read(steer.frame)
         if steer.source == "phone":
             run_registry.make_emit(conversation_id, skip=steer.sink)(
-                protocol.message(message_id, steer.content, "user") | {"source": "phone"})
+                protocol.message(message_id, steer.content, "user") | {"source": "phone", "run_id": run_id})
         try:
             await steer.tell({"type": "dequeued", "inserted": True})
         except Exception:  # noqa: BLE001 — its socket closed; the message is in the turn anyway

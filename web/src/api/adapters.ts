@@ -425,6 +425,7 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
       clarifyOptions: item.clarifyOptions,
       // S3-M1: run_cancelled can also finalize an arslan-role live bubble.
       cancelled: item.cancelled ?? undefined,
+      textCut: item.textCut,
       // K8a: what this reply showed and then replaced (stream_restart).
       drafts: item.drafts,
       // S3-M3: answer-turn usage from the stream_end frame → bubble usage chip.

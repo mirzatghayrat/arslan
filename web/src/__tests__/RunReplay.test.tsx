@@ -291,10 +291,10 @@ describe("RunReplay", () => {
   }
 
   // S3-M1 Task 7: a cancelled/interrupted run will never be scored — the eval
-  // section must show the interrupted badge, not an eternal "评分中…". (i18n is
-  // NOT mocked here, so t() falls back to the key text `working.stalled`.)
-  for (const status of ["cancelled", "interrupted"] as const) {
-    it(`shows the interrupted badge instead of 评分中 for a ${status} run`, async () => {
+  // section must say how it ended, not an eternal "评分中…". (i18n is
+  // NOT mocked here, so t() falls back to the key text.)
+  for (const [status, key] of [["cancelled", "working.stopped"], ["interrupted", "working.interrupted"]] as const) {
+    it(`says ${key} instead of 评分中 for a ${status} run`, async () => {
       const terminal: RunDetailDto = {
         ...scored,
         run: { ...scored.run, status },
@@ -303,9 +303,29 @@ describe("RunReplay", () => {
       render(<RunReplay runId={7} onClose={() => {}} />);
       await screen.findByText("replay.title");
       expect(screen.queryByText("replay.scoring")).toBeNull();
-      expect(screen.getByText(/working\.stalled/)).toBeTruthy();
+      expect(screen.getByText(`⏸ ${key}`)).toBeTruthy();
+      expect(screen.queryByText(/working\.stalled/)).toBeNull();
     });
   }
+
+  it("a stopped run that something had gone wrong in was stopped, and says what", async () => {
+    (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(
+      { ...scored, run: { ...scored.run, status: "cancelled", error_kind: "HostError", error_text: "The service went away." } });
+    render(<RunReplay runId={7} onClose={() => {}} />);
+    await screen.findByText("replay.title");
+    expect(screen.getByText("⏸ working.stopped")).toBeTruthy();
+    expect(screen.getByTestId("run-replay-error-banner").textContent).toContain("The service went away.");
+  });
+
+  it("a cancelled run nobody stopped was interrupted, with no error notice of its code", async () => {
+    (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(
+      { ...scored, run: { ...scored.run, status: "cancelled", error_text: "process_interrupted" } });
+    render(<RunReplay runId={7} onClose={() => {}} />);
+    await screen.findByText("replay.title");
+    expect(screen.getByText("⏸ working.interrupted")).toBeTruthy();
+    expect(screen.queryByTestId("run-replay-error-banner")).toBeNull();
+    expect(screen.queryByText(/process_interrupted/)).toBeNull();
+  });
 
   it("degrades gracefully: no kb sources → no chips", async () => {
     (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue({
