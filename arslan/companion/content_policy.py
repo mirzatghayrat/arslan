@@ -21,22 +21,172 @@ _LABELLED_KIND = "a value after a label such as password, API key or token"
 #: A credential's label and what follows it. The value group is what `_secret_value` judges for tool arguments.
 _LABELS = (r"(?:password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|session[_ -]?cookie)",
            r"(?:密码|密钥|验证码|令牌|Cookie)")
-_LABELLED = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    _LABELS[0] + r"[\"']?\s*(?:is|=|:)\s*[^\s]{4,}",
-    _LABELS[1] + r"\s*(?:是|为|=|:|：)\s*[^\s，。]{4,}",
+#: After "is" a sentence goes on ("API key是放在哪里的？"), so only what holds a digit or a symbol counts there: after an English
+#: name an ASCII word, after a Chinese one any run ("验证码是6位数字"). A sentence's punctuation is no symbol, but for the `!`
+#: of a run that is all ASCII ("cookie是letmein!").
+_TARGET_EN = re.compile(r"[\d!@#$%^&*]")
+_STOP_EN = re.compile(r"[^\x21-\x7e]")
+_LABEL_IS_EN = re.compile(_LABELS[0] + r"[\"']?\s*(?:is|是|为)\s*", re.IGNORECASE)
+_VALUE_EN = re.compile(r"[!-~]{4,}")
+_TARGET_ZH = re.compile(r"[\d_]|[^\w\s.,?!;:'\"()。，、？！；：（）“”‘’「」『』《》〈〉【】…—]")
+_STOP_ZH = re.compile(r"[\s，。]|(?<=[\u3400-\u9fff])[?!,.;:()]")
+_LABEL_IS_ZH = re.compile(_LABELS[1] + r"\s*(?:是|为)\s*", re.IGNORECASE)
+_VALUE_ZH = re.compile(r"[^\s，。]{4,}")
+_COLON_LABELLED = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    _LABELS[0] + r"[\"']?\s*(?:is\s*(?=[=:]\S))?[=:]\s*[^\s]{4,}",
+    _LABELS[1] + r"\s*(?:(?:是|为)\s*(?=[=:：][^\s，。]))?[=:：]\s*[^\s，。]{4,}",
 ))
-_SECRET_PATTERNS = _SECRET_SHAPES + _LABELLED
+_IS_ZH_BANG = re.compile(_LABELS[1] + r"\s*(?:是|为)\s*(?=[!-~]{4,}+(?![^\s，。]))(?=[\x22-\x7e]*+!)[!-~]{4,}+", re.IGNORECASE)
 _LABELLED_VALUE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    _LABELS[0] + r"[\"']?\s*(?:is|=|:)\s*[\"'`]?([^\s\"'`]{4,})",
+    _LABELS[0] + r"[\"']?\s*(?:is|=|:|是|为)\s*[\"'`]?([^\s\"'`]{4,})",
     _LABELS[1] + r"\s*(?:是|为|=|:|：)\s*[\"'`]?([^\s，。\"'`]{4,})",
 ))
+
+#: The word after an English name and "is", judged as in a tool call too, so that this screen holds no less there.
+_SAID = re.compile(_LABELS[0] + r"[\"']?\s*is\s*[\"'`]?([^\s\"'`]{4,})", re.IGNORECASE)
+
+
+def _back_to_label(text: str, pos: int, floor: int) -> int:
+    """Walk back from a candidate value start past optional whitespace, is/是/为, whitespace, and the longest label."""
+    p = pos
+    while p > floor and text[p - 1].isspace():
+        p -= 1
+    p = max(floor, p - 2)
+    while p > floor and text[p - 1].isspace():
+        p -= 1
+    return max(floor, p - 20)
+
+
+def _iter_is_matches(text: str, label_re: re.Pattern[str], target_re: re.Pattern[str], stop_re: re.Pattern[str],
+                     value_re: re.Pattern[str], lookback: int, *, hard_nonspace_stop: bool, start: int = 0):
+    """Yield (start, end) spans matching `label_re` followed by `value_re` with `target_re` within `lookback` chars
+    and no `stop_re` before it. Caches the next target and stop positions so 1 MB adversarial text stays linear."""
+    pos = start
+    t_pos = -1
+    s_pos = -1
+    n = len(text)
+    while pos < n:
+        found = label_re.search(text, pos)
+        if found is None:
+            return
+        v = found.end()
+        if t_pos < v:
+            tm = target_re.search(text, v)
+            if tm is None:
+                return
+            t_pos = tm.start()
+        if t_pos - v > lookback:
+            pos = max(found.start() + 1, _back_to_label(text, t_pos - lookback, v))
+            continue
+        if s_pos < v:
+            sm = stop_re.search(text, v)
+            s_pos = sm.start() if sm is not None else n
+        if s_pos < t_pos:
+            if hard_nonspace_stop and not text[s_pos].isspace():
+                pos = s_pos + 1
+            else:
+                pos = max(found.start() + 1, _back_to_label(text, s_pos + 1, v))
+            continue
+        vm = value_re.match(text, v)
+        if vm is not None:
+            yield found.start(), vm.end()
+            pos = vm.end()
+        else:
+            pos = found.start() + 1
+
+
+def _has_labelled(text: str) -> bool:
+    if (":" in text or "=" in text or "：" in text) and any(p.search(text) for p in _COLON_LABELLED):
+        return True
+    if "!" in text and _IS_ZH_BANG.search(text):
+        return True
+    return (next(_iter_is_matches(text, _LABEL_IS_EN, _TARGET_EN, _STOP_EN, _VALUE_EN, 200, hard_nonspace_stop=False), None) is not None
+            or next(_iter_is_matches(text, _LABEL_IS_ZH, _TARGET_ZH, _STOP_ZH, _VALUE_ZH, 80, hard_nonspace_stop=True), None) is not None)
+
+
+def _sub_en_labelled(text: str, repl: str) -> str:
+    colon_m = _COLON_LABELLED[0].search(text, 0) if (":" in text or "=" in text) else None
+    is_iter = _iter_is_matches(text, _LABEL_IS_EN, _TARGET_EN, _STOP_EN, _VALUE_EN, 200, hard_nonspace_stop=False)
+    is_span = next(is_iter, None)
+    if colon_m is None and is_span is None:
+        return text
+    out: list[str] = []
+    pos = 0
+    while colon_m is not None or is_span is not None:
+        if colon_m is not None and colon_m.start() < pos:
+            colon_m = _COLON_LABELLED[0].search(text, pos)
+        if is_span is not None and is_span[0] < pos:
+            is_iter = _iter_is_matches(text, _LABEL_IS_EN, _TARGET_EN, _STOP_EN, _VALUE_EN, 200,
+                                       hard_nonspace_stop=False, start=pos)
+            is_span = next(is_iter, None)
+        if colon_m is None and is_span is None:
+            break
+        if is_span is None or (colon_m is not None and colon_m.start() <= is_span[0]):
+            s, e = colon_m.span()
+            colon_m = _COLON_LABELLED[0].search(text, e)
+        else:
+            s, e = is_span
+            is_span = next(is_iter, None)
+        out.append(text[pos:s])
+        out.append(repl)
+        pos = e
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _sub_zh_labelled(text: str, repl: str) -> str:
+    colon_m = _COLON_LABELLED[1].search(text, 0) if (":" in text or "=" in text or "：" in text) else None
+    is_iter = _iter_is_matches(text, _LABEL_IS_ZH, _TARGET_ZH, _STOP_ZH, _VALUE_ZH, 80, hard_nonspace_stop=True)
+    is_span = next(is_iter, None)
+    bang_m = _IS_ZH_BANG.search(text, 0) if "!" in text else None
+    if colon_m is None and is_span is None and bang_m is None:
+        return text
+    out: list[str] = []
+    pos = 0
+    while colon_m is not None or is_span is not None or bang_m is not None:
+        if colon_m is not None and colon_m.start() < pos:
+            colon_m = _COLON_LABELLED[1].search(text, pos)
+        if is_span is not None and is_span[0] < pos:
+            is_iter = _iter_is_matches(text, _LABEL_IS_ZH, _TARGET_ZH, _STOP_ZH, _VALUE_ZH, 80,
+                                       hard_nonspace_stop=True, start=pos)
+            is_span = next(is_iter, None)
+        if bang_m is not None and bang_m.start() < pos:
+            bang_m = _IS_ZH_BANG.search(text, pos)
+        candidates = []
+        if colon_m is not None:
+            candidates.append((colon_m.start(), 0, colon_m.end()))
+        if is_span is not None:
+            candidates.append((is_span[0], 1, is_span[1]))
+        if bang_m is not None:
+            candidates.append((bang_m.start(), 2, bang_m.end()))
+        if not candidates:
+            break
+        s, kind, e = min(candidates)
+        if kind == 0:
+            colon_m = _COLON_LABELLED[1].search(text, e)
+        elif kind == 1:
+            is_span = next(is_iter, None)
+        else:
+            bang_m = _IS_ZH_BANG.search(text, e)
+        out.append(text[pos:s])
+        out.append(repl)
+        pos = e
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _sub_labelled(text: str, repl: str) -> str:
+    """Apply English label rules first, then Chinese label rules on the result (matching the original pattern order)."""
+    return _sub_zh_labelled(_sub_en_labelled(text, repl), repl)
 
 
 def contains_credential(content: str) -> bool:
     """A safety screen, not a guarantee that every possible secret is detectable. Memory, notes and task records use
     it: there a label with anything after it ("password: …") is held back."""
     normalized = unicodedata.normalize("NFKC", content)
-    return any(pattern.search(normalized) for pattern in _SECRET_PATTERNS)
+    return (any(pattern.search(normalized) for pattern in _SECRET_SHAPES)
+            or _has_labelled(normalized)
+            or any(_secret_value(said.group(1).rstrip("?")) for said in _SAID.finditer(normalized)))
 
 
 #: The whole value is a variable, placeholder, mask or call shape, not a value, and only when the shape itself is
@@ -54,8 +204,27 @@ _VARIABLE_NAME = r"(?:[a-z_]+|[A-Z][A-Z0-9_]*)"
 _INSIDE = r"[A-Za-z_.]*"
 _NOT_A_VALUE = re.compile(
     rf"\$(?:{_VARIABLE_NAME}|\{{{_VARIABLE_NAME}\}}?|\({_VARIABLE_NAME}\)?)|%{_VARIABLE_NAME}%"
-    r"|<(?:[^\W\d]|[- ])*>?|[*xX•.\-_#]+"
+    r"|<(?:[^\W\d]|[- ])*>?|[*xX•●.\-_#]+"
     rf"|[A-Za-z_][A-Za-z_.]*(?:\({_INSIDE}\)|\[{_INSIDE}\]|[(\[]{_INSIDE})|(?i:(?:sk-(?:proj-)?)?{_PLACEHOLDER})")
+#: What a tool call may hold after a label because it is code, not a value (#1310). A screen for slips, not a wall: each
+#: of these lets a password through that is written just like it.
+#: The names that take a number by itself: `String(128)`, `VARCHAR(255)`, `z.string().min(8)`, `hashlib.sha256(`.
+_SIZED = (r"(?<![A-Za-z])(?i:n?(?:var)?char|string|text|(?:var)?binary|(?:min|max)(?:_?length)?|length|size"
+          r"|token_(?:hex|urlsafe))\(\d{1,4}(?=[,)])|(?<=\.)sha\d{3}(?=\()")
+#: A name with a bracket (or `::`) after it, and in it only names, `name=number` and `_SIZED`.
+_CODE = re.compile(r"(?!.*(?:[)\]}>][A-Za-z_]|[(\[],|\([A-Za-z_]+$))"
+                   r"(?=[A-Za-z_]+(?:\??\.(?:sha\d{3}|[A-Za-z_]+))*(?:[(\[]|<\S*>|::[A-Za-z_]|(?<=String)\?))"
+                   rf"(?>{_SIZED}|=\d{{1,5}}(?!\d)|(?:(?<=String)|(?<=\)))\?|\?\.|(?<=[(,])(?:\*\*?|&)(?=[a-z])|[A-Za-z_.,;:=()\[\]<>{{}}])++")
+#: A name for the secret itself, in what code puts around a name: `{password}`, `:password,`, `user->password`.
+_NAMED = re.compile(r"[%${:@&*(]*(?:[A-Za-z_]+(?:\.|::|->|\?\.))*"
+                    r"(?=[A-Za-z_]*?(?i:password|passwd|secret|token|api_?key))[A-Za-z_]++(?:\)s|:-|!(?=[;,)]))?[)},;]*")
+#: A value that says it is made up: two such words or more, three digits at most (`test-password-1`).
+_MADE_UP = re.compile(r"(?i:(?=.*(?:test|example|dummy|fake|sample|placeholder))(?:(?:test|example|dummy|fake|sample|placeholder"
+                      r"|not|real|a|my|password|pass|secret|token|key)[-_]?){2,}\d{0,3})")
+#: A string that is a default, on the label's line: `password: str = "…"`, `getenv("DB_PASSWORD", "…")`.
+_DEFAULT = re.compile(rf"(?:(?:getenv|environ\.get)\([\"']\w{{0,40}}?(?:{_LABELS[0]})[\"'],|(?:{_LABELS[0]}|{_LABELS[1]})(?![\w.])[\"']?\]?(?: ?[:=]{{1,2}})?"
+                      r"(?=[^\n\"']{0,120}+[\"'])[\w.:|\[\]()? ]{0,60}?(?:=|\|\||\?\?|\bor|\bdefault\(|\([^()\n]{0,60},))"
+                      r"\s?[\"']([^\s\"']{4,})[\"']", re.IGNORECASE)
 _WORD_JOINERS = "_-.'"
 _SENTENCE = ",;:!?()"
 _CLOSERS = {")": "(", "]": "[", "}": "{", ">": "<"}
@@ -64,9 +233,7 @@ _CLOSERS = {")": "(", "]": "[", "}": "{", ">": "<"}
 def _trimmed(value: str) -> str:
     """The value without what closes the sentence around it: trailing `.,;:` and a closing bracket the value never
     opened (`(password: required)`). A final `!` stays: in `letmein!` it is part of the secret."""
-    while value and (value[-1] in ".,;:" or (value[-1] in _CLOSERS and _CLOSERS[value[-1]] not in value[:-1])):
-        value = value[:-1]
-    return value
+    return value.rstrip(".,;:" + "".join(closer for closer, opener in _CLOSERS.items() if opener not in value))
 
 
 def _secret_value(value: str) -> bool:
@@ -83,7 +250,8 @@ def _secret_value(value: str) -> bool:
         return True
     # NFKC turns a sentence's full-width `，！？（）` into ASCII: in text in the user's language they are punctuation.
     joiners = _WORD_JOINERS + (_SENTENCE if any(not c.isascii() and c.isalpha() for c in value) else "")
-    if any(c.isascii() and not c.isalnum() and c not in joiners for c in value):
+    if any(c.isascii() and not c.isalnum() and c not in joiners for c in value) or any(
+            c in "§¶†‡" or not c.isascii() and unicodedata.category(c)[0] == "S" for c in value[1:]):   # `sunshine€`, not `✅ set`
         return True
     # One long ASCII run (20 or more, `synthetic-private-value`) reads as a key; a dotted name or a snake_case
     # identifier of that length is code.
@@ -109,9 +277,12 @@ def _kind_in(content: str) -> str | None:
     for kind, pattern in zip(_SHAPE_KINDS, _SECRET_SHAPES, strict=True):
         if pattern.search(normalized):
             return kind
-    if any(_secret_value(found.group(1)) for pattern in _LABELLED_VALUE for found in pattern.finditer(normalized)):
-        return _LABELLED_KIND
-    return None
+    found = {(f.group(1), f.string[f.start(1) - 1] in "\"'`") for p in _LABELLED_VALUE for f in p.finditer(normalized)}
+    values = {value for value, quoted in found
+              if not (_NAMED.fullmatch(value) or not quoted and _CODE.fullmatch(value))}
+    if '"' in normalized or "'" in normalized:
+        values.update(f.group(1) for f in _DEFAULT.finditer(normalized))
+    return _LABELLED_KIND if any(_secret_value(value) and not _MADE_UP.fullmatch(value) for value in values) else None
 
 
 #: A paragraph whose last line announces a value: a label before a colon at its end, or a label as its last word.
@@ -122,7 +293,7 @@ def ends_in_label(paragraph: str) -> bool:
     """Whether what follows this paragraph is likely the value it names ("Your password:", "密码如下：", a heading
     "Password"). The voice of a call uses it: it leaves out the next paragraph as well."""
     text = re.sub(r"[*_`#]+", "", unicodedata.normalize("NFKC", visible_only(paragraph))).rstrip()
-    return bool(text) and text[-1] not in ".。!?" and _ENDS_IN_LABEL.search(text) is not None
+    return bool(text) and text[-1] not in ".。!?" and _ENDS_IN_LABEL.search(text[-500:]) is not None
 
 
 REMOVED = "[secret removed]"
@@ -136,20 +307,26 @@ def without_credentials(content: str) -> str:
     prompt kept as a skill). The raw text first; where only the NFKC form still matches (full-width letters), that
     form. The caller checks `contains_credential` on the result: this has the same limits as that screen."""
     text = content
-    for _ in range(2):
+    for attempt in range(2):
+        before = text
         text = _PRIVATE_KEY_BLOCK.sub(REMOVED, text)
-        for pattern in _SECRET_PATTERNS:
+        for pattern in _SECRET_SHAPES:
             text = pattern.sub(REMOVED, text)
-        if not contains_credential(text):
+        text = _sub_labelled(text, REMOVED)
+        text = _SAID.sub(lambda said: REMOVED if _secret_value(said.group(1).rstrip("?")) else said.group(0), text)
+        if attempt == 1:
             break
-        text = unicodedata.normalize("NFKC", text)
+        nfkc = unicodedata.normalize("NFKC", text)
+        if (nfkc == text and text == before) or not contains_credential(text):
+            break
+        text = nfkc
     return text
 
 
 #: What `masked` puts in a value's place. It names nothing: the rules below go by shape and can be wrong about one.
 _GONE = "[removed]"
 #: A label and its value as a service says them, with a word between them or not ("Incorrect API key provided: …").
-_SAID_VALUE = (re.compile(_LABELS[0] + r"[\"']?(?:\s+\w+)?\s*(?:is|=|:)\s*[\"'`]?([^\s\"'`]{4,})", re.IGNORECASE),
+_SAID_VALUE = (re.compile(_LABELS[0] + r"[\"']?(?:\s+\w+)?\s*(?:is|=|:|是|为)\s*[\"'`]?([^\s\"'`]{4,})", re.IGNORECASE),
                _LABELLED_VALUE[1])
 #: What is a secret by its place, whatever it looks like: `?key=…` in an address, the credentials of a header.
 _BY_PLACE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
@@ -161,8 +338,8 @@ _USERINFO = re.compile(r"(://(?:[\w-]+(?:\.[\w-]+)+(?::\d+)?[,;)])?)[^/?#\s]*@")
 #: A piece of text that holds one long run of letters and digits, both: how an issued key or token reads, whoever issued
 #: it (`gsk_…`, `xai-…`, `hf_…`, a hex key). A class name has no digit, a model's name and a UUID have short runs; one
 #: right after "model" is a name whatever its runs.
-_WORD = re.compile(r"(\bmodels?[\s\"'`:=/]+(?:[\w.~-]+/)*)?([A-Za-z0-9_~+-]{16,})", re.IGNORECASE)
-_KEY_RUN = re.compile(r"(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{16,}")
+_WORD = re.compile(r"(\bmodels?[\s\"'`:=/]+(?:[\w.~-]+/){0,8})?([A-Za-z0-9_~+-]{16,})", re.IGNORECASE)
+_KEY_RUN = re.compile(r"(?<![A-Za-z0-9])(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{16,}")
 
 
 def masked(sentence: str) -> str:
