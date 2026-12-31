@@ -45,6 +45,14 @@ async def begun(what: Callable[[], object], name: str) -> None:
         await asyncio.sleep(0.01)
 
 
+def undoable(app, run_id: int) -> None:
+    """Before an undo: until the turn's task is recorded as ended. The frame that ends the reply comes before that, and until
+    then an undo is refused (`running`). A refusal that stays is the undo's to report."""
+    until = time.monotonic() + 30
+    while not app.get(f"/api/v1/runs/{run_id}/checkpoint").json().get("conversation") and time.monotonic() < until:
+        time.sleep(0.01)
+
+
 @contextlib.contextmanager
 def computing(clock=time.thread_time):
     """`with computing() as took: …`, then `took.seconds`: the processor time of that stretch, without Python's garbage

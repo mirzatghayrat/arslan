@@ -16,6 +16,7 @@ from server.orchestrator import run_trace, tool_batch, tool_loop
 from server.registry import net_pin
 from server.services import (agent_browser, background_jobs, conversation_search, execution_context, opened_pages,
                              recap_service, run_redact, run_registry, sub_sessions)
+from tests.server.conftest import undoable
 from tests.server.test_pasted_images_across_turns import data_dir  # noqa: F401
 from tests.server.test_side_chat_attachments import MAIN, _chat, _db, app  # noqa: F401
 from tests.server.test_web_extract_page_fetch import _addrinfo, hermetic, serve  # noqa: F401
@@ -293,6 +294,7 @@ def test_an_undo_takes_them_off_the_runs_it_takes_back_a_jobs_too(app, model):  
     async def last(db):
         return await db.scalar(select(func.max(ArslanMessage.id)))
     undo = {"what": "conversation", "last_message_id": _db(app, last)}
+    undoable(app, second)
     assert app.post(f"/api/v1/runs/{second}/checkpoint/restore", json=undo).status_code == 200
     assert _kept(app) == [True, False, False, False] and _pages(app) == [[ENDED]]
 

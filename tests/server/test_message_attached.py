@@ -10,6 +10,7 @@ from server.db.companion_models import ConversationContext
 from server.db.models import ArslanMessage, ConversationEvent, Run
 from server.services import conversation_search, recap_service, run_redact, steering
 from server.ws import protocol
+from tests.server.conftest import undoable
 from tests.server.test_pasted_images_across_turns import RED, _wire, data_dir, picture  # noqa: F401
 from tests.server.test_run_command_confirm_flow import _collect_until
 from tests.server.test_side_chat_attachments import MAIN, _chat, _db, _reload, _say, app  # noqa: F401
@@ -30,6 +31,7 @@ def _undo_last(app) -> None:  # noqa: F811
     async def last(db):
         return (await db.scalars(select(ArslanMessage).where(ArslanMessage.role == "arslan").order_by(ArslanMessage.id.desc()))).first()
     reply = _db(app, last)
+    undoable(app, reply.run_id)
     got = app.post(f"/api/v1/runs/{reply.run_id}/checkpoint/restore", json={"what": "conversation", "last_message_id": reply.id})
     assert got.status_code == 200, got.text
 

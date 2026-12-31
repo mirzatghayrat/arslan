@@ -17,6 +17,7 @@ from server.db.models import ArslanMessage, ArslanSummary, ConversationTitle, Sc
 from server.orchestrator import memory, tool_loop
 from server.services import (background_jobs, conversation_titles, llm_factory, phone_reads, run_registry, side_chats,
                              sub_sessions, titler)
+from tests.server.conftest import undoable
 from tests.server.test_run_command_confirm_flow import _collect_until
 from tests.server.test_side_chat_attachments import _db, app  # noqa: F401
 
@@ -104,6 +105,7 @@ def undo_last(app) -> None:  # noqa: F811
     async def last(db):
         return (await db.execute(select(sa.func.max(ArslanMessage.run_id), sa.func.max(ArslanMessage.id)))).one()
     run, message = _db(app, last)
+    undoable(app, run)
     done = app.post(f"/api/v1/runs/{run}/checkpoint/restore", json={"what": "conversation", "last_message_id": message})
     assert done.status_code == 200, done.text
 
