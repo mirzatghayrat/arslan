@@ -5,6 +5,7 @@ a command played by the test, for what somebody else changes meanwhile."""
 from __future__ import annotations
 
 import asyncio
+import shlex
 import time
 
 import pytest
@@ -16,6 +17,7 @@ from server.db import session as db_session
 from server.orchestrator import memory
 from server.services import background_tasks, checkpoints
 from server.ws import arslan as ws_arslan
+from tests.server.conftest import begun
 from tests.server.test_background_tasks_1266 import CONV, _ended, wired  # noqa: F401 — a fixture
 from tests.server.test_slow_commands import Model, quick  # noqa: F401 — a fixture
 from tests.server.test_slow_commands_reply import frames, reply  # noqa: F401 — a fixture
@@ -77,15 +79,22 @@ async def test_a_file_a_command_changed_after_the_reply_is_taken_back(notes, bac
 @pytest.mark.parametrize("background", [False, True])
 async def test_a_file_written_between_the_hand_back_and_the_reply_is_taken_back(notes, monkeypatch, background):
     monkeypatch.setattr(checkpoints, "WINDOW_SLACK_S", 0.0)
+    write_gate, release = notes.parent.parent / "write", notes.parent.parent / "release"
 
     async def later(_request):
-        await asyncio.sleep(3)
+        await asyncio.sleep(0.05)                    # past hand-back's recorded window (WINDOW_SLACK_S == 0)
+        write_gate.touch()
+        await begun(lambda: notes.read_text() == "after\n", "the write")
         return "answer"
     await memory.add_message(CONV, "user", "question")
-    await reply(Model([("run_command", {"command": "sleep 2; echo after > notes.txt; sleep 5",
+    command = (f"until [ -e {shlex.quote(str(write_gate))} ]; do sleep 0.05; done; "
+               f"echo after > notes.txt; "
+               f"until [ -e {shlex.quote(str(release))} ]; do sleep 0.05; done")
+    await reply(Model([("run_command", {"command": command,
                                         "run_in_background": background})], later))
     run_id = background_tasks.get("b1").run_id
     assert notes.read_text() == "after\n" and background_tasks.get("b1").state == "running"
+    release.touch()
     await _ended("b1")
     assert [row["path"] for row in (await sheet(run_id))["listed"]["certain"]] == ["notes.txt"]
     await undo(run_id)
