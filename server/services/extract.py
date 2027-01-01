@@ -8,7 +8,7 @@ import re
 
 from server.config import settings
 from server.services import ingest
-from server.services.input_formats import kind, read_structured, video_metadata
+from server.services.input_formats import kind, read_structured, refuse_key, video_metadata
 
 
 #: Kinds (`input_formats`) whose original read_file reads once it is saved: text and web pages as they are, a PDF and the
@@ -82,6 +82,7 @@ async def extract_text(
         # languages on the same file depending on which door it came through.
         from server.services import ocr_fallback
 
+        refuse_key(filename or "", data)
         category = kind(filename or "")
         if ((category in {"text", "spreadsheet", "presentation"} and not (filename or "").lower().endswith((".txt", ".md")))
                 or (filename or "").lower().endswith(".docx")):

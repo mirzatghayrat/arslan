@@ -1,8 +1,8 @@
 """#1113 (v0.1.66, the owner's decisions of 2026-12-13): the masked view of a credential file.
 
 A file on the credential list (`workspace_paths.masked`: the user's secrets the commands sandbox closes, judged by the
-same identity machinery as #1131's write card, `workspace_paths._secret_file`, plus a project's `.env` and `.env.*`)
-reaches the model only through this view. Files that list holds for writes only (shell startup files, launch agents,
+same identity machinery as #1131's write card, `workspace_paths._secret_file`, plus a project's `.env` and `.env.*`, and its package
+registry files, with a rule of their own: `_shows`) reaches the model only through this view. Files that list holds for writes only (shell startup files, launch agents,
 other agents' settings and instructions) aren't credentials and read whole, as before. Every route that hands such a file's text to the model goes through it: read_file (offset and limit too),
 search_files (matched on the view), edit_file (matched on the view; an edit touching a hidden line is refused),
 write_file over such a file, and the link check that reads an edited file back (`tool_loop._read_saved`).
@@ -47,7 +47,7 @@ _SECTION = re.compile(r"^\[\[?+[ \t]*+[A-Za-z0-9_.\- \"']{1,100}+[ \t]*+\]\]?$")
 # no lazy value checked against a trailing run at each step, which was quadratic in a run of spaces inside the value.
 # `KEY=value`, `export KEY=value`, `"key" = value` (TOML), npm's `//registry.npmjs.org/:_authToken=...`
 _KEY_EQ = re.compile(r"^(?P<lead>[ \t]*(?:export[ \t]+)?)(?P<key>\"[^\"\n]{1,100}\"|'[^'\n]{1,100}'"
-                     r"|@?[A-Za-z0-9_.\-/:]{1,100})(?P<sep>[ \t]*=[ \t]*)(?P<value>.*)$")
+                     r"|@?[A-Za-z0-9_.\-/:]{1,100}(?:\[\])?)(?P<sep>[ \t]*=[ \t]*)(?P<value>.*)$")
 # `key: value` (YAML, a JSON line), `- key: value`
 _KEY_COLON = re.compile(r"^(?P<lead>[ \t]*(?:-[ \t]+)?)(?P<key>\"[^\"\n]{1,100}\"|'[^'\n]{1,100}'"
                         r"|[A-Za-z0-9_.\-]{1,100})(?P<sep>[ \t]*:(?:[ \t]+|$))(?P<value>.*)$")
@@ -67,6 +67,7 @@ class Line:
     real: str           # the line as it is, its newline included
     shown: str          # the line in the view, its newline included
     hidden: bool        # it holds something hidden (a value, or the whole line)
+    of: str = ""        # the key a hidden line further in goes on with
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ class View:
     lines: tuple[Line, ...] | None
     values: tuple[str, ...] = ()
     whitespace_keys: bool = False
+    registry: bool = False
     #: A quote or a block is still open at the text's end (it would run on into whatever follows).
     open_at_end: bool = False
 
@@ -86,21 +88,74 @@ class View:
     def any_hidden(self) -> bool:
         return self.lines is None or any(line.hidden for line in self.lines)
 
+    @property
+    def only_comments_hidden(self) -> bool:
+        return self.lines is not None and all(_is_comment(line.real) for line in self.lines if line.hidden)
+
+
+def _is_comment(line: str) -> bool:
+    return line.lstrip().startswith(("#", ";"))
 
 def _key_ok(key: str) -> bool:
     """A key is shown only when it reads as a name: no `user@` part, and no run of letters and digits long or mixed
     enough to be a token (a line keyed by one is hidden whole). Shape only ever hides more here, never shows more."""
     bare = key[1:-1] if key[:1] in "\"'" else key
-    if "@" in bare[1:] or "://" in bare:
-        return False
-    for run in _RUN.findall(bare):
+    return "@" not in bare[1:] and "://" not in bare and not _holds_token(bare)
+
+
+def _holds_token(text: str) -> bool:
+    for run in _RUN.findall(text):
         if len(run) >= 24 or (len(run) >= 16 and any(c.isdigit() for c in run) and any(c.isalpha() for c in run)):
-            return False
+            return True
         # a base64-ish run: upper and lower case and digits (max review of #1322, P3: `RkFLRTEzMjI=` was shown)
         if len(run) >= 8 and any(c.isupper() for c in run) and any(c.islower() for c in run) \
                 and any(c.isdigit() for c in run):
-            return False
-    return True
+            return True
+    return False
+
+
+#: A package registry file (#1330): the keys a sign-in stands under (`//host/:_authToken`, `_auth`, `npmAuthIdent`,
+#: `password`, `key`), and the values that can't hold one: plain words, paths, addresses and version ranges, with an `@`
+#: only where a scope begins. Not `${NAME:-value}`, a query, a list in braces. A key written with escapes counts as one.
+_SIGN_IN_KEY = re.compile(r"auth|token|pass|pwd|secret|cookie|credential|otp|(?:api|access)[_-]?key|(?:^|[^a-z])key[\"']?$|\\",
+                          re.IGNORECASE)
+_PLAIN_VALUE = re.compile(r"(?!.*-----)(?:(?<![^ \"'])--[a-z-]{2,40}=|[\w .,:/+~*^$'\"\[\]|-]|[<>]=?|(?<![^ \"'\[,])!"
+                          r"|(?<![^ \"'/\[,*])@)*+")
+#: A sign-in's name inside a value, with its own value after it (`{ registry: x, npmAuthToken: y`, `--token=x`).
+_NAMES_ONE = re.compile(r"(?:auth|token|pass|secret|key)\w{0,40}[\"']?[ \t]*[:=]", re.IGNORECASE)
+#: `password:value` in an INI file, when the value holds a `=`: no key alone, so the line is hidden whole.
+_VALUE_IN_KEY = re.compile(r"[ \w.-]+:.")
+#: A package at a version as a key (`"react-dom@*":`), which `_key_ok` takes for a name and its host.
+_PACKAGE_KEY = re.compile(r"[\"'](?:@[\w.-]+/)?[\w.-]+@[\d.*^~<>=| x-]*[\"']")
+#: What stands under any key: the name of a variable. A version (`next-auth: ^5.0.0`) only under a package's name, further
+#: in: lower case, as npm has them, and no sign-in's own word. A date is a password too.
+_FROM_ENV = re.compile(r"[\"']?\$\{[A-Z][A-Z0-9_]{0,99}\}[\"']?")
+_PACKAGE = re.compile(r"[\"']?(?!(?:password|passwd|token|secret|auth)[\"']?$)(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*[\"']?")
+_VERSION = re.compile(r"[\"']?[~^]?\d{1,3}\.\d{1,4}\.\d{1,4}(?:-[a-z]{1,10}\.\d{1,4})?[\"']?")
+#: A comment that is shown: two words or more, each of letters as a language writes them, a short number or an address, and
+#: none of them about a sign-in (the Chinese words are secret, token, password and credential). `# old: value`,
+#: `# name = value`, one word alone and a line with a mixed run stay hidden.
+_PLAIN_COMMENT = re.compile(
+    r"(?:[\s\"'`(),;.!?/*&#\u2019\u3001\u3002\uff0c\uff01\uff1f\uff08\uff09-]|https?://[a-z0-9./_-]+|(?:(?<!\w)@)?(?:[A-Z]{0,2}[a-z]{1,15}){1,2}(?![A-Za-z0-9])"
+    r"|[A-Z]{1,8}(?![A-Za-z0-9])|\d{1,3}(?:\.\d{1,3}){0,2}(?![A-Za-z0-9])|[^\W\d_A-Za-z]+)*+")
+_ABOUT_SIGN_IN = re.compile(
+    _SIGN_IN_KEY.pattern + r"|log.?in|cred|\bkeys?\b|\bp(?:w|in)\b|\u5bc6|\u4ee4\u724c|\u53e3\u4ee4|\u51ed|\u79d8|\u94a5|\u9a8c\u8bc1|\u6388\u6743\u7801|\u767b\u5f55|kennw|zugang|anmeld|schl(?:\u00fc|ue)ssel|contrase|\bclaves?\b|jeton|identifiant|\u30d1\u30b9|\u6697\u8a3c|\u8a8d\u8a3c|\u30c8\u30fc\u30af\u30f3|\u9375|\u30ed\u30b0\u30a4\u30f3", re.IGNORECASE)
+
+
+def _plain_comment(comment: str) -> bool:
+    said = comment.strip("#;-* \t")
+    return not said or bool((len(said.split()) > 1 or not said.isascii()) and _PLAIN_COMMENT.fullmatch(said)
+                            and not _ABOUT_SIGN_IN.search(said) and not _holds_token(said))
+
+
+def _shows(key: str, value: str, of_package: bool = False) -> bool:
+    """Whether a package registry file's value is shown: the name of a variable, or no sign-in by its key or its look."""
+    value, _, comment = value.partition(" #")
+    value = value.rstrip()
+    return _plain_comment(comment) and (bool(_FROM_ENV.fullmatch(value) or of_package and _VERSION.fullmatch(value)) or not (
+        _SIGN_IN_KEY.search(key) or _opens(value) or _holds_token(value) or not _PLAIN_VALUE.fullmatch(value)
+        or _NAMES_ONE.search(value) or "://" in value and re.search(r"[^/]@", value)
+        or any(re.search(r":.*\D", host) for host in re.findall(r"://([^/ \"',]*)", value))))      # a name and password
 
 
 def _unquoted(value: str) -> str:
@@ -133,12 +188,15 @@ def _opens(value: str) -> str | None:
     return None
 
 
-def mask(text: str, *, whitespace_keys: bool = False, any_format: bool = False) -> View:
+def mask(text: str, *, whitespace_keys: bool = False, registry: bool = False, any_format: bool = False) -> View:
     """The view of `text`, a credential file's whole text. `whitespace_keys`: the file is an ssh config or a .netrc,
-    whose lines are `Keyword value`."""
+    whose lines are `Keyword value`. `registry`: a project's package registry file, of which only the sign-ins are
+    hidden (`_shows`)."""
     lines: list[Line] = []
     values: list[str] = []
-    state: tuple[str, object] | None = None      # ("quote", the open quote) or ("block", the block key's indent)
+    #: ("quote", the open quote), ("block", the block key's indent) or ("under", a sign-in key's, `registry` only)
+    state: tuple[str, object] | None = None
+    key = ""                # the last one read
     parsed = other = 0
     offset = 0
     for real in text.splitlines(keepends=True):
@@ -146,15 +204,16 @@ def mask(text: str, *, whitespace_keys: bool = False, any_format: bool = False) 
         end = real[len(body):]
         stripped = body.strip()
         indent = body[:len(body) - len(body.lstrip(" \t"))]
-        whole = Line(offset, real, indent + HIDDEN_LINE + end, True)
+        goes_on = (bool(indent) + (state is not None) + (not _is_comment(real))) > 1       # with the key above it
+        whole = Line(offset, real, indent + HIDDEN_LINE + end, True, key if goes_on else "")
         line: Line | None = None
-        if state is not None and state[0] == "block":
+        if state is not None and state[0] in ("block", "under"):
             if not stripped:
                 line = Line(offset, real, real, False)
-            elif len(indent) > state[1]:
+            elif len(indent) > state[1] or state[0] == "under" and len(indent) == state[1] and stripped.startswith("- "):
                 line, parsed = whole, parsed + 1
                 values.append(stripped)
-            else:
+            elif not (state[0] == "under" and _is_comment(real)):
                 state = None
         elif state is not None:
             line, parsed = whole, parsed + 1
@@ -175,19 +234,26 @@ def mask(text: str, *, whitespace_keys: bool = False, any_format: bool = False) 
                 cut = body.rstrip(" \t")
                 for rule in (_KEY_EQ, _KEY_COLON, *((_KEY_SPACE,) if whitespace_keys else ())):
                     found = rule.match(cut)
-                    if found and _key_ok(found["key"]):
+                    if found and (_key_ok(found["key"]) or registry and _PACKAGE_KEY.fullmatch(found["key"])
+                                  and not _holds_token(found["key"])):
                         match = found
                         break
-                if match is None:
+                item = re.sub(r"^-[ \t]+", "", stripped)
+                if match is None and registry and (_plain_comment(stripped) if _is_comment(real) else
+                                                   (indent or item != stripped) and _shows(item, item)):
+                    line = Line(offset, real, real, False)          # a comment, or a list's item
+                    parsed += not _is_comment(real)
+                elif match is None:
                     if not stripped.startswith(("#", ";", "//")):
                         other += 1
                     line = whole
                     values.append(stripped)
                 else:
                     parsed += 1
-                    value = match["value"]
+                    value, key = match["value"], match["key"]
                     plain = _unquoted(value)
-                    if not value or plain.lower() in spawn_env._TRIVIAL or value in _OPENERS:
+                    if not value or plain.lower() in spawn_env._TRIVIAL or value in _OPENERS or (
+                            registry and not _BLOCK.match(value) and _shows(match["key"], value, bool(indent) and match.re is _KEY_COLON and bool(_PACKAGE.fullmatch(match["key"])))):
                         line = Line(offset, real, real, False)
                     elif match.re is _KEY_COLON and _BLOCK.match(value):
                         line = Line(offset, real, real, False)
@@ -198,10 +264,27 @@ def mask(text: str, *, whitespace_keys: bool = False, any_format: bool = False) 
                         opened = _opens(value)
                         if opened is not None:
                             state = ("quote", opened)
+                    if registry and state is None and _SIGN_IN_KEY.search(match["key"]):
+                        # what stands further in than the key goes on with that value
+                        state = ("under", len(match["lead"]) if match.re is _KEY_COLON else len(indent))
+                    if _VALUE_IN_KEY.match(key):
+                        line = whole
+                        values.append(stripped)
         lines.append(line)
         offset += len(real)
+    for step in (1, -1):        # a comment of several lines is judged as one: hidden whole when one of them is
+        before = False
+        for n in range(len(lines))[::step]:
+            line = lines[n]
+            comment = _is_comment(line.real)
+            if comment and before and not line.hidden:
+                body = line.real.rstrip("\r\n")
+                indent = body[:len(body) - len(body.lstrip(" \t"))]
+                lines[n] = Line(line.start, line.real, indent + HIDDEN_LINE + line.real[len(body):], True)
+                values.append(body.strip())
+            before = comment and lines[n].hidden
     content = [n for n, line in enumerate(lines) if line.real.strip()]
-    if len(content) == 1 and not lines[content[0]].hidden:
+    if not any_format and len(content) == 1 and not lines[content[0]].hidden:
         # a file of one line that holds no value (a bare token, `RkFLRTEzMjI=`, a word): hidden whole, whatever its shape
         only = lines[content[0]]
         bare = only.real.strip()
@@ -211,8 +294,8 @@ def mask(text: str, *, whitespace_keys: bool = False, any_format: bool = False) 
             lines[content[0]] = Line(only.start, only.real, indent + HIDDEN_LINE + only.real[len(body):], True)
             values.append(bare)
     if other > parsed and not any_format:  # mostly lines that aren't settings: not a format this reads, so nothing shown
-        return View(None, tuple(values), whitespace_keys, state is not None)
-    return View(tuple(lines), tuple(values), whitespace_keys, state is not None)
+        return View(None, tuple(values), whitespace_keys, registry, state is not None)
+    return View(tuple(lines), tuple(values), whitespace_keys, registry, state is not None and state[0] != "under")
 
 
 def edit(view: View, real: str, old: str, new: str) -> tuple[str, int] | str:
@@ -246,7 +329,7 @@ def edit(view: View, real: str, old: str, new: str) -> tuple[str, int] | str:
     if real_begin is None or real_end is None:          # pragma: no cover - a non-empty match touches a line
         return "'old_string' does not appear in this file as read_file shows it (its values hidden)"
     updated = real[:real_begin] + new + real[real_end:]
-    after = mask(updated, whitespace_keys=view.whitespace_keys)
+    after = mask(updated, whitespace_keys=view.whitespace_keys, registry=view.registry)
     if after.lines is None:
         return ("after this edit the file would no longer read as settings, so its hidden values couldn't stay "
                 "hidden; the edit is refused")
@@ -262,11 +345,14 @@ def edit(view: View, real: str, old: str, new: str) -> tuple[str, int] | str:
     for line in view.lines:
         if line.start + len(line.real) <= region_start or line.start >= region_end - moved:
             kept = by_start.get(line.start if line.start < region_start else line.start + moved)
+            if kept is not None and kept.real == line.real and kept.hidden and not line.hidden and _is_comment(line.real):
+                continue
             if kept is None or (kept.real, kept.shown, kept.hidden) != (line.real, line.shown, line.hidden):
                 return ("after this edit the file's other lines would read differently (a quote or a block it opens "
                         "would run on into them), which could tell what a hidden value holds; the edit is refused. "
                         "Close any quote or block on the lines you change")
-    alone_view = mask(updated[region_start:region_end], whitespace_keys=view.whitespace_keys, any_format=True)
+    alone_view = mask(updated[region_start:region_end], whitespace_keys=view.whitespace_keys, registry=view.registry,
+                      any_format=True)
     if alone_view.open_at_end:
         return ("the lines this edit writes leave a quote or a block open, which would run on into the lines after "
                 "them (and could tell what a hidden one holds); the edit is refused. Close it on the lines you change")
@@ -274,13 +360,14 @@ def edit(view: View, real: str, old: str, new: str) -> tuple[str, int] | str:
     inside = [line for line in after.lines if region_start <= line.start < region_end]
     if [(x.shown, x.hidden) for x in inside] != [(x.shown, x.hidden) for x in alone]:
         return ("after this edit the lines you changed would read differently from how they read on their own (a "
-                "hidden line before them leaves a quote or a block open), which could tell what it holds; the edit is "
-                "refused")
+                "hidden line by them leaves a quote or a block open, or is a comment), which could tell what it holds; the "
+                "edit is refused")
     for line in view.lines:
         if not line.hidden:
             continue
         kept = by_start.get(line.start if line.start < real_begin else line.start + moved)
-        if kept is None or kept.real != line.real or kept.shown != line.shown or not kept.hidden:
-            return ("this edit would change a line whose value is hidden (its key, or where it starts); Arslan never "
+        if kept is None or (kept.real, kept.shown, kept.hidden, kept.of) != (line.real, line.shown, True, line.of):
+            return ("this edit would change a line whose value is hidden (its key, also one on a line above it, or where "
+                    "it starts); Arslan never "
                     "changes, moves or removes a hidden value. Edit only lines read_file shows in full")
     return updated, shown[:begin].count("\n") + 1

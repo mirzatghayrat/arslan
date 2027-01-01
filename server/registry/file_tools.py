@@ -445,10 +445,15 @@ def _read_inside(pin: root_pin.Pin, path: Path, limit: int = -1, version: list |
                 and not workspace_paths.is_env_name(path.name):
             raise SecretFile(f"refusing to touch a credential-shaped file: {path.name}")
         workspace_paths.blocking(fd)
+        if workspace_paths.holds_key_json(fd):
+            raise SecretFile(f"refusing to touch a service account's key: {path.name}")
         if version is not None:
             version.append(last_read.version(fd))
         with os.fdopen(fd, "rb", closefd=False) as f:
-            return f.read(limit)
+            data = f.read(limit)
+        if workspace_paths.is_key_json(data):       # written into it since
+            raise SecretFile(f"refusing to touch a service account's key: {path.name}")
+        return data
     finally:
         os.close(fd)
 
@@ -1027,13 +1032,14 @@ async def _read_image(handle, head: bytes, size: int, rel: str, kind: str) -> di
             "images": [{"mime_type": mime, "data": base64.b64encode(sent).decode()}], "image_label": IMAGE_LABEL}
 
 
-def _masked_of(data: bytes, path: Path) -> masked_view.View:
+def _masked_of(data: bytes, path: Path, asked: Path | None = None) -> masked_view.View:
     """#1113: a masked file's view (`masked_view`), from its bytes: one that isn't text (an image, a PDF, any binary,
     by `_sniff`, never by its name) is shown by its name and size only, as is text that doesn't read as settings."""
     if len(data) > masked_view.MAX_BYTES or _sniff(data[:_SNIFF_BYTES]) is not None:
         return masked_view.View(None)
     text, _about, _found = _decoded(data, data[:_SNIFF_BYTES])      # #1317: the text edit_file writes back byte for byte
-    return masked_view.mask(text, whitespace_keys=workspace_paths.whitespace_keys(path))
+    return masked_view.mask(text, whitespace_keys=workspace_paths.whitespace_keys(path),
+                            registry=workspace_paths.own_registry_file(path, asked))
 
 
 def _hidden(path: Path, asked, base: Path | None) -> bool:
@@ -1041,7 +1047,7 @@ def _hidden(path: Path, asked, base: Path | None) -> bool:
     path as resolved and as asked (a link named `.env` that leads to a file named otherwise is still a .env;
     `~/.aws/credentials` that links out of ~/.aws is still a credential file)."""
     return (workspace_paths.masked(path, asked=workspace_paths.as_asked(asked, base))
-            or (isinstance(asked, str) and workspace_paths.is_env_name(Path(asked).name)))
+            or (isinstance(asked, str) and workspace_paths.is_masked_name(Path(asked).name)))
 
 
 #: Said of a masked file over `masked_view.MAX_BYTES` (cloud audit of #1322): not parsed at all, so never a stall.
@@ -1053,20 +1059,24 @@ def _masked_note(path: Path, *, shown: bool, asked=None, too_large: bool = False
     """What the model is told about a masked file: what is hidden, and what still reads the file (the owner's words
     rule, property 7). A file reached as a `.env` (by its name or the name asked for: a link named `.env`) is told as one:
     any command can read it, sandboxed ones included."""
-    name = path.name
-    if not workspace_paths.is_env_name(name) and isinstance(asked, str) and workspace_paths.is_env_name(Path(asked).name):
-        name = Path(asked).name
+    names, registry = [path.name, *([Path(asked).name] if isinstance(asked, str) else [])], False
+    name = next(filter(workspace_paths.is_env_name, names), None) or next(filter(workspace_paths.is_masked_name, names), path.name)
     if workspace_paths.is_env_name(name):
         kind, readers = (f"{name} is a project's environment file",
                          "Commands, sandboxed ones included, can still read a project's .env")
+    elif registry := workspace_paths.own_registry_file(path, path.with_name(name)):
+        kind, readers = (f"{name} is a project's package registry file", "Commands, sandboxed ones included, can still read "
+                         "a project's .npmrc and .yarnrc.yml; one outside the sandbox reads its .pypirc too")
     else:
         kind, readers = (f"{name} is one of the user's credential files",
                          "Commands run outside the sandbox (after the user's yes on a card, or under Full access) can "
                          "still read it; sandboxed commands can't")
     if shown:
-        what = (f"so read_file shows it with every value hidden ({masked_view.HIDDEN}) except empty and "
-                "true/false-style ones, and lines it can't read as settings, comments included, hidden whole "
-                f"({masked_view.HIDDEN_LINE}). edit_file can change only lines shown in full")
+        hidden = (f"its tokens, passwords and other sign-ins hidden ({masked_view.HIDDEN}), and lines and comments it can't "
+                  f"tell from one" if registry else
+                  f"every value hidden ({masked_view.HIDDEN}) except empty and true/false-style ones, and lines it can't read as "
+                  "settings, comments included,")
+        what = f"so read_file shows it with {hidden} hidden whole ({masked_view.HIDDEN_LINE}). edit_file can change only lines shown in full"
     elif too_large:
         what = f"and {_TOO_LARGE}"
     else:
@@ -1142,7 +1152,8 @@ class ReadFileExecutor:
                     # cloud audit of #1322: never more than the cap is read or parsed, and the parse runs off the loop
                     data = head + handle.read(max(0, masked_view.MAX_BYTES + 1 - len(head)))
                     large = len(data) > masked_view.MAX_BYTES
-                    view = masked_view.View(None) if large else await asyncio.to_thread(_masked_of, data, real or path)
+                    view = masked_view.View(None) if large else await asyncio.to_thread(
+                        _masked_of, data, real or path, workspace_paths.as_asked(args.get("path"), ws))
                     if view.lines is None:          # an image too (#1135): never shown, only its name and size
                         return {"ok": True, "path": rel, "kind": "masked", "size": info.st_size,
                                 "note": f"{_size_text(info.st_size)}. " + _masked_note(
@@ -1690,7 +1701,7 @@ def _search_file(path: Path, query: str, roots, app_data, creds) -> tuple[list[t
             real = workspace_paths.fd_path(handle.fileno())
             data = handle.read()
         if creds.masked(path) or creds.masked(checked) or real is None or creds.masked(real):
-            text = _shown(_masked_of(data, real or checked).text or "")   # a byte no codec read: its marker
+            text = _shown(_masked_of(data, real or checked, path).text or "")   # a byte no codec read: its marker
         else:
             text = data.decode("utf-8", errors="replace")
     except (OSError, PathEscape, SecretFile, UnicodeDecodeError):
@@ -1698,8 +1709,15 @@ def _search_file(path: Path, query: str, roots, app_data, creds) -> tuple[list[t
     return [(i, line) for i, line in enumerate(text.splitlines(), start=1) if query in line], size
 
 
-def _not_searched(path: Path) -> str | None:
+def _not_searched(path: Path, roots) -> str | None:
     """Why `_search_file` would pass over this one named file, or None: said, not shown as "no match" (#1297 audit)."""
+    try:
+        with workspace_paths.open_checked(path, str(path), roots):
+            pass
+    except SecretFile:
+        return "it is a key file"
+    except (PathEscape, OSError):
+        pass                                 # said below, or by the search itself
     try:
         st = path.stat()
     except OSError as exc:
@@ -1735,7 +1753,7 @@ def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> di
     words = _folded(query) if glob is None and rg is None else ""       # rule 7: names, only where the walk goes anyway
     stopped: str | None = None                   # why it stopped early: "matches" or "budget"
     if not top.is_dir():                         # `path` named one file (resolved: never a link)
-        why = _not_searched(top)
+        why = _not_searched(top, roots)
         if why:
             return {"searched": [_home_rel(top)], "matches": [], "files_searched": 0, "complete": False,
                     "truncated": True, "note": f"{_home_rel(top)} was not searched: {why}."}
@@ -2085,10 +2103,12 @@ def _overwrites_hidden(pin: root_pin.Pin, path: Path, root: Path, asked=None) ->
         return {"ok": False, "code": "masked",
                 "error": f"{_rel(path, root)} can't be written whole: {_TOO_LARGE}. Ask the user to make this change",
                 "note": _masked_note(path, shown=False, asked=asked, too_large=True)}
-    if data and _masked_of(data, path).any_hidden:
+    view = _masked_of(data, path, workspace_paths.as_asked(asked, root)) if data else None
+    if view is not None and view.any_hidden:
+        what = ("a comment that Arslan can't tell from a sign-in, so it is" if view.only_comments_hidden else "values that are")
         return {"ok": False, "code": "masked",
-                "error": f"{_rel(path, root)} holds values that are hidden from you, and writing the whole file would "
-                         "replace them; Arslan never changes or removes a hidden value. Use edit_file on lines "
+                "error": f"{_rel(path, root)} holds {what} hidden from you, and writing the whole file would "
+                         "replace what is hidden; Arslan never changes or removes that. Use edit_file on lines "
                          "read_file shows in full, or ask the user to make this change",
                 "note": _masked_note(path, shown=True, asked=asked)}
     return None
@@ -2182,7 +2202,8 @@ class EditFileExecutor:
                 return {"ok": False, "code": "masked", "error": f"{_rel(path, root)}: {_TOO_LARGE}",
                         "note": _masked_note(path, shown=False, asked=asked, too_large=True)}
             # cloud audit of #1322: the masking pass (and the edit's re-parses) run off the event loop
-            done = await asyncio.to_thread(lambda: masked_view.edit(_masked_of(raw, path), text, old, new))
+            done = await asyncio.to_thread(lambda: masked_view.edit(
+                _masked_of(raw, path, workspace_paths.as_asked(asked, root)), text, old, new))
             if isinstance(done, str):
                 return {"ok": False, "code": "masked", "error": f"{_rel(path, root)}: {done}",
                         "note": _masked_note(path, shown=True, asked=asked)}
@@ -2345,6 +2366,8 @@ class AttachFileExecutor:
             return refused(problem)
         with os.fdopen(fd, "rb") as stream:
             data = stream.read(PHONE_FILE_MAX + 1)          # one byte past: it grew since
+        if workspace_paths.is_key_json(data):
+            return refused(f"cannot attach {raw.strip()}: {_ATTACH_REFUSED['hidden']}")
         if len(data) > PHONE_FILE_MAX:
             return refused(too_big)
         if (problem := over_budget(len(data))) is not None:

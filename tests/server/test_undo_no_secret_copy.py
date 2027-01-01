@@ -153,12 +153,13 @@ MORE = [".envrc", ".netrc", ".npmrc", ".env~", "credentials", "server.key.bak", 
 def test_everything_hidden_on_read_is_never_copied_and_the_reading_list_is_no_wider():
     assert set(workspace_paths.HIDDEN_ON_READ) < set(workspace_paths.NEVER_COPIED_FOR_UNDO)
     for name in (".env", ".env.local", "server.key", "cert.pem", "a.p12", "a.pfx", "id_rsa", "id_dsa.old", "id_ecdsa",
-                 "id_ed25519.pub"):
+                 "id_ed25519.pub", "AuthKey_ABC123.p8", "cart.p8"):
         assert workspace_paths.is_secret_name(name) and workspace_paths.is_never_copied_name(name), name
     for name in MORE:
-        assert workspace_paths.is_never_copied_name(name) and not workspace_paths.is_secret_name(name), name
+        assert workspace_paths.is_never_copied_name(name), name
+        assert workspace_paths.is_secret_name(name) is name.endswith(".p8"), name
     for name in ("environment.md", "monkey.txt", "credentials.md", "package.json", ".gitignore", "key.txt",
-                 "sort.key.ts", "messages.key.json", "Deck.key.pdf", "cart.p8", ".env-cmdrc"):      # ordinary files
+                 "sort.key.ts", "messages.key.json", "Deck.key.pdf", ".env-cmdrc"):      # ordinary files
         assert not workspace_paths.is_never_copied_name(name), name
 
 

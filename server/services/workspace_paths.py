@@ -29,6 +29,7 @@ from functools import lru_cache
 
 import fnmatch
 import os
+import re
 import stat
 import sys
 import threading
@@ -95,13 +96,13 @@ class RunLaterUnknown(PathEscape):
 # worse than the friction of refusing. Matched on the FILENAME, folded (`_named`).
 #: What reading hides: refused by the file tools or shown masked, left out of listings and of the Changes view.
 HIDDEN_ON_READ = (
-    ".env", ".env.*", "*.key", "*.pem", "*.p12", "*.pfx",
+    ".env", ".env.*", "*.key", "*.pem", "*.p12", "*.pfx", "*.p8", "*.ppk", "*.jks", "*.keystore",
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
 )
 #: What undo's checkpoint never copies: all of that, and names that often hold a sign-in but read as any file does,
-#: with a key's usual backup names and the one Apple gives a key to download (in lower case, as `_named` compares).
+#: with a key's usual backup names (in lower case, as `_named` compares).
 NEVER_COPIED_FOR_UNDO = (*HIDDEN_ON_READ, ".envrc", ".netrc", ".npmrc", ".env~", "credentials",
-                         "*.key.bak", "*.key.old", "*.key.orig", "*.key~", "authkey_*.p8")
+                         "*.key.bak", "*.key.old", "*.key.orig", "*.key~")
 
 
 def _named(name: str, globs: tuple[str, ...]) -> bool:
@@ -157,14 +158,65 @@ def name_on_disk(path: Path) -> str | None:
 _ENV_GLOBS = (".env", ".env.*")
 
 
+#: A project's package registry files, which often hold a token: masked in any folder too (#1330), and only their
+#: sign-ins (`masked_view.mask(registry=True)`), since a project's registry and scopes are read from them.
+_REGISTRY_FILES = (".npmrc", ".pypirc", ".yarnrc.yml")
+
+
 def is_env_name(name: str) -> bool:
     return _named(name, _ENV_GLOBS)
 
 
+def is_masked_name(name: str) -> bool:
+    """A name shown as its masked view wherever it is."""
+    return _named(name, (*_ENV_GLOBS, *_REGISTRY_FILES))
+
+
+def own_registry_file(path: Path, asked: Path | None = None) -> bool:
+    """Whether `path` is a project's package registry file, by its name or the one asked for (`asked`, as in `masked`).
+    The user's own at home is one of their credential files, and one that is a `.env` too is read as that: every value in it
+    stays hidden."""
+    names = [p.name for p in (path, asked) if p]
+    return (any(_named(name, _REGISTRY_FILES) for name in names) and not any(map(is_env_name, names))
+            and not _on_secret_list(path, asked=asked))
+
+
 def is_refused_name(name: str) -> bool:
-    """A name the file tools refuse to read or write: key and certificate files (`*.key`, `*.pem`, `*.p12`, `*.pfx`,
-    `id_rsa*` and the other ssh key names). Not `.env`, which is masked (#1113)."""
+    """A name the file tools refuse to read or write: key and certificate files (`HIDDEN_ON_READ`). Not `.env`, which is
+    masked (#1113). A cloud service account's key has any name (`is_key_json`)."""
     return is_secret_name(name) and not is_env_name(name)
+
+
+#: #1330: a cloud service account's key, by what it holds and not by its name: a JSON file with a field `private_key`
+#: (or `privateKey`) whose value is a private key. A made-up body (`...`, `YOUR_KEY`) is none: a line of a real one is
+#: 64 characters of base64. As the file has it, so a line break in the value is a backslash and an n.
+_KEY_FIELD = re.compile(rb'"private[_-]?key"\s*:\s*"-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----[^"]{0,400}?[A-Za-z0-9+/=\\]{40}',
+                        re.IGNORECASE)
+#: How much of a file is looked at. A service account's key is about 2 KB; a large file that holds one further on is
+#: data, not a key.
+KEY_JSON_BYTES = 1 << 20
+
+
+def _first(data: bytes) -> bytes:
+    """The first character past a byte-order mark and blank space; none for a start that is only those."""
+    return data.lstrip(b"\xef\xbb\xbf\xff\xfe \t\r\n")[:1]
+
+
+def is_key_json(data: bytes) -> bool:
+    """Whether a file with these bytes is a cloud service account's key. Text of another width (UTF-16, as PowerShell
+    writes it) is looked at without its NULs."""
+    data = data[:KEY_JSON_BYTES].replace(b"\0", b"")
+    return _first(data) in (b"{", b"[") and _KEY_FIELD.search(data) is not None
+
+
+def holds_key_json(fd: int) -> bool:
+    """`is_key_json` of an open file, whose place in it stays. Most files are told by their start."""
+    def start(size: int) -> bytes:
+        data = b""
+        while len(data) < size and (piece := os.pread(fd, size - len(data), len(data))):
+            data += piece
+        return data
+    return _first(start(4096).replace(b"\0", b"")) in (b"{", b"[", b"") and is_key_json(start(KEY_JSON_BYTES))
 
 
 #: No private key is this large; a Keynote file with a picture in it is.
@@ -198,7 +250,7 @@ def _listed_keynote(asked: Path, resolved: Path, refuse_closed) -> bool:
 
 def masked(path: Path, *, secrets=None, asked: Path | None = None) -> bool:
     """#1113: whether the file tools give `path` (resolved) to the model only as its masked view
-    (`masked_view`): a project's `.env` or `.env.*` by name, or one of the user's credential files
+    (`masked_view`): a project's `.env`, `.env.*` or package registry file by name, or one of the user's credential files
     (`_secret_file`: the commands sandbox's list of the user's secrets, judged by the same identity machinery as
     `_credential`'s, which #1131's write card uses). Not the files that list adds for writes only (shell startup
     files, launch agents, other agents' settings and instructions such as ~/.claude/CLAUDE.md): they run things later,
@@ -207,8 +259,12 @@ def masked(path: Path, *, secrets=None, asked: Path | None = None) -> bool:
     out of ~/.kube is still in ~/.kube). A path whose identity can't be read counts as masked (closed); a listed secret
     whose own can't be read (a link to itself, a folder above it that can't be searched) is passed over, so ordinary
     files read as on main (`_judgeable`)."""
-    if goes_by(path, is_env_name) or (asked is not None and is_env_name(asked.name)):
-        return True
+    return (goes_by(path, is_masked_name) or (asked is not None and is_masked_name(asked.name))
+            or _on_secret_list(path, secrets=secrets, asked=asked))
+
+
+def _on_secret_list(path: Path, *, secrets=None, asked: Path | None = None) -> bool:
+    """`masked`, by the user's credential files alone."""
     if secrets is None:
         from server.services import command_sandbox
         secrets = command_sandbox.user_secrets()
@@ -258,7 +314,7 @@ class CredentialList:
         self.identities = _secret_identities(self.secrets)
 
     def masked(self, path: Path) -> bool:
-        if is_env_name(path.name):
+        if is_masked_name(path.name):
             return True
         try:
             chain = [_identity(above) for above in (path, *path.parents)]
@@ -886,7 +942,8 @@ def blocking(fd: int) -> None:
 def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
     """#1131 max review: open `path` (already through `resolve_for_read`) without a check-then-read race: opened with no
     link anywhere on it (O_NOFOLLOW_ANY where there is one), then judged again where the open file actually is (its
-    descriptor's path): inside a read root (by identity), not Arslan's own data and not a key by its name there. Yields
+    descriptor's path): inside a read root (by identity), not Arslan's own data and not a key by its name there or by
+    what it holds (`is_key_json`). Yields
     the open file (binary, at its start) and its fstat; every read after the check goes through it (#1135: read_file's
     sniff, image and text). PathEscape (ArslanData), SecretFile or OSError otherwise."""
     # O_NONBLOCK: a FIFO swapped in after the caller's is_file opens at once (S_ISREG then refuses it) instead of
@@ -900,8 +957,12 @@ def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
         if goes_by(path, is_refused_name, fd):
             raise SecretFile(f"refusing to read a credential-shaped file: {path.name}")
         blocking(fd)
+        if holds_key_json(fd):
+            raise SecretFile(f"refusing to read a service account's key: {path.name}")
         with os.fdopen(fd, "rb", closefd=False) as f:
             yield f, info
+        if holds_key_json(fd):               # written into it since: what the caller read isn't given on
+            raise SecretFile(f"refusing to read a service account's key: {path.name}")
     finally:
         os.close(fd)
 

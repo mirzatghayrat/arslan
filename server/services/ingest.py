@@ -16,7 +16,7 @@ from arslan.core.chunking import chunk_text
 from server.db import session as db_session
 from server.db.models import KnowledgeChunk, Material, ProjectMaterial
 from server.services import material_index, ocr_fallback, ocr_vision
-from server.services.input_formats import REGISTRY as INPUT_FORMATS
+from server.services.input_formats import REGISTRY as INPUT_FORMATS, refuse_key
 from server.services.llm_factory import build_adapter
 from server.services.prompts.kb_compress import COMPRESS_SYSTEM
 
@@ -662,6 +662,7 @@ async def ingest_file(spawn_id: int | None, filename: str, data: bytes, *,
                       project_id: str | None = None) -> int:
     """Extract text from a supported file then ingest. Raises ValueError on
     unsupported extension; extraction errors propagate (API maps to 400)."""
+    refuse_key(filename, data)
     if filename.lower().endswith(".pdf"):
         # A PDF with a text layer is read for free by pypdf — rasterising it
         # would burn image tokens on something already available as text.
