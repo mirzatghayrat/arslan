@@ -83,6 +83,10 @@ plutil -lint "$TAURI/entitlements.plist" >/dev/null || {
   echo "ERROR: entitlements.plist is not valid XML — codesign would reject it at step 4" >&2
   exit 1
 }
+plutil -lint "$TAURI/entitlements-audio.plist" >/dev/null || {
+  echo "ERROR: entitlements-audio.plist is not valid XML — codesign would reject it at step 4" >&2
+  exit 1
+}
 # A framework-build interpreter poisons the bundle at the source: PyInstaller
 # copies its Python.framework into _internal/, and any file under a
 # *.framework/ path can never pass notarization in the flattened sidecar
@@ -234,13 +238,24 @@ if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
     --entitlements "$TAURI/entitlements.plist" "$TAURI/binaries/sidecar/arslan-server"
 
   step "    signing the listener"
-  # No entitlements: a non-sandboxed Developer ID app was MEASURED recording
-  # with none, and audio-input cannot be embedded by plain Developer ID signing
-  # anyway. Hardened runtime and a timestamp are what notarization wants.
+  # Hardened runtime blocks microphone input without audio-input. Keep it in
+  # entitlements-audio.plist so the voice helpers never inherit the sidecar's
+  # disable-library-validation exemption.
   codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp --options runtime \
+    --entitlements "$TAURI/entitlements-audio.plist" \
     "$TAURI/binaries/listen/arslan-listen"
 
   codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp --options runtime \
+    --entitlements "$TAURI/entitlements-audio.plist" \
+    "$TAURI/binaries/listen/arslan-voice"
+else
+  step "    ad-hoc signing the listener with audio-input entitlement"
+  codesign --force --sign - \
+    --entitlements "$TAURI/entitlements-audio.plist" \
+    "$TAURI/binaries/listen/arslan-listen"
+
+  codesign --force --sign - \
+    --entitlements "$TAURI/entitlements-audio.plist" \
     "$TAURI/binaries/listen/arslan-voice"
 fi
 
@@ -270,6 +285,28 @@ if [ -n "$(find "$APP_PATH" \( -name '*.db' -o -name '*.sqlite' -o -name '*.sqli
   echo "ERROR: a database file ended up inside $APP.app" >&2
   exit 1
 fi
+
+if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+  codesign --force --sign - --entitlements "$TAURI/entitlements-audio.plist" "$APP_PATH"
+fi
+
+# Hardened Runtime blocks microphone access unless Arslan.app, arslan-voice, and
+# arslan-listen all carry com.apple.security.device.audio-input = true (and none
+# inherit disable-library-validation from the sidecar). Fail the build here so a
+# bundle missing this entitlement can never be wrapped into a DMG or released.
+"$ROOT/.venv/bin/python" - "$APP_PATH" "$HERE" <<'PYCHECK' || exit 1
+import pathlib, sys
+sys.path.insert(0, sys.argv[2])
+import fresh_install_check as fic
+c = fic.Checks()
+fic.check_audio_entitlements(pathlib.Path(sys.argv[1]), c)
+for p in c.passes:
+    print(f"     PASS  {p}")
+if c.failures:
+    for f in c.failures:
+        print(f"ERROR: {f}", file=sys.stderr)
+    sys.exit(1)
+PYCHECK
 
 # The launch clip, for the same reason and in the opposite direction: it must
 # be PRESENT. A missing clip is the one defect in this feature that produces no

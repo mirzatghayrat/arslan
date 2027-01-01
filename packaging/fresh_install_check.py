@@ -217,6 +217,117 @@ def _codesign_info(path: pathlib.Path) -> dict[str, str]:
     return info if out.returncode == 0 else {}
 
 
+AUDIO_INPUT_ENTITLEMENT = "com.apple.security.device.audio-input"
+DISABLE_LIB_VALIDATION_ENTITLEMENT = "com.apple.security.cs.disable-library-validation"
+
+
+def _parse_codesign_text_entitlements(text: str) -> dict[str, object]:
+    """Parse macOS `codesign -d --entitlements -` indented `[Dict]` output."""
+    lines = [(len(ln) - len(ln.lstrip("\t")), ln.strip()) for ln in text.splitlines() if ln.strip()]
+    if not lines or lines[0][1] != "[Dict]":
+        return {}
+
+    def parse_value(idx: int) -> tuple[object, int]:
+        indent, tag = lines[idx]
+        if tag.startswith("[Bool] "):
+            val = tag[len("[Bool] "):].strip().lower()
+            return (True if val == "true" else False if val == "false" else val), idx + 1
+        if tag.startswith("[String] "):
+            return tag[len("[String] "):], idx + 1
+        if tag.startswith("[Int] "):
+            raw = tag[len("[Int] "):].strip()
+            try:
+                return int(raw), idx + 1
+            except ValueError:
+                return raw, idx + 1
+        if tag == "[Array]":
+            items: list[object] = []
+            idx += 1
+            while idx < len(lines) and lines[idx][0] > indent:
+                item, idx = parse_value(idx)
+                items.append(item)
+            return items, idx
+        if tag == "[Dict]":
+            return parse_dict(idx)
+        return tag, idx + 1
+
+    def parse_dict(idx: int) -> tuple[dict[str, object], int]:
+        indent = lines[idx][0]
+        result: dict[str, object] = {}
+        idx += 1
+        while idx < len(lines) and lines[idx][0] > indent:
+            key_indent, line = lines[idx]
+            if not line.startswith("[Key] "):
+                idx += 1
+                continue
+            key = line[len("[Key] "):]
+            idx += 1
+            if idx < len(lines) and lines[idx][0] == key_indent and lines[idx][1] == "[Value]":
+                idx += 1
+                if idx < len(lines) and lines[idx][0] > key_indent:
+                    val, idx = parse_value(idx)
+                    result[key] = val
+        return result, idx
+
+    parsed, _ = parse_dict(0)
+    return parsed
+
+
+def _parse_codesign_entitlements(raw: bytes) -> dict[str, object]:
+    """Parse entitlements from XML plist or `[Dict]` text output; {} if empty/unreadable."""
+    if not raw or not raw.strip():
+        return {}
+    xml_start = raw.find(b"<?xml")
+    if xml_start == -1:
+        xml_start = raw.find(b"<plist")
+    if xml_start != -1:
+        try:
+            loaded = plistlib.loads(raw[xml_start:])
+            return loaded if isinstance(loaded, dict) else {}
+        except Exception:  # noqa: BLE001 — unreadable blob reported as empty
+            return {}
+    return _parse_codesign_text_entitlements(raw.decode("utf-8", errors="replace"))
+
+
+def _codesign_entitlements(path: pathlib.Path) -> dict[str, object]:
+    """Read embedded entitlements via `codesign -d --entitlements -` (XML or `[Dict]`)."""
+    for args in (
+        ["codesign", "-d", "--entitlements", "-", "--xml", str(path)],
+        ["codesign", "-d", "--entitlements", "-", str(path)],
+    ):
+        out = subprocess.run(args, capture_output=True)
+        if out.returncode == 0 and out.stdout.strip():
+            parsed = _parse_codesign_entitlements(out.stdout)
+            if parsed:
+                return parsed
+    return {}
+
+
+def check_audio_entitlements(app: pathlib.Path, c: Checks) -> None:
+    """Hardened Runtime blocks microphone access unless the app and both voice
+    helpers carry `com.apple.security.device.audio-input = true`. None of the
+    three may inherit the sidecar's `disable-library-validation` exemption."""
+    targets = [
+        ("Arslan.app", app),
+        ("arslan-voice", app / "Contents/Resources/listen/arslan-voice"),
+        ("arslan-listen", app / "Contents/Resources/listen/arslan-listen"),
+    ]
+    for label, target in targets:
+        if not c.ok(target.exists(), f"{label} ships inside the app", str(target)):
+            continue
+        ents = _codesign_entitlements(target)
+        c.ok(
+            ents.get(AUDIO_INPUT_ENTITLEMENT) is True,
+            f"{label} carries {AUDIO_INPUT_ENTITLEMENT} = true",
+            f"entitlements were {ents!r}",
+        )
+        c.ok(
+            DISABLE_LIB_VALIDATION_ENTITLEMENT not in ents,
+            f"{label} does not carry {DISABLE_LIB_VALIDATION_ENTITLEMENT}",
+            f"entitlements were {ents!r}",
+        )
+
+
 def check_notices(app: pathlib.Path, c: Checks) -> None:
     """A5 (0.1.63): the third-party notices and Arslan's own licence ship inside the app, the same files as in
     the repository (tauri.conf.json's bundle resources put them there)."""
@@ -876,6 +987,7 @@ def main() -> int:
     check_bridge(app, c)
     check_cat(app, c)
     check_ear(app, c)
+    check_audio_entitlements(app, c)
 
     home = pathlib.Path(tempfile.mkdtemp(prefix="arslan-fresh-"))
     proc = None
