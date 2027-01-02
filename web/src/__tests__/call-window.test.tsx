@@ -669,3 +669,55 @@ describe("whose work it is", () => {
     expect(useCall.getState().run).toBeNull();
   });
 });
+
+describe("state transitions and elapsed timer", () => {
+  it("distinguishes thinking from working, never jumps back to listening before speech, and shows elapsed time after 3 s in window and strip", async () => {
+    render(<><App /><CallStrip /></>);
+    await start();
+    const full = () => screen.getByTestId("call-window");
+    const strip = () => screen.getByTestId("call-strip");
+
+    // 1. User finishes speaking -> immediately 'think', never 'listen'
+    line({ t: "final", text: "check the tests" });
+    expect(full()).toHaveAttribute("data-mode", "think");
+    expect(strip()).toHaveAttribute("data-mode", "think");
+    expect(screen.getByTestId("call-words")).toHaveTextContent("call.think");
+    expect(screen.queryByTestId("call-elapsed")).toBeNull();
+    expect(screen.queryByTestId("call-strip-elapsed")).toBeNull();
+
+    // 2. Model starts thinking/streaming (no tool step yet) -> stays 'think'
+    frames({ type: "stream_start", run_id: 42 });
+    expect(full()).toHaveAttribute("data-mode", "think");
+    expect(strip()).toHaveAttribute("data-mode", "think");
+
+    // 3. Past 3 s -> elapsed time appears in both full window and strip
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    expect(screen.getByTestId("call-elapsed")).toHaveTextContent("call.elapsed");
+    expect(screen.getByTestId("call-strip-elapsed")).toHaveTextContent("call.elapsed");
+
+    // 4. Tool step runs -> switches to 'work' with step text, elapsed timer stays visible
+    frames({ type: "tool_call", tool: "read_file", why: "Reading the test log" });
+    expect(full()).toHaveAttribute("data-mode", "work");
+    expect(strip()).toHaveAttribute("data-mode", "work");
+    expect(screen.getByTestId("call-words")).toHaveTextContent("Reading the test log");
+    expect(screen.getByTestId("call-elapsed")).toBeInTheDocument();
+    expect(screen.getByTestId("call-strip-elapsed")).toBeInTheDocument();
+
+    // 5. Tool finishes and stream_end arrives before TTS starts -> stays 'think', never jumps back to 'listen'
+    frames({ type: "tool_result", tool: "read_file", ok: true }, { type: "stream_end", message_id: 99 });
+    expect(full()).toHaveAttribute("data-mode", "think");
+    expect(strip()).toHaveAttribute("data-mode", "think");
+
+    // 6. Audio starts -> 'say' and elapsed timer clears; quiet -> back to 'listen'
+    line({ t: "words", n: 1, s: 1, text: "All green." });
+    line({ t: "speaking", n: 1, s: 1 });
+    expect(full()).toHaveAttribute("data-mode", "say");
+    expect(strip()).toHaveAttribute("data-mode", "say");
+    expect(screen.queryByTestId("call-elapsed")).toBeNull();
+    expect(screen.queryByTestId("call-strip-elapsed")).toBeNull();
+
+    line({ t: "quiet" });
+    expect(full()).toHaveAttribute("data-mode", "listen");
+    expect(strip()).toHaveAttribute("data-mode", "listen");
+  });
+});

@@ -1,6 +1,6 @@
 /** What a call is, from the lines it gets: the window only shows this (docs/specs/2026-12-23-voice.md, 5 to 6a). */
 import { describe, expect, it } from "vitest";
-import { begun, isGoodbye, modeOf, onLine, onTick, unspoken, type Call, type Step } from "../call/machine";
+import { AWAIT_SPEECH_MS, begun, isGoodbye, modeOf, onLine, onTick, unspoken, type Call, type Step } from "../call/machine";
 import type { Line } from "../lib/voiceLine";
 
 const T0 = 1_000_000;
@@ -101,8 +101,32 @@ describe("what is shown", () => {
   it("a card that waits stands before the work, and his words before both", () => {
     expect(modeOf(open, { working: true, waiting: true })).toBe("wait");
     expect(modeOf(open, { working: true, waiting: false })).toBe("work");
+    expect(modeOf(open, { working: true, waiting: false, stepping: false })).toBe("think");
+    expect(modeOf(open, { working: true, waiting: false, stepping: true })).toBe("work");
     expect(modeOf(after([{ t: "partial", text: "hi" }], open), { working: true, waiting: true })).toBe("hear");
     expect(modeOf(begun("c", T0), { working: true, waiting: false })).toBe("connect");
+  });
+  it("never falls back to listening between final and first speech, and releases if a turn ends silent", () => {
+    const sent = after([{ t: "final", text: "check the log" }], open, T0);
+    // Right after final, before turn.working turns true: stays in think, never listen.
+    expect(modeOf(sent, REST)).toBe("think");
+    // While the turn streams with no tool step: think; with a tool step: work.
+    expect(modeOf(sent, { working: true, waiting: false, stepping: false })).toBe("think");
+    expect(modeOf(sent, { working: true, waiting: false, stepping: true })).toBe("work");
+    // After stream_end (working=false) while TTS is still preparing: stays in think.
+    let call = sent;
+    const mid = onTick(call, false, T0 + 1000);
+    if ("end" in mid) throw new Error("unexpected end");
+    call = mid.call;
+    expect(modeOf(call, REST)).toBe("think");
+    // Once speech starts, enters say; once quiet, returns to listen.
+    const spoken = after([{ t: "speaking", n: 1, s: 1 }], call, T0 + 2000);
+    expect(modeOf(spoken, REST)).toBe("say");
+    expect(modeOf(after([{ t: "quiet" }], spoken, T0 + 4000), REST)).toBe("listen");
+    // If a turn ends silently with no speaking event, onTick releases back to listen after AWAIT_SPEECH_MS.
+    const silent = onTick(call, false, T0 + 1000 + AWAIT_SPEECH_MS);
+    if ("end" in silent) throw new Error("unexpected end");
+    expect(modeOf(silent.call, REST)).toBe("listen");
   });
 });
 

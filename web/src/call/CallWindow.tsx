@@ -21,31 +21,65 @@ import { loud, useCall, waits } from './store';
 import './call.css';
 
 const SHAPE_OF: Record<Mode, Shape> = {
-  connect: SHAPE.connect, say: SHAPE.say, hear: SHAPE.listen, wait: SHAPE.wait, work: SHAPE.work, deaf: SHAPE.mute,
-  mute: SHAPE.mute, unclear: SHAPE.listen, listen: SHAPE.listen, quiet: SHAPE.listen,
+  connect: SHAPE.connect, say: SHAPE.say, hear: SHAPE.listen, wait: SHAPE.wait, work: SHAPE.work, think: SHAPE.work,
+  deaf: SHAPE.mute, mute: SHAPE.mute, unclear: SHAPE.listen, listen: SHAPE.listen, quiet: SHAPE.listen,
 };
 /** A step stays this long. When they come faster the newest is shown next, never an old one as the current one. */
 const STEP_MS = 2000;
+/** Show elapsed thinking/working time once a turn has waited past 3 s. */
+const ELAPSED_SHOW_S = 3;
 
-function useMode(call: Call): Mode {
-  const working = useArslanStore((s) => s.thinking || s.streaming);
-  return modeOf(call, { working, waiting: useArslanStore(waits) });
+function formatElapsed(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-/** What Arslan is doing now, in the words of its step. */
-function useStep(): string {
+/** What Arslan is doing right now, or empty when no tool step is running (thinking / waiting for speech). */
+function useRunningStep(): string {
   const { t } = useTranslation();
   const steps = useArslanStore((s) => s.activitySteps);
   const step = [...steps].reverse().find((x) => x.kind !== 'note' && x.status === 'running');
   const entry = [...fromSteps(steps)].reverse().find((e) => e.kind === 'tool' && e.status === 'running');
-  const now = step?.why || (entry ? stepWords(entry, t) : '');
+  return step?.why || (entry ? stepWords(entry, t) : '');
+}
+
+function useMode(call: Call, stepping: boolean): Mode {
+  const working = useArslanStore((s) => s.thinking || s.streaming);
+  return modeOf(call, { working, waiting: useArslanStore(waits), stepping });
+}
+
+/** Throttled step label while working; resets once work ends so an earlier turn's step never flashes. */
+function useStep(active: boolean, now: string): string {
+  const { t } = useTranslation();
   const [shown, setShown] = useState({ words: now, at: 0 });
   useEffect(() => {
+    if (!active) {
+      if (shown.words) setShown({ words: '', at: 0 });
+      return;
+    }
     if (!now || now === shown.words) return;
     const wait = setTimeout(() => setShown({ words: now, at: Date.now() }), Math.max(0, shown.at + STEP_MS - Date.now()));
     return () => clearTimeout(wait);
-  }, [now, shown]);
-  return shown.words || t('call.work');
+  }, [active, now, shown]);
+  return shown.words || now || t('call.work');
+}
+
+/** Elapsed time while thinking or working (stays continuous across think <-> work; updates under reduced motion too). */
+function useElapsed(active: boolean, since: number | null): string {
+  const [startedAt, setStartedAt] = useState<number | null>(() => (active ? since ?? Date.now() : null));
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) {
+      setStartedAt(null);
+      return;
+    }
+    setStartedAt((prev) => prev ?? (since ?? Date.now()));
+    setNow(Date.now());
+    const each = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(each);
+  }, [active, since]);
+  if (!active || startedAt === null) return '';
+  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  return seconds >= ELAPSED_SHOW_S ? formatElapsed(seconds) : '';
 }
 
 /** The reply that is being read out, or the last one, when a part of it is only on the screen. */
@@ -144,21 +178,28 @@ function WrongWords({ n }: { n: number }) {
     }); }}>{t('call.wrong')}</button>;
 }
 
-function Caption({ call, mode }: { call: Call; mode: Mode }) {
+function Caption({ call, mode, runningStep, elapsed }: { call: Call; mode: Mode; runningStep: string; elapsed: string }) {
   const { t } = useTranslation();
-  const step = useStep();
+  const busy = mode === 'work' || mode === 'think';
+  const step = useStep(mode === 'work', runningStep);
+  const note = useNote(call, mode);
   const said = call.said.text, his = call.his.at(-1);
   let big: ReactNode = <span className="call-dim">{t(`call.${mode}`)}</span>;
   if (mode === 'hear') big = call.partial;
   else if (mode === 'work') big = <span key={step} className="call-step">{step}</span>;
+  else if (mode === 'think') big = <span className="call-step">{t('call.think')}</span>;
   else if ((mode === 'say' || mode === 'listen' || mode === 'wait') && said.length) {
     big = said.map((sentence, i) => <span key={`${call.said.n}:${sentence}:${i}`} className="call-sentence">{sentence}</span>);
   }
   return (
     <div className="call-caption" data-mode={mode} aria-live="polite">
-      <p className="call-his">{mode !== 'hear' && his?.text}{mode === 'work' && his && <WrongWords n={his.n} />}</p>
+      <p className="call-his">{mode !== 'hear' && his?.text}{busy && his && <WrongWords n={his.n} />}</p>
       <p className="call-big" data-testid="call-words">{big}</p>
-      <p className="call-note" data-testid="call-note">{useNote(call, mode)}</p>
+      <p className="call-note" data-testid="call-note">
+        {note}
+        {note && elapsed ? ' · ' : ''}
+        {elapsed && <span className="tabular-nums" data-testid="call-elapsed">{t('call.elapsed', { time: elapsed })}</span>}
+      </p>
     </div>
   );
 }
@@ -189,7 +230,9 @@ export function CallWindow() {
 
 function Full({ call }: { call: Call }) {
   const { t } = useTranslation();
-  const mode = useMode(call);
+  const runningStep = useRunningStep();
+  const mode = useMode(call, Boolean(runningStep));
+  const elapsed = useElapsed(mode === 'work' || mode === 'think', call.awaiting);
   const waiting = useArslanStore(waits);
   const text = useUnspoken(call);
   const root = useRef<HTMLDivElement>(null);
@@ -224,7 +267,7 @@ function Full({ call }: { call: Call }) {
           <CardsInFront className="call-cards" />
           {!waiting && text && <OnScreen text={text} />}
         </div>
-        <Caption call={call} mode={mode} />
+        <Caption call={call} mode={mode} runningStep={runningStep} elapsed={elapsed} />
       </div>
       <EarOffer call={call} />
       <footer className="call-foot"><Microphone call={call} words /><span className="flex-1" /><Buttons place="window" /></footer>
@@ -240,8 +283,10 @@ export function CallStrip({ floating }: { floating?: boolean }) {
 
 function Strip({ call, floating }: { call: Call; floating?: boolean }) {
   const { t } = useTranslation();
-  const mode = useMode(call);
-  const step = useStep();
+  const runningStep = useRunningStep();
+  const mode = useMode(call, Boolean(runningStep));
+  const step = useStep(mode === 'work', runningStep);
+  const elapsed = useElapsed(mode === 'work' || mode === 'think', call.awaiting);
   const note = useNote(call, mode);
   return (
     <>
@@ -251,7 +296,16 @@ function Strip({ call, floating }: { call: Call; floating?: boolean }) {
       <button type="button" className="call-lens" data-testid="call-lens" tabIndex={mode === 'say' ? 0 : -1} aria-label={t('call.noteStop')}
         onClick={() => { if (mode === 'say') useCall.getState().stopSpeaking(); }}><Field small mode={mode} /></button>
       <div className="call-row">
-        <div className="call-state" aria-live="polite"><b>{mode === 'work' ? step : t(`call.${mode}`)}</b>{note && <span className="call-dim">{note}</span>}</div>
+        <div className="call-state" aria-live="polite">
+          <b>{mode === 'work' ? step : t(`call.${mode}`)}</b>
+          {(note || elapsed) && (
+            <span className="call-dim">
+              {note}
+              {note && elapsed ? ' · ' : ''}
+              {elapsed && <span className="tabular-nums" data-testid="call-strip-elapsed">{t('call.elapsed', { time: elapsed })}</span>}
+            </span>
+          )}
+        </div>
         <Microphone call={call} /><Buttons place={floating ? undefined : 'chat'} />
       </div>
     </div>

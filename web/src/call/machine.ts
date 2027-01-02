@@ -22,6 +22,8 @@ export interface Call {
   partial: string;
   his: Sentence[];                                   // what he said, less what he took back before anything read it
   last: number;                                      // the number of the last one, taken back or not
+  awaiting: number | null;                           // his sentence went out; stays set until speech starts or the turn ends silent
+  awaitingIdleAt: number | null;                     // when the turn went idle while still awaiting speech (bounds silent turns)
   speaking: boolean;
   said: { n: number; text: string[] };               // the sentences of the speech he hears or last heard
   onScreen: 'code' | 'held' | null;                  // one of them says that something is only on the screen: code, or a line held back
@@ -35,7 +37,8 @@ export interface Call {
 }
 
 export const begun = (conversationId: string, now: number, id = now): Call => ({
-  id, conversationId, on: false, since: now, muted: false, deaf: false, partial: '', his: [], last: id, speaking: false,
+  id, conversationId, on: false, since: now, muted: false, deaf: false, partial: '', his: [], last: id,
+  awaiting: null, awaitingIdleAt: null, speaking: false,
   said: { n: 0, text: [] }, onScreen: null, words: {}, note: null, wrong: null, failures: 0, quietAt: now, asked: false, bye: null,
 });
 
@@ -70,7 +73,8 @@ export function onLine(call: Call, line: Line, now: number): Step {
       if (!text || heard.bye) return { call: { ...call, partial: '' } };
       const said = { n: Math.max(now, call.last + 1), text };
       const next = { ...call, ...heard, partial: '', his: [...call.his, said], last: said.n, wrong: null, onScreen: null, said: { n: call.said.n, text: [] } };
-      return isGoodbye(text) ? { call: { ...next, bye: 'his' }, bye: true } : { call: next, send: said };
+      return isGoodbye(text) ? { call: { ...next, bye: 'his', awaiting: null, awaitingIdleAt: null }, bye: true }
+        : { call: { ...next, awaiting: call.awaiting ?? now, awaitingIdleAt: null }, send: said };
     }
     case 'words': {
       const words = Object.fromEntries(Object.entries(call.words).filter(([k]) => Number(k.split(':')[0]) >= call.said.n));
@@ -81,18 +85,18 @@ export function onLine(call: Call, line: Line, now: number): Step {
       const before = line.n === call.said.n ? call.said.text : [];
       // A sentence that broke off is said once more, whole.
       const text = !word || before.at(-1) === word.text ? before : [...before, word.text].slice(-SHOWN);
-      return { call: { ...call, speaking: true, quietAt: now, said: { n: line.n, text }, onScreen: call.onScreen === 'held' ? 'held' : word?.screen ?? call.onScreen } };
+      return { call: { ...call, speaking: true, awaiting: null, awaitingIdleAt: null, quietAt: now, said: { n: line.n, text }, onScreen: call.onScreen === 'held' ? 'held' : word?.screen ?? call.onScreen } };
     }
     case 'quiet':
-      return call.bye ? leave(call.bye) : { call: { ...call, speaking: false, quietAt: now } };
+      return call.bye ? leave(call.bye) : { call: { ...call, speaking: false, awaiting: null, awaitingIdleAt: null, quietAt: now } };
     case 'stopped':
-      return { call: { ...call, speaking: false, quietAt: now } };
+      return { call: { ...call, speaking: false, awaiting: null, awaitingIdleAt: null, quietAt: now } };
     case 'state':
       // Only his click on mute says that he is there; what the device does holds no call open.
       return { call: { ...call,
         ...(line.muted === undefined ? {} : { quietAt: now, muted: line.muted, partial: line.muted ? '' : call.partial }),
         // Without the device what he was saying goes no further.
-        ...(line.hearing === undefined ? {} : { deaf: !line.hearing, failures: 0, ...(line.hearing ? {} : { partial: '' }) }) } };
+        ...(line.hearing === undefined ? {} : { deaf: !line.hearing, failures: 0, ...(line.hearing ? {} : { partial: '', awaiting: null, awaitingIdleAt: null }) }) } };
     case 'notice':
       return { call: { ...call, note: NOTES[line.code] ?? 'google' } };
     case 'hangup':
@@ -105,7 +109,7 @@ export function onLine(call: Call, line: Line, now: number): Step {
       if (line.code === 'recognition-failed') return { call: { ...call, failures: call.failures + 1 } };
       // Of this speech no sentence could be made: it is over, and there will be no `quiet`.
       if (line.code === 'no-voice') return call.bye ? leave(call.bye)
-        : { call: { ...call, speaking: false, quietAt: now, note: 'unspoken' } };
+        : { call: { ...call, speaking: false, awaiting: null, awaitingIdleAt: null, quietAt: now, note: 'unspoken' } };
       return { call };
     }
     default:
@@ -119,6 +123,8 @@ const sounds = (call: Call) => call.speaking && !call.deaf;
 const unclear = (call: Call) => call.failures >= UNCLEAR_AFTER;
 
 const IDLE_MS = 3 * 60_000, ANSWER_MS = 20_000, BYE_MS = 8_000;
+/** How long after a turn finishes without audio before returning to listening (above TTS's 6 s first-chunk timeout). */
+export const AWAIT_SPEECH_MS = 8_000;
 
 /** Nobody speaks and nothing is being done: he is asked, and then it hangs up. Not while he is muted (rule 5). When he is not
  *  heard he is not asked, since his answer would not be heard either. */
@@ -127,7 +133,13 @@ export function onTick(call: Call, busy: boolean, now: number): { call: Call; sa
   if (call.bye) return now - call.quietAt > BYE_MS && !speaking ? leave(call.bye) : { call };
   if (!call.on || busy || call.muted || speaking) {
     // While he is being asked it speaks: that question stands.
-    return { call: call.on ? { ...call, quietAt: now, asked: call.asked && speaking } : call };
+    const next = call.on ? { ...call, quietAt: now, asked: call.asked && speaking, ...(busy && call.awaitingIdleAt !== null ? { awaitingIdleAt: null } : {}) } : call;
+    return { call: next };
+  }
+  if (call.awaiting !== null) {
+    if (call.awaitingIdleAt === null) return { call: { ...call, awaitingIdleAt: now } };
+    if (now - call.awaitingIdleAt < AWAIT_SPEECH_MS) return { call };
+    call = { ...call, awaiting: null, awaitingIdleAt: null };
   }
   const quiet = now - call.quietAt;
   if (quiet > (call.asked ? ANSWER_MS : IDLE_MS) && (call.deaf || unclear(call))) return { call: { ...call, bye: 'unheard', quietAt: now }, say: 'cant_hear' };
@@ -136,16 +148,17 @@ export function onTick(call: Call, busy: boolean, now: number): { call: Call; sa
   return { call };
 }
 
-export type Mode = 'connect' | 'say' | 'hear' | 'wait' | 'work' | 'deaf' | 'mute' | 'unclear' | 'listen' | 'quiet';
+export type Mode = 'connect' | 'say' | 'hear' | 'wait' | 'work' | 'think' | 'deaf' | 'mute' | 'unclear' | 'listen' | 'quiet';
 
 /** The one thing the window says the call is doing. */
-export function modeOf(call: Call, turn: { working: boolean; waiting: boolean }): Mode {
+export function modeOf(call: Call, turn: { working: boolean; waiting: boolean; stepping?: boolean }): Mode {
   if (!call.on) return 'connect';
   if (sounds(call)) return 'say';
   if (call.partial.trim()) return 'hear';
   if (turn.waiting) return 'wait';
-  if (turn.working) return 'work';
+  if (turn.working) return turn.stepping === false ? 'think' : 'work';
   if (call.deaf) return 'deaf';
+  if (call.awaiting !== null) return 'think';
   if (call.muted) return 'mute';
   if (unclear(call)) return 'unclear';
   return call.asked ? 'quiet' : 'listen';

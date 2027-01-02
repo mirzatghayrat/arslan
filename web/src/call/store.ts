@@ -184,7 +184,7 @@ export const useCall = create<CallState>((set, get) => {
       const call = get().call;
       if (!call) return;
       if (how !== 'dropped') return set({ call: { ...call, wrong: how } });
-      set({ call: { ...call, his: call.his.filter((said) => said.n !== n), wrong: null } });
+      set({ call: { ...call, his: call.his.filter((said) => said.n !== n), wrong: null, ...(busy() ? {} : { awaiting: null, awaitingIdleAt: null }) } });
     },
     setPlace: (place) => { keep(PLACE, place, () => localStorage); set({ place }); },
     forget: () => { if (get().ended) set({ ended: null }); },
