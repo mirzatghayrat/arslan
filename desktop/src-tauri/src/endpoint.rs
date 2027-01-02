@@ -44,9 +44,17 @@ impl Endpointer {
 
     /// Something was said, and nothing has been said for `silence_ms`.
     pub fn should_end(&self, now_ms: u64) -> bool {
+        self.pause_ms(now_ms).is_some()
+    }
+
+    /// How many milliseconds of silence passed since the last voice peak when ready to end.
+    pub fn pause_ms(&self, now_ms: u64) -> Option<u64> {
         match (self.has_text, self.last_voice_ms) {
-            (true, Some(t)) => now_ms.saturating_sub(t) >= self.silence_ms,
-            _ => false,
+            (true, Some(t)) => {
+                let elapsed = now_ms.saturating_sub(t);
+                (elapsed >= self.silence_ms).then_some(elapsed)
+            }
+            _ => None,
         }
     }
 
@@ -84,6 +92,8 @@ mod tests {
             e.should_end(1_400),
             "900 ms of silence after the last voice"
         );
+        assert_eq!(e.pause_ms(1_400), Some(900));
+        assert_eq!(e.pause_ms(1_300), None);
     }
 
     #[test]

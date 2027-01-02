@@ -84,11 +84,17 @@ pub fn parse_helper_line(s: &str) -> HelperLine {
 /// Feed one line into the endpointer. Returns true when `end_utterance`
 /// should be written — at most once per armed request: after it fires, the
 /// endpointer is put into a state that cannot fire again until `Ready`.
+#[cfg(test)]
 pub fn drive(ep: &mut Endpointer, line: &HelperLine, now_ms: u64) -> bool {
+    drive_pause(ep, line, now_ms).is_some()
+}
+
+/// Like `drive`, returning the measured silence duration in ms when `end_utterance` fires.
+pub fn drive_pause(ep: &mut Endpointer, line: &HelperLine, now_ms: u64) -> Option<u64> {
     match line {
         HelperLine::Ready => {
             ep.reset();
-            false
+            None
         }
         HelperLine::Partial(t) => {
             ep.on_partial(t, now_ms);
@@ -105,19 +111,19 @@ pub fn drive(ep: &mut Endpointer, line: &HelperLine, now_ms: u64) -> bool {
         // sentence into a turn that had already moved on.
         HelperLine::Muted => {
             ep.reset();
-            false
+            None
         }
-        HelperLine::Final(_) | HelperLine::Other => false,
+        HelperLine::Final(_) | HelperLine::Other => None,
     }
 }
 
-fn fire_if_due(ep: &mut Endpointer, now_ms: u64) -> bool {
-    if ep.should_end(now_ms) {
+fn fire_if_due(ep: &mut Endpointer, now_ms: u64) -> Option<u64> {
+    if let Some(pause_ms) = ep.pause_ms(now_ms) {
         // Consume: no second fire until the helper re-arms.
         ep.reset();
-        true
+        Some(pause_ms)
     } else {
-        false
+        None
     }
 }
 
@@ -170,13 +176,14 @@ pub fn pump<R: Read, W: Write + Send + 'static>(
             continue;
         }
         let now = t0.elapsed().as_millis() as u64;
-        if drive(&mut ep, &parse_helper_line(&line), now) {
+        if let Some(pause_ms) = drive_pause(&mut ep, &parse_helper_line(&line), now) {
             // Upgrade only for this one write, then let the temporary Arc
             // drop immediately — holding it any longer than this statement
             // would recreate the bug this function exists to fix.
             if let Some(s) = stdin.upgrade() {
                 let _ = write_cmd(&s, "end_utterance");
             }
+            emit(format!(r#"{{"t":"paused","ms":{pause_ms}}}"#));
         }
         emit(line);
     }
