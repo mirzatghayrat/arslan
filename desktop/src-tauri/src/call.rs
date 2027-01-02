@@ -114,7 +114,7 @@ impl Line {
 /// Whether the server has to hear this line of the helper. What he said goes in as his message, through the page.
 pub fn goes_up(line: &str) -> bool {
     match kind(line).as_deref() {
-        Some("speaking" | "quiet" | "stopped" | "waited" | "ended") => true,
+        Some("speaking" | "quiet" | "stopped" | "waited" | "paused" | "ended") => true,
         Some("state") => line.contains("\"secondEar\""), // the server keeps the log
         _ => false,
     }
@@ -264,6 +264,7 @@ mod tests {
             r#"{"t":"quiet"}"#,
             r#"{"t":"stopped","n":1,"s":2,"dropped":1,"by":"voice"}"#,
             r#"{"t":"waited","ms":120,"took":310}"#,
+            r#"{"t":"paused","ms":912}"#,
             r#"{"t":"state","secondEar":false}"#,
             r#"{"t":"ended"}"#,
         ] {

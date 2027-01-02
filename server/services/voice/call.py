@@ -76,6 +76,42 @@ _READS = {"zh": ("CJK", "IDEOGRAPHIC"), "ja": ("CJK", "IDEOGRAPHIC", "HIRAGANA",
 _FOLDED = frozenset(table["stream_working_notes"] for table in runtime_messages.MESSAGES.values())
 
 
+@dataclass
+class _TurnTiming:
+    """Per-turn stage latencies in milliseconds (numbers and flags only, never text)."""
+    pause_ms: int | None = None
+    paused_at: float | None = None
+    ear_wait_ms: int | None = None
+    ear_took_ms: int | None = None
+    has_waited: bool = False
+    followup: bool = False
+    req_sent_at: float | None = None
+    first_token_ms: int | None = None
+    first_sentence_at: float | None = None
+    first_speech_n: int | None = None
+    tts_ms: int | None = None
+    first_audio_ms: int | None = None
+    total_ms: int | None = None
+
+    def has_data(self) -> bool:
+        return self.req_sent_at is not None and any(v is not None for v in (
+            self.pause_ms, self.ear_wait_ms, self.ear_took_ms,
+            self.first_token_ms, self.tts_ms, self.first_audio_ms, self.total_ms,
+        ))
+
+    def to_dict(self) -> dict[str, int | bool | None]:
+        return {
+            "pause_ms": self.pause_ms,
+            "ear_wait_ms": self.ear_wait_ms,
+            "ear_took_ms": self.ear_took_ms,
+            "first_token_ms": self.first_token_ms,
+            "tts_ms": self.tts_ms,
+            "first_audio_ms": self.first_audio_ms,
+            "total_ms": self.total_ms,
+            "followup": self.followup,
+        }
+
+
 @dataclass(eq=False)
 class _Said:
     """A sentence of speech `n`, the `i`-th of the call; without text, the end of that speech."""
@@ -131,6 +167,10 @@ class Call:
         self.made: set[int] = set()                                  # the speeches that have a sentence
         self.began: dict[int, float] = {}                            # and when he began to hear each
         self.waits: list[list[int | None]] = []                      # what the second ear cost, a sentence each: `heard`
+        self.timings: list[dict[str, int | bool | None]] = []        # per-turn stage latencies in ms (numbers/flags only)
+        self._timing: _TurnTiming | None = None
+        self._run_step = 0
+        self._run_had_tool = False
         self.moved = asyncio.Event()
         self.due: list[tuple] = []                                   # a long text on its way through the gate, and what came after it
         self.passing: asyncio.Task | None = None
@@ -153,7 +193,8 @@ class Call:
         self.out.put_nowait(None)
         if _call is self:
             _call = None
-        kept = {k: v for k, v in (("second_ear", self.waits), ("not_said", self.not_said),
+        self._flush_timing()
+        kept = {k: v for k, v in (("second_ear", self.waits), ("timings", self.timings), ("not_said", self.not_said),
                                  ("too_long", self.too_long + self.gate.met), (self.gone, 1),
                                  (self.retried_as, self.retried), ("voice_changed", int(self.changed))) if k and v}
         if kept:                                                     # with the conversation, and gone with it; numbers only
@@ -205,15 +246,26 @@ class Call:
             if not self.folded:
                 self._take_back()
             self._end()
-        elif kind in ("tool_call", "stream_end", "error", "run_cancelled"):
+        elif kind == "tool_call":
+            self._run_had_tool = True
             self._end()
+        elif kind in ("stream_end", "error", "run_cancelled"):
+            self._end()
+
+    def _flush_timing(self) -> None:
+        if self._timing is not None and self._timing.has_data():
+            self.timings.append(self._timing.to_dict())
+        self._timing = None
 
     def _turn(self, run: int | None) -> None:
         if run == self.run:
             return
         self._end()
+        if self._timing is not None and self._timing.req_sent_at is not None:
+            self._flush_timing()
         self.too_long += self.gate.met
         self.run, self.gate, self.written, self.hold = run, self._gate(), set(), False
+        self._run_step, self._run_had_tool = 0, False
         self.line_turns += 1
         if self.line_turns > 1:
             self.line = ""
@@ -222,6 +274,11 @@ class Call:
     def step(self, run: int | None) -> list[str]:
         """A step of the model is about to be asked: what it is told, and from here on it knows of a stop. Ask `caught_up` first."""
         self._turn(run)
+        self._run_step += 1
+        if self._timing is None:
+            self._timing = _TurnTiming(followup=self._run_had_tool or self._run_step > 1)
+        if self._timing.req_sent_at is None:
+            self._timing.req_sent_at = asyncio.get_running_loop().time()
         if self.hold:
             self._end()                                              # what was written without knowing of it goes
             self.hold = False
@@ -264,6 +321,8 @@ class Call:
         folded, self.folded = self.folded, False
         if folded and piece.strip() in self.written:
             return                                                   # a text from before the work stays as the reply
+        if piece and self._timing is not None and self._timing.req_sent_at is not None and self._timing.first_token_ms is None:
+            self._timing.first_token_ms = max(0, round((asyncio.get_running_loop().time() - self._timing.req_sent_at) * 1000))
         self.raw += piece
         self._through(piece)
 
@@ -324,6 +383,9 @@ class Call:
             words = runtime_messages.render("voice_on_screen", self.lang[:2])
         self.i += 1
         self.made.add(self.n)
+        if self.n not in self.apps and self._timing is not None and self._timing.first_sentence_at is None:
+            self._timing.first_sentence_at = asyncio.get_running_loop().time()
+            self._timing.first_speech_n = self.n
         said = _Said(self.n, self.i, words, screen)
         said.task = asyncio.create_task(self._sound(said))
         self.tasks.add(said.task)
@@ -420,6 +482,8 @@ class Call:
             begun = False
             while piece := await said.sound.get():
                 words = {} if begun else {"text": said.text, "screen": said.screen}
+                if not begun and self._timing is not None and self._timing.first_speech_n == said.n and self._timing.tts_ms is None and self._timing.first_sentence_at is not None:
+                    self._timing.tts_ms = max(0, round((asyncio.get_running_loop().time() - self._timing.first_sentence_at) * 1000))
                 begun = True
                 self.out.put_nowait({"c": "sound", "n": said.n, "s": s, "pcm": piece, "last": False, **words})
             if begun and piece is None and said.screen:              # another voice than the Mac's has told him
@@ -450,6 +514,8 @@ class Call:
                     self.moved.set()
                     continue
                 self.numbered[said.n, s] = said
+                if self._timing is not None and self._timing.first_speech_n == said.n and self._timing.tts_ms is None and self._timing.first_sentence_at is not None:
+                    self._timing.tts_ms = max(0, round((asyncio.get_running_loop().time() - self._timing.first_sentence_at) * 1000))
                 self.out.put_nowait({"c": "say", "n": said.n, "s": s, "text": said.text, "lang": self.lang,
                                      "screen": said.screen})
 
@@ -527,14 +593,36 @@ class Call:
             return
         if kind == "ended":
             self.close()
+        elif kind == "paused":                                       # ms of silence before end_utterance; numbers only
+            if self._timing is not None and self._timing.req_sent_at is not None:
+                self._flush_timing()
+            ms = line.get("ms")
+            self._timing = _TurnTiming(pause_ms=ms if type(ms) is int else None,
+                                       paused_at=asyncio.get_running_loop().time())
         elif kind == "waited":                                       # ms beyond the Mac's text, ms it took or None; numbers only
-            self.waits.append([v if type(v) is int else None for v in (line.get("ms"), line.get("took"))])
+            pair = [v if type(v) is int else None for v in (line.get("ms"), line.get("took"))]
+            self.waits.append(pair)
+            if self._timing is None or self._timing.has_waited or self._timing.followup:
+                self._flush_timing()
+                self._timing = _TurnTiming()
+            self._timing.ear_wait_ms, self._timing.ear_took_ms = pair[0], pair[1]
+            self._timing.has_waited = True
             self._first_half()
         elif kind == "state" and line.get("secondEar") is False:
             logger.warning("voice: the second ear is gone; the Mac's recogniser hears the rest of this call alone")
         elif kind == "speaking" and (n, s) in self.numbered:
+            now = asyncio.get_running_loop().time()
             self.reached = max(self.reached, n)
-            self.began.setdefault(n, asyncio.get_running_loop().time())
+            self.began.setdefault(n, now)
+            if self._timing is not None and self._timing.first_speech_n == n and self._timing.first_audio_ms is None:
+                if self._timing.first_sentence_at is not None:
+                    self._timing.first_audio_ms = max(0, round((now - self._timing.first_sentence_at) * 1000))
+                if self._timing.paused_at is not None and self._timing.pause_ms is not None:
+                    origin = self._timing.paused_at - self._timing.pause_ms / 1000.0
+                    self._timing.total_ms = max(0, round((now - origin) * 1000))
+                elif self._timing.req_sent_at is not None:
+                    self._timing.total_ms = max(0, round((now - self._timing.req_sent_at) * 1000))
+                self._flush_timing()
             self.told_change = self.told_change or self.numbered[n, s] is self.change
             self.free, self.freed = max(self.free, self.numbered[n, s].i + AHEAD), asyncio.get_running_loop().time()
             if n not in self.apps:
