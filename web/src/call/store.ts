@@ -32,6 +32,8 @@ interface CallState {
   stopSpeaking: () => void;
   /** What became of "Misheard, stop" for this sentence. `dropped`: nothing had read it yet, so it is gone and the work goes on. */
   wrong: (how: 'over' | 'failed' | 'dropped', n: number) => void;
+  /** Leave awaiting immediately when the active turn was explicitly stopped or aborted. */
+  clearAwaiting: () => void;
   setPlace: (place: Place) => void;
   forget: () => void;
 }
@@ -127,9 +129,15 @@ export const useCall = create<CallState>((set, get) => {
   };
 
   // Whose work it is says the server, by the number of the sentence that began it. A sentence that joined running work begins none.
-  useArslanStore.subscribe(({ activeRunId: run }, before) => {
+  // Also leave `awaiting` immediately when a turn is cancelled or fails with an error (no audio will follow).
+  useArslanStore.subscribe((s, before) => {
     const call = get().call;
-    if (!call || run == null || run === before.activeRunId || run === get().run) return;
+    if (!call) return;
+    if (call.awaiting !== null && (s.turnAbortedSeq !== before.turnAbortedSeq || (Boolean(s.error) && s.error !== before.error))) {
+      set({ call: { ...call, awaiting: null, awaitingIdleAt: null } });
+    }
+    const run = s.activeRunId;
+    if (run == null || run === before.activeRunId || run === get().run) return;
     void api.getRun(run).then((of) => {
       const now = get().call;
       if (now?.id !== call.id || useArslanStore.getState().activeRunId !== run) return;
@@ -183,8 +191,14 @@ export const useCall = create<CallState>((set, get) => {
     wrong: (how, n) => {
       const call = get().call;
       if (!call) return;
-      if (how !== 'dropped') return set({ call: { ...call, wrong: how } });
-      set({ call: { ...call, his: call.his.filter((said) => said.n !== n), wrong: null } });
+      if (how !== 'dropped') {
+        return set({ call: { ...call, wrong: how, ...(how === 'over' && !busy() ? { awaiting: null, awaitingIdleAt: null } : {}) } });
+      }
+      set({ call: { ...call, his: call.his.filter((said) => said.n !== n), wrong: null, ...(busy() ? {} : { awaiting: null, awaitingIdleAt: null }) } });
+    },
+    clearAwaiting: () => {
+      const call = get().call;
+      if (call && call.awaiting !== null) set({ call: { ...call, awaiting: null, awaitingIdleAt: null } });
     },
     setPlace: (place) => { keep(PLACE, place, () => localStorage); set({ place }); },
     forget: () => { if (get().ended) set({ ended: null }); },

@@ -1147,6 +1147,8 @@
     "hear": "在听",
     "wait": "等你",
     "work": "在做",
+    "think": "在想",
+    "elapsed": "已用 {{time}}",
     "deaf": "听不见你",
     "mute": "静音中",
     "unclear": "现在听不清你说的",

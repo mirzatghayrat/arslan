@@ -143,7 +143,8 @@ export default function IslandApp() {
   if (!s.enabled) return null;
   const m = mood(s);
   const domHover = !inShell() && !strip;   // a plain browser (dev) has real hover events
-  const about = { lang, working: s.active.some((a) => a.kind === 'turn'), waiting: s.awaiting > 0 };
+  const turns = s.active.filter((a) => a.kind === 'turn');
+  const about = { lang, working: turns.length > 0, waiting: s.awaiting > 0, stepping: turns.some((a) => a.step !== null) };
   const style = {
     '--w': `${sh.w}px`, '--h': `${sh.h}px`, '--r': `${sh.r}px`, '--cd': cd, '--body-top': `${bodyTop(geo)}px`,
   } as CSSProperties;

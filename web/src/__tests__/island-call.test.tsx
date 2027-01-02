@@ -165,4 +165,24 @@ describe("the call over another app", () => {
     await poll();
     expect(island().dataset.mode).toBe("expanded");
   });
+
+  it("shows Thinking while a turn has no tool step and Working once a step runs, matching the main window", async () => {
+    line({ t: "ready" });
+    feed = {
+      ...feed,
+      active: [{ id: 10, conversation_id: "c1", kind: "turn", title: null, started_at: 1, step: null, plan: null }],
+    };
+    await poll();
+    expect(screen.getByTestId("island-call-word")).toHaveTextContent("Thinking");
+
+    feed = {
+      ...feed,
+      active: [{
+        id: 10, conversation_id: "c1", kind: "turn", title: null, started_at: 1,
+        step: { tool: "read_file", target: "README.md", at: 2 }, plan: null,
+      }],
+    };
+    await poll();
+    expect(screen.getByTestId("island-call-word")).toHaveTextContent("Working");
+  });
 });

@@ -118,6 +118,8 @@ export interface ArslanState {
   // stream_start's run_id — both host and spawn runs). The stop button POSTs
   // /runs/{activeRunId}/cancel. Cleared on stream_end/error/run_cancelled.
   activeRunId: number | null;
+  /** Monotonic counter bumped on `run_cancelled` and `error` frames so listeners (such as the voice call) clear immediately. */
+  turnAbortedSeq: number;
   /** The message the running turn is about, or else the last item there was as it began (0: none; null: not known). What
    *  stands after it came meanwhile, or waits. */
   turnBegan: number | null;
@@ -386,6 +388,7 @@ function initialData() {
     cardExpired: false,
     cardExpiredKind: null as "ask" | "enroll" | null,
     activeRunId: null as number | null,
+    turnAbortedSeq: 0,
     turnBegan: null as number | null,
     goalDrafting: null as { runId: number | null } | null,
     unfinishedCommands: {} as Record<number, UnfinishedCommand[]>,
@@ -809,6 +812,7 @@ function makeActions(set: SetState, get: GetState) {
             streamSource: null,
             activitySteps: [],
             activeRunId: null,
+            turnAbortedSeq: state.turnAbortedSeq + 1,
             inserted: false,               // K9b: the reply it was added to is gone
             ...(kept
               ? {
@@ -1064,6 +1068,7 @@ function makeActions(set: SetState, get: GetState) {
             streamSource: null,
             activitySteps: [],
             activeRunId: null,
+            turnAbortedSeq: state.turnAbortedSeq + 1,
             inserted: false,               // K9b: the reply it was added to ended
           });
           break;
