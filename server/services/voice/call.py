@@ -78,11 +78,13 @@ _FOLDED = frozenset(table["stream_working_notes"] for table in runtime_messages.
 
 @dataclass
 class _TurnTiming:
-    """Per-turn stage latencies in milliseconds (numbers only, never text)."""
+    """Per-turn stage latencies in milliseconds (numbers and flags only, never text)."""
     pause_ms: int | None = None
     paused_at: float | None = None
     ear_wait_ms: int | None = None
     ear_took_ms: int | None = None
+    has_waited: bool = False
+    followup: bool = False
     req_sent_at: float | None = None
     first_token_ms: int | None = None
     first_sentence_at: float | None = None
@@ -92,12 +94,12 @@ class _TurnTiming:
     total_ms: int | None = None
 
     def has_data(self) -> bool:
-        return any(v is not None for v in (
+        return self.req_sent_at is not None and any(v is not None for v in (
             self.pause_ms, self.ear_wait_ms, self.ear_took_ms,
             self.first_token_ms, self.tts_ms, self.first_audio_ms, self.total_ms,
         ))
 
-    def to_dict(self) -> dict[str, int | None]:
+    def to_dict(self) -> dict[str, int | bool | None]:
         return {
             "pause_ms": self.pause_ms,
             "ear_wait_ms": self.ear_wait_ms,
@@ -106,6 +108,7 @@ class _TurnTiming:
             "tts_ms": self.tts_ms,
             "first_audio_ms": self.first_audio_ms,
             "total_ms": self.total_ms,
+            "followup": self.followup,
         }
 
 
@@ -164,8 +167,10 @@ class Call:
         self.made: set[int] = set()                                  # the speeches that have a sentence
         self.began: dict[int, float] = {}                            # and when he began to hear each
         self.waits: list[list[int | None]] = []                      # what the second ear cost, a sentence each: `heard`
-        self.timings: list[dict[str, int | None]] = []               # per-turn stage latencies in ms (numbers only)
+        self.timings: list[dict[str, int | bool | None]] = []        # per-turn stage latencies in ms (numbers/flags only)
         self._timing: _TurnTiming | None = None
+        self._run_step = 0
+        self._run_had_tool = False
         self.moved = asyncio.Event()
         self.due: list[tuple] = []                                   # a long text on its way through the gate, and what came after it
         self.passing: asyncio.Task | None = None
@@ -241,7 +246,10 @@ class Call:
             if not self.folded:
                 self._take_back()
             self._end()
-        elif kind in ("tool_call", "stream_end", "error", "run_cancelled"):
+        elif kind == "tool_call":
+            self._run_had_tool = True
+            self._end()
+        elif kind in ("stream_end", "error", "run_cancelled"):
             self._end()
 
     def _flush_timing(self) -> None:
@@ -257,6 +265,7 @@ class Call:
             self._flush_timing()
         self.too_long += self.gate.met
         self.run, self.gate, self.written, self.hold = run, self._gate(), set(), False
+        self._run_step, self._run_had_tool = 0, False
         self.line_turns += 1
         if self.line_turns > 1:
             self.line = ""
@@ -265,8 +274,9 @@ class Call:
     def step(self, run: int | None) -> list[str]:
         """A step of the model is about to be asked: what it is told, and from here on it knows of a stop. Ask `caught_up` first."""
         self._turn(run)
+        self._run_step += 1
         if self._timing is None:
-            self._timing = _TurnTiming()
+            self._timing = _TurnTiming(followup=self._run_had_tool or self._run_step > 1)
         if self._timing.req_sent_at is None:
             self._timing.req_sent_at = asyncio.get_running_loop().time()
         if self.hold:
@@ -592,10 +602,11 @@ class Call:
         elif kind == "waited":                                       # ms beyond the Mac's text, ms it took or None; numbers only
             pair = [v if type(v) is int else None for v in (line.get("ms"), line.get("took"))]
             self.waits.append(pair)
-            if self._timing is None or self._timing.req_sent_at is not None:
+            if self._timing is None or self._timing.has_waited or self._timing.followup:
                 self._flush_timing()
                 self._timing = _TurnTiming()
             self._timing.ear_wait_ms, self._timing.ear_took_ms = pair[0], pair[1]
+            self._timing.has_waited = True
             self._first_half()
         elif kind == "state" and line.get("secondEar") is False:
             logger.warning("voice: the second ear is gone; the Mac's recogniser hears the rest of this call alone")
