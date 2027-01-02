@@ -170,6 +170,7 @@ function WrongWords({ n }: { n: number }) {
     onClick={() => { setStopped(n); api.cancelRun(run, n).then((done) => {
       gone();
       if (done.dropped) useCall.getState().wrong('dropped', n);
+      else useCall.getState().clearAwaiting();
     }).catch((e) => {
       setStopped((now) => (now === n ? null : now));
       const status = e instanceof ApiError ? e.status : 0, over = status === 409;

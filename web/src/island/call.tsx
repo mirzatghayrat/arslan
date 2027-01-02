@@ -44,8 +44,10 @@ export function callShape(g: ScreenGeometry, more: unknown): Shape {
 const WORD: Record<Mode, MessageKey> = { connect: 'callConnect', say: 'callSay', hear: 'callListen', wait: 'needsYou', work: 'callWork',
   think: 'callThink', deaf: 'callDeaf', mute: 'callMute', unclear: 'callUnclear', listen: 'callListen', quiet: 'callQuiet' };
 
-export function CallWord({ call, lang, working, waiting }: { call: Call; lang: Lang; working: boolean; waiting: boolean }) {
-  return <span className="call-word" data-testid="island-call-word">{t(lang, WORD[modeOf(call, { working, waiting })])}</span>;
+export function CallWord({ call, lang, working, waiting, stepping = false }: {
+  call: Call; lang: Lang; working: boolean; waiting: boolean; stepping?: boolean;
+}) {
+  return <span className="call-word" data-testid="island-call-word">{t(lang, WORD[modeOf(call, { working, waiting, stepping })])}</span>;
 }
 
 export function CallControls({ call, lang }: { call: Call; lang: Lang }) {

@@ -131,16 +131,22 @@ export const AWAIT_SPEECH_MS = 8_000;
 export function onTick(call: Call, busy: boolean, now: number): { call: Call; say?: 'still_there' | 'hanging_up' | 'cant_hear' } | { end: Why | null } {
   const speaking = sounds(call);
   if (call.bye) return now - call.quietAt > BYE_MS && !speaking ? leave(call.bye) : { call };
-  if (!call.on || busy || call.muted || speaking) {
+  if (!call.on || busy || speaking) {
     // While he is being asked it speaks: that question stands.
     const next = call.on ? { ...call, quietAt: now, asked: call.asked && speaking, ...(busy && call.awaitingIdleAt !== null ? { awaitingIdleAt: null } : {}) } : call;
     return { call: next };
   }
   if (call.awaiting !== null) {
-    if (call.awaitingIdleAt === null) return { call: { ...call, awaitingIdleAt: now } };
-    if (now - call.awaitingIdleAt < AWAIT_SPEECH_MS) return { call };
+    if (call.awaitingIdleAt === null) {
+      const next = { ...call, awaitingIdleAt: now };
+      return { call: call.muted ? { ...next, quietAt: now, asked: false } : next };
+    }
+    if (now - call.awaitingIdleAt < AWAIT_SPEECH_MS) {
+      return { call: call.muted ? { ...call, quietAt: now, asked: false } : call };
+    }
     call = { ...call, awaiting: null, awaitingIdleAt: null };
   }
+  if (call.muted) return { call: { ...call, quietAt: now, asked: false } };
   const quiet = now - call.quietAt;
   if (quiet > (call.asked ? ANSWER_MS : IDLE_MS) && (call.deaf || unclear(call))) return { call: { ...call, bye: 'unheard', quietAt: now }, say: 'cant_hear' };
   if (call.asked && quiet > ANSWER_MS) return { call: { ...call, bye: 'idle', quietAt: now }, say: 'hanging_up' };

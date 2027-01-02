@@ -720,4 +720,50 @@ describe("state transitions and elapsed timer", () => {
     expect(full()).toHaveAttribute("data-mode", "listen");
     expect(strip()).toHaveAttribute("data-mode", "listen");
   });
+
+  it("leaves thinking and stops the elapsed timer immediately on stop, run_cancelled, or error without waiting 8 s", async () => {
+    render(<><App /><CallStrip /></>);
+    await start();
+    const full = () => screen.getByTestId("call-window");
+    const strip = () => screen.getByTestId("call-strip");
+
+    // Case 1: run_cancelled clears awaiting and elapsed timer immediately
+    line({ t: "final", text: "first request" });
+    frames({ type: "stream_start", run_id: 51 });
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    expect(full()).toHaveAttribute("data-mode", "think");
+    expect(screen.getByTestId("call-elapsed")).toBeInTheDocument();
+    expect(screen.getByTestId("call-strip-elapsed")).toBeInTheDocument();
+
+    frames({ type: "run_cancelled", run_id: 51, by: "user" });
+    expect(full()).toHaveAttribute("data-mode", "listen");
+    expect(strip()).toHaveAttribute("data-mode", "listen");
+    expect(screen.queryByTestId("call-elapsed")).toBeNull();
+    expect(screen.queryByTestId("call-strip-elapsed")).toBeNull();
+
+    // Case 2: error frame clears awaiting and elapsed timer immediately
+    line({ t: "final", text: "second request" });
+    frames({ type: "stream_start", run_id: 52 });
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    expect(full()).toHaveAttribute("data-mode", "think");
+    expect(screen.getByTestId("call-elapsed")).toBeInTheDocument();
+
+    frames({ type: "error", message: "provider failed" });
+    expect(full()).toHaveAttribute("data-mode", "listen");
+    expect(strip()).toHaveAttribute("data-mode", "listen");
+    expect(screen.queryByTestId("call-elapsed")).toBeNull();
+    expect(screen.queryByTestId("call-strip-elapsed")).toBeNull();
+
+    // Case 3: helper stopped line clears awaiting and elapsed timer immediately
+    line({ t: "final", text: "third request" });
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    expect(full()).toHaveAttribute("data-mode", "think");
+    expect(screen.getByTestId("call-elapsed")).toBeInTheDocument();
+
+    line({ t: "stopped", n: 0, s: 0, dropped: 0, by: "voice" });
+    expect(full()).toHaveAttribute("data-mode", "listen");
+    expect(strip()).toHaveAttribute("data-mode", "listen");
+    expect(screen.queryByTestId("call-elapsed")).toBeNull();
+    expect(screen.queryByTestId("call-strip-elapsed")).toBeNull();
+  });
 });

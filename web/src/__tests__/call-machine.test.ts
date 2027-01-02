@@ -128,6 +128,22 @@ describe("what is shown", () => {
     if ("end" in silent) throw new Error("unexpected end");
     expect(modeOf(silent.call, REST)).toBe("listen");
   });
+
+  it("times out awaiting even while muted and returns to mute without triggering idle hangup", () => {
+    let call = after([{ t: "final", text: "check the log" }, { t: "state", muted: true }], open, T0);
+    expect(modeOf(call, REST)).toBe("think");
+    const first = onTick(call, false, T0 + 1000);
+    if ("end" in first) throw new Error("unexpected end");
+    call = first.call;
+    expect(modeOf(call, REST)).toBe("think");
+    expect(call.awaitingIdleAt).toBe(T0 + 1000);
+
+    const timedOut = onTick(call, false, T0 + 1000 + AWAIT_SPEECH_MS);
+    if ("end" in timedOut) throw new Error("unexpected end");
+    expect(timedOut.say).toBeUndefined();
+    expect(timedOut.call.awaiting).toBeNull();
+    expect(modeOf(timedOut.call, REST)).toBe("mute");
+  });
 });
 
 describe("nobody speaks", () => {
